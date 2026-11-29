@@ -61,7 +61,7 @@ async def test_a_caption_repeating_the_alt_text_of_a_linked_image_is_dropped(mon
 async def test_a_caption_repeating_the_alt_text_of_an_image_is_dropped(monkeypatch):
     serve_markdown(monkeypatch, "Intro.\n\n![A *red* barn](https://cdn.example/b.png)\n\nA\nred barn\n")
     markdown, _, _ = await defuddle_client.extract_website("https://example.com/post")
-    assert markdown == "Intro.\n\n![A *red* barn](https://cdn.example/b.png)\n\n"
+    assert markdown == "Intro.\n\n![A *red* barn](https://cdn.example/b.png)\n"
 
 
 @pytest.mark.asyncio

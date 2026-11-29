@@ -7,6 +7,8 @@ It also answers the gateway's robots.txt checks.
 A page it will not fetch comes back as a 422 whose message is for the reader.
 """
 
+import re
+
 import httpx
 from fastapi import HTTPException, status
 from loguru import logger
@@ -96,14 +98,16 @@ def drop_alt_text_repeats(markdown: str) -> str:
     (https://github.com/kepano/defuddle/issues/524).
     """
     blocks = parse_markdown(markdown).children
-    lines = markdown.splitlines(keepends=True)
+    lines = re.sub(r"\r\n?", "\n", markdown).split("\n")
     dropped: set[int] = set()
-    for image_block, block, next_block in zip(blocks, blocks[1:], [*blocks[2:], None]):
+    for image_block, block in zip(blocks, blocks[1:]):
         alt = _standalone_image_alt(image_block)
         if alt and block.type == "paragraph" and _words(block) == alt and _standalone_image_alt(block) is None:
-            end = next_block.map[0] if next_block and next_block.map else len(lines)
-            dropped.update(range(block.map[0], end))
-    return "".join(line for i, line in enumerate(lines) if i not in dropped)
+            start, end = block.map
+            while end < len(lines) and not lines[end].strip():
+                end += 1
+            dropped.update(range(start, end))
+    return "\n".join(line for i, line in enumerate(lines) if i not in dropped) if dropped else markdown
 
 
 def _standalone_image_alt(block: SyntaxTreeNode) -> list[str] | None:
