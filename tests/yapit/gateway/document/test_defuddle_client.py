@@ -43,16 +43,16 @@ def serve_markdown(monkeypatch, markdown: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_caption_repeating_the_alt_text_of_a_linked_image_is_dropped(monkeypatch):
+async def test_a_caption_repeating_the_alt_text_of_the_image_before_it_is_dropped(monkeypatch):
     serve_markdown(
         monkeypatch,
-        "[![Header Image](https://cdn.example/a.jpeg)](https://cdn.example/a-full.jpeg)\n\n"
+        "![Header Image](https://cdn.example/a.jpeg)\n\n"
         "Header Image\n\n"
         "For decades, we have all known what good code looks like.\n",
     )
     markdown, _, _ = await defuddle_client.extract_website("https://example.com/post")
     assert markdown == (
-        "[![Header Image](https://cdn.example/a.jpeg)](https://cdn.example/a-full.jpeg)\n\n"
+        "![Header Image](https://cdn.example/a.jpeg)\n\n"
         "For decades, we have all known what good code looks like.\n"
     )
 

@@ -94,7 +94,7 @@ async def extract_website(
 def drop_alt_text_repeats(markdown: str) -> str:
     """The markdown without each paragraph that repeats, word for word, the alt text of the image just before it.
 
-    Since defuddle 0.19.13 a figure without a caption gets its alt text written as one
+    defuddle writes the alt text of a figure without a caption as its caption
     (https://github.com/kepano/defuddle/issues/524).
     """
     blocks = parse_markdown(markdown).children
@@ -114,8 +114,6 @@ def _standalone_image_alt(block: SyntaxTreeNode) -> list[str] | None:
     if block.type != "paragraph":
         return None
     nodes = [n for n in block.children[0].children if n.type != "softbreak" and (n.type != "text" or n.content.strip())]
-    if len(nodes) == 1 and nodes[0].type == "link" and len(nodes[0].children) == 1:
-        nodes = nodes[0].children
     return _words(nodes[0]) if len(nodes) == 1 and nodes[0].type == "image" else None
 
 
