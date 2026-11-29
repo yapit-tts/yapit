@@ -1123,7 +1123,7 @@ class DocumentTransformer:
         inline = node.children[0] if node.children else None
         children = inline.children if inline else []
 
-        unlinked = [_image_in_link(c) or c for c in children]
+        unlinked = _unwrap_first_linked_image(children)
         if self._is_standalone_image(unlinked):
             return [self._create_image_block(unlinked)]
 
@@ -1664,10 +1664,11 @@ def _strip_audio_recursive(blocks: Sequence[ContentBlock]) -> None:
                     _strip_audio_recursive(item.blocks)
 
 
-def _image_in_link(node: SyntaxTreeNode) -> SyntaxTreeNode | None:
-    if node.type != "link":
-        return None
-    meaningful = [c for c in node.children if not (c.type == "text" and not (c.content or "").strip())]
-    if len(meaningful) == 1 and meaningful[0].type == "image":
-        return meaningful[0]
-    return None
+def _unwrap_first_linked_image(children: list[SyntaxTreeNode]) -> list[SyntaxTreeNode]:
+    i = next((i for i, c in enumerate(children) if c.type in ("link", "image")), None)
+    if i is None or children[i].type != "link":
+        return children
+    link = children[i]
+    if len(link.children) != 1 or link.children[0].type != "image":
+        return children
+    return [*children[:i], link.children[0], *children[i + 1 :]]
