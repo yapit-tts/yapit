@@ -5,12 +5,21 @@ SHELL := bash
 DEV_COMPOSE = docker compose -p yapit-dev --profile metrics --env-file .env --env-file .env.dev -f docker-compose.yml -f docker-compose.dev.yml
 SELFHOST_COMPOSE = docker compose --env-file .env.selfhost -f docker-compose.yml -f docker-compose.selfhost.yml
 
-# Takes a fresh checkout or worktree to a working environment. The hook path is relative, so each
-# worktree of the repo runs the hook from its own checkout, with its own environment.
+# Takes a fresh checkout or worktree to a working environment. The hook path is set for this
+# worktree alone, so a checkout on a branch without .githooks keeps the hook it had. Per-worktree
+# config makes a core.bare in the shared config apply to every worktree, so a bare repo's moves
+# into its own config.worktree first (git-worktree(1), CONFIGURATION FILE).
 install:
 	uv sync --all-extras
 	npm ci --prefix frontend --onnxruntime-node-install-cuda=skip
-	git config core.hooksPath .githooks
+	@common=$$(git rev-parse --path-format=absolute --git-common-dir); \
+	if [ "$$(git config --file "$$common/config" --get core.bare)" = true ]; then \
+		git config --file "$$common/config.worktree" core.bare true; \
+		git config extensions.worktreeConfig true; \
+		git config --file "$$common/config" --unset core.bare; \
+	fi
+	git config extensions.worktreeConfig true
+	git config --worktree core.hooksPath .githooks
 
 define create-dev-user
 	@echo "Creating dev user dev@example.com (prints an API token for it)..."
