@@ -12,12 +12,42 @@ const ROBOTS_PRODUCT_TOKEN = "Yapit";
 export const MAX_REDIRECTS = 10;
 const ROBOTS_TIMEOUT_MS = 5_000;
 const ROBOTS_MAX_BYTES = 512 * 1024;
+// The longest a site may keep yapit waiting for its headers, or between two pieces of its body.
+const SITE_WAIT_MS = 30_000;
 
 const ROBOTS_DISALLOWED = "This site's robots.txt does not allow yapit to fetch this page";
 const ROBOTS_UNREACHABLE = "This site's robots.txt could not be read, and yapit fetches nothing from a site until it can";
-const SITE_UNREACHABLE = "Unable to reach URL - check it's correct and accessible";
+export const SITE_UNREACHABLE = "Unable to reach URL - check it's correct and accessible";
 
 const CHALLENGED = "This site's bot protection (Cloudflare) blocked yapit from reading the page";
+const TOO_MANY_REDIRECTS = "Too many redirects";
+
+const HTTP_ERRORS = {
+	300: "Document has multiple versions - try a more specific URL",
+	301: "Page has moved permanently",
+	302: "Page has moved temporarily",
+	400: "Invalid request to the website",
+	401: "This page requires authentication",
+	403: "Access to this page is forbidden",
+	404: "Page not found - check the URL",
+	407: "URL points to a blocked destination",
+	408: "Request timed out - the website took too long to respond",
+	410: "This page no longer exists",
+	429: "Site is rate limiting requests - try again later",
+	451: "Content unavailable for legal reasons",
+	500: "The target website is having internal issues - try again later",
+	502: "The target website's server is not responding - try again later",
+	503: "The target website is temporarily unavailable - try again later",
+	504: "The target website took too long to respond - try again later",
+};
+
+/** What the reader is told when a site answers `status` in place of the page. */
+export function httpErrorMessage(status) {
+	if (HTTP_ERRORS[status]) return HTTP_ERRORS[status];
+	if (status >= 400 && status < 500) return `Website returned client error (HTTP ${status})`;
+	if (status >= 500 && status < 600) return `Website returned server error (HTTP ${status})`;
+	return `URL returned unexpected status: HTTP ${status}`;
+}
 
 /** A page yapit will not fetch, or a site that refused yapit: its message is for the reader. */
 export class Refusal extends Error {}
@@ -29,7 +59,7 @@ export function assertNotChallenged(cfMitigated) {
 
 /** `signerUrl` is the gateway's signer, which answers each request's signature headers, none without a key. */
 export function createFetcher(proxyUrl, signerUrl) {
-	const dispatcher = new ProxyAgent(proxyUrl);
+	const dispatcher = new ProxyAgent({ uri: proxyUrl, headersTimeout: SITE_WAIT_MS, bodyTimeout: SITE_WAIT_MS });
 
 	async function signatureHeaders(url) {
 		const response = await fetch(signerUrl, {
@@ -61,7 +91,7 @@ export function createFetcher(proxyUrl, signerUrl) {
 				const location = response.headers.get("location");
 				if (response.status < 300 || response.status >= 400 || !location) return { response, url };
 				await response.body?.cancel();
-				if (hop === MAX_REDIRECTS) throw new Error("Too many redirects");
+				if (hop === MAX_REDIRECTS) throw new Refusal(TOO_MANY_REDIRECTS);
 				url = new URL(location, url).href;
 			}
 		}

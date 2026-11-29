@@ -53,8 +53,8 @@ from yapit.gateway.deps import (
 )
 from yapit.gateway.document.batch import BatchJobInfo, BatchJobStatus, get_batch_job, save_batch_job, submit_batch_job
 from yapit.gateway.document.batch_poller import create_document_from_batch
-from yapit.gateway.document.defuddle_client import extract_website
-from yapit.gateway.document.http import download_document, resolve_relative_urls
+from yapit.gateway.document.defuddle_client import extract_website, fetch_document
+from yapit.gateway.document.http import resolve_relative_urls, sniff_content_type
 from yapit.gateway.document.orchestration import (
     check_extraction_cache,
     process_pages_to_document,
@@ -492,7 +492,7 @@ async def prepare_document(
             uncached_pages=uncached_pages,
         )
 
-    content, content_type = await download_document(HttpUrl(url), settings.document_max_download_size)
+    content, content_type = await fetch_document(url, settings.document_max_download_size)
 
     page_count, title = await asyncio.to_thread(_extract_document_info, content, content_type)
     if arxiv_id:
@@ -567,8 +567,6 @@ async def prepare_document_upload(
 
     content_type = file.content_type or "application/octet-stream"
     if content_type in ("application/octet-stream", "application/zip"):
-        from yapit.gateway.document.http import sniff_content_type
-
         content_type = sniff_content_type(content) or content_type
     if content_type == "application/octet-stream" and file.filename and file.filename.lower().endswith(".epub"):
         logger.warning("EPUB detected by extension only (sniffing failed), filename={name}", name=file.filename)

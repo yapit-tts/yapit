@@ -1,13 +1,13 @@
-"""Website content extraction via the defuddle service.
+"""The defuddle service: yapit's one fetcher of a reader's link, and its website extraction.
 
-The defuddle service extracts markdown from URLs using a cascade:
+It extracts markdown from URLs using a cascade:
 static fetch + linkedom → bot UA retry → Playwright browser fallback.
 The gateway calls it over HTTP — the cascade is handled internally.
-It also answers the gateway's robots.txt checks.
 A page it will not fetch comes back as a 422 whose message is for the reader.
 """
 
 import re
+import time
 from itertools import pairwise
 
 import httpx
@@ -15,7 +15,13 @@ from fastapi import HTTPException, status
 from loguru import logger
 from markdown_it.tree import SyntaxTreeNode
 
+from yapit.gateway.document.http import sniff_content_type
 from yapit.gateway.markdown import parse_markdown
+from yapit.gateway.metrics import log_event
+
+# The service bounds each wait on a site; this bounds a service that stops answering.
+FETCH_TIMEOUT = httpx.Timeout(10, read=90)
+UNREACHABLE = "Unable to reach URL - check it's correct and accessible"
 
 _client: httpx.AsyncClient | None = None
 
@@ -32,12 +38,44 @@ async def close_defuddle_client() -> None:
         _client = None
 
 
-async def assert_robots_allow(url: str) -> None:
-    """Raise a 422 naming robots.txt where the site's robots.txt keeps yapit from fetching url."""
+async def fetch_document(url: str, max_size: int) -> tuple[bytes, str]:
+    """The bytes at url, as the service fetched them, and their content type, sniffed where the bytes say more.
+
+    Raises HTTPException with the reader's message where the link cannot be fetched or is over max_size bytes.
+    """
     assert _client is not None, "Call init_defuddle_client() during app startup"
-    resp = await _client.post("/robots", json={"url": url}, timeout=15)
-    _raise_refusal(resp)
-    resp.raise_for_status()
+    start = time.monotonic()
+
+    async def log_fetch(**fields) -> None:
+        await log_event("url_fetch", duration_ms=int((time.monotonic() - start) * 1000), **fields)
+
+    async with _client.stream(
+        "POST", "/fetch", json={"url": url, "max_bytes": max_size}, timeout=FETCH_TIMEOUT
+    ) as resp:
+        if resp.status_code in (status.HTTP_413_CONTENT_TOO_LARGE, status.HTTP_422_UNPROCESSABLE_CONTENT):
+            await resp.aread()
+            failure = resp.json()
+            if "fetch_error" in failure:
+                data = {"error": failure["fetch_error"], "detail": failure.get("detail")}
+                await log_fetch(status_code=failure["status"], data={k: v for k, v in data.items() if v})
+            raise HTTPException(status_code=resp.status_code, detail=failure["error"])
+        resp.raise_for_status()
+        content = bytearray()
+        try:
+            async for chunk in resp.aiter_bytes():
+                content += chunk
+                if len(content) > max_size:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        detail=f"File too large: downloaded {len(content)} bytes exceeds maximum of {max_size} bytes",
+                    )
+        except httpx.RequestError as e:
+            await log_fetch(status_code=0, data={"error": "request_error", "detail": str(e)})
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=UNREACHABLE)
+
+    content_type = sniff_content_type(bytes(content)) or resp.headers.get("content-type", "application/octet-stream")
+    await log_fetch(data={"content_type": content_type, "size_bytes": len(content)})
+    return bytes(content), content_type
 
 
 def _raise_refusal(resp: httpx.Response) -> None:

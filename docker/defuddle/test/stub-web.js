@@ -40,6 +40,9 @@ export async function stubWeb(handler, { signs = false } = {}) {
 				r.pipe(res);
 			},
 		);
+		// A dropped connection on either side drops the other, as smokescreen does.
+		upstream.on("error", () => res.destroy());
+		res.on("close", () => upstream.destroy());
 		req.pipe(upstream);
 	});
 	proxy.on("connect", (req, socket, head) => {
@@ -71,6 +74,8 @@ export async function stubWeb(handler, { signs = false } = {}) {
 					const r = await fetch(base + path, { method: "POST", body: JSON.stringify(body) });
 					return { status: r.status, body: await r.json() };
 				},
+				/** The service's response itself, its body unread. */
+				send: (path, body) => fetch(base + path, { method: "POST", body: JSON.stringify(body) }),
 				close: async () => {
 					await service.closeBrowser();
 					service.server.close();

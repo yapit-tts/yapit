@@ -19,7 +19,7 @@ flowchart TD
         GW --> PG[(Postgres)] & Redis[(Redis)] & SQLite[(SQLite Caches)]
         GW --> TS[(TimescaleDB)]
 
-        GW --> Smoke["Smokescreen (SSRF proxy)"]
+        GW --> Defuddle["Defuddle<br/>(the one fetcher, website extraction)"] --> Smoke["Smokescreen (SSRF proxy)"]
 
         Redis -->|pull jobs| TTS["TTS Workers<br/>(Kokoro, OpenAI-compat)"]
         Redis -->|pull jobs| YOLO["YOLO Figure Workers"]
@@ -155,8 +155,8 @@ sequenceDiagram
 
     Browser->>Gateway: POST /prepare {url}
     activate Gateway
-    Gateway->>External: Download via httpx (through Smokescreen)
-    External-->>Gateway: content
+    Gateway->>External: POST /fetch to the extraction service (through Smokescreen)
+    External-->>Gateway: content, streamed
     Note over Gateway: Cache by URL hash
     Gateway-->>Browser: {hash, metadata, uncached_pages}
     deactivate Gateway

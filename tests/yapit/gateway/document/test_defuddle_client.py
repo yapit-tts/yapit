@@ -1,8 +1,13 @@
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import httpx
 import pytest
 from fastapi import HTTPException
 
 from yapit.gateway.document import defuddle_client
+from yapit.gateway.document.defuddle_client import fetch_document
 
 REFUSAL = "This site's robots.txt does not allow yapit to fetch this page"
 
@@ -26,14 +31,6 @@ async def test_a_refused_extraction_reaches_the_api_as_its_reason(extraction_ser
     assert exc_info.value.detail == REFUSAL
 
 
-@pytest.mark.asyncio
-async def test_a_refused_robots_check_reaches_the_api_as_its_reason(extraction_service):
-    with pytest.raises(HTTPException) as exc_info:
-        await defuddle_client.assert_robots_allow("https://example.com/private")
-    assert exc_info.value.status_code == 422
-    assert exc_info.value.detail == REFUSAL
-
-
 def serve_markdown(monkeypatch, markdown: str) -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"markdown": markdown, "title": None, "extraction_method": "static"})
@@ -52,8 +49,7 @@ async def test_a_caption_repeating_the_alt_text_of_the_image_before_it_is_droppe
     )
     markdown, _, _ = await defuddle_client.extract_website("https://example.com/post")
     assert markdown == (
-        "![Header Image](https://cdn.example/a.jpeg)\n\n"
-        "For decades, we have all known what good code looks like.\n"
+        "![Header Image](https://cdn.example/a.jpeg)\n\nFor decades, we have all known what good code looks like.\n"
     )
 
 
@@ -78,3 +74,96 @@ async def test_a_paragraph_after_an_image_saying_anything_else_is_kept(monkeypat
     serve_markdown(monkeypatch, page)
     markdown, _, _ = await defuddle_client.extract_website("https://example.com/post")
     assert markdown == page
+
+
+MAX_SIZE = 100 * 1024 * 1024
+
+
+@pytest.fixture
+def service(monkeypatch):
+    """A stub extraction service answering the gateway's fetches: tests set `service.answer` to its response."""
+    service = SimpleNamespace(answer=None, asked=[], events=AsyncMock())
+
+    def fetch(request: httpx.Request) -> httpx.Response:
+        service.asked.append(json.loads(request.content))
+        return service.answer
+
+    monkeypatch.setattr(
+        defuddle_client, "_client", httpx.AsyncClient(base_url="http://defuddle", transport=httpx.MockTransport(fetch))
+    )
+    monkeypatch.setattr(defuddle_client, "log_event", service.events)
+    return service
+
+
+class TestFetchDocument:
+    async def test_the_service_is_asked_for_the_link_within_the_cap(self, service):
+        service.answer = httpx.Response(200, headers={"content-type": "application/pdf"}, content=b"%PDF-1.7 body")
+
+        content, content_type = await fetch_document("https://example.com/test.pdf", MAX_SIZE)
+
+        assert service.asked == [{"url": "https://example.com/test.pdf", "max_bytes": MAX_SIZE}]
+        assert (content, content_type) == (b"%PDF-1.7 body", "application/pdf")
+        service.events.assert_awaited_once()
+        assert service.events.await_args.kwargs["data"] == {"content_type": "application/pdf", "size_bytes": 13}
+
+    async def test_bytes_without_a_content_type_are_sniffed(self, service):
+        service.answer = httpx.Response(200, content=b"%PDF-1.7 body")
+
+        assert (await fetch_document("https://example.com/paper", MAX_SIZE))[1] == "application/pdf"
+
+    async def test_bytes_nothing_names_are_octet_stream(self, service):
+        service.answer = httpx.Response(200, content=b"Some content")
+
+        assert (await fetch_document("https://example.com/test", MAX_SIZE))[1] == "application/octet-stream"
+
+    async def test_a_body_past_the_cap_is_refused_while_it_streams(self, service):
+        service.answer = httpx.Response(
+            200, headers={"content-type": "application/pdf"}, stream=_chunks(b"x" * 8192, 200)
+        )
+
+        with pytest.raises(HTTPException, match="File too large: downloaded") as refused:
+            await fetch_document("https://example.com/test.pdf", 1024 * 1024)
+        assert refused.value.status_code == 413
+
+    @pytest.mark.parametrize("code", [413, 422])
+    async def test_a_refusal_reaches_the_reader_as_the_service_words_it(self, service, code):
+        message = "This site's robots.txt does not allow yapit to fetch this page"
+        service.answer = httpx.Response(code, json={"error": message})
+
+        with pytest.raises(HTTPException) as refused:
+            await fetch_document("https://example.com/private", MAX_SIZE)
+        assert (refused.value.status_code, refused.value.detail) == (code, message)
+        service.events.assert_not_awaited()
+
+    async def test_a_site_answering_an_http_error_is_recorded_with_its_status(self, service):
+        service.answer = httpx.Response(
+            422, json={"error": "Page not found - check the URL", "fetch_error": "http_status", "status": 404}
+        )
+
+        with pytest.raises(HTTPException, match="Page not found"):
+            await fetch_document("https://example.com/missing.pdf", MAX_SIZE)
+        assert service.events.await_args.kwargs["status_code"] == 404
+        assert service.events.await_args.kwargs["data"] == {"error": "http_status"}
+
+    async def test_a_download_cut_short_reads_as_a_link_that_cannot_be_reached(self, service):
+        service.answer = httpx.Response(200, headers={"content-type": "application/pdf"}, stream=_cut_short())
+
+        with pytest.raises(HTTPException, match="Unable to reach URL") as refused:
+            await fetch_document("https://example.com/test.pdf", MAX_SIZE)
+        assert refused.value.status_code == 422
+        assert service.events.await_args.kwargs["data"]["error"] == "request_error"
+
+
+class _chunks(httpx.AsyncByteStream):
+    def __init__(self, chunk: bytes, count: int):
+        self.chunk, self.count = chunk, count
+
+    async def __aiter__(self):
+        for _ in range(self.count):
+            yield self.chunk
+
+
+class _cut_short(httpx.AsyncByteStream):
+    async def __aiter__(self):
+        yield b"%PDF-1.7 the first part"
+        raise httpx.RemoteProtocolError("peer closed connection without sending complete message body")

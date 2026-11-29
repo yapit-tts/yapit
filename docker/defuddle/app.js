@@ -10,11 +10,22 @@
 
 import http from "node:http";
 import { readFileSync } from "node:fs";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { Defuddle } from "defuddle/node";
 import { chromium } from "playwright";
 import { inlineSvgStyles, snapshotCanvases } from "./svg-styles.js";
-import { MAX_REDIRECTS, USER_AGENT, Refusal, assertNotChallenged, createFetcher, readCapped } from "./fetcher.js";
+import {
+	MAX_REDIRECTS,
+	SITE_UNREACHABLE,
+	USER_AGENT,
+	Refusal,
+	assertNotChallenged,
+	createFetcher,
+	httpErrorMessage,
+	readCapped,
+} from "./fetcher.js";
 
 const PROXY_URL = process.env.PROXY_URL;
 if (!PROXY_URL) throw new Error("PROXY_URL is required (e.g. http://smokescreen:4750)");
@@ -274,6 +285,46 @@ function log(method, url, t0, result) {
 	console.log(`${method}: ${url} ${ms}ms (${result.markdown.length} chars)`);
 }
 
+// --- The gateway's fetch of a reader's link ---
+
+/**
+ * Answers the link's bytes as they arrive, under the site's content type. Where it cannot, answers 422 (413 for a
+ * body over `maxBytes`) with `error` for the reader, and `fetch_error` with the site's `status` (0 for none) where
+ * the site failed rather than yapit refusing.
+ */
+async function fetchLink(res, url, maxBytes) {
+	let response;
+	try {
+		({ response } = await fetcher.forCall().send(url, { userAgent: getInitialUA(url), accept: "*/*" }));
+	} catch (e) {
+		if (e instanceof Refusal) return respond(res, 422, { error: e.message });
+		console.log(`Fetch failed for ${url}: ${e.cause?.message ?? e.message}`);
+		return respond(res, 422, { error: SITE_UNREACHABLE, fetch_error: "request_error", status: 0, detail: e.cause?.message ?? e.message });
+	}
+	try {
+		assertNotChallenged(response.headers.get("cf-mitigated"));
+	} catch (e) {
+		await response.body?.cancel();
+		return respond(res, 422, { error: e.message });
+	}
+	if (!response.ok) {
+		await response.body?.cancel();
+		return respond(res, 422, { error: httpErrorMessage(response.status), fetch_error: "http_status", status: response.status });
+	}
+	const length = Number(response.headers.get("content-length"));
+	if (length > maxBytes) {
+		await response.body?.cancel();
+		return respond(res, 413, { error: `File too large: ${length} bytes exceeds maximum of ${maxBytes} bytes` });
+	}
+
+	const contentType = response.headers.get("content-type");
+	res.writeHead(200, contentType ? { "Content-Type": contentType } : {});
+	if (!response.body) return res.end();
+	// A gateway that stops reading, at its cap or by failing, cancels the download; a site that stops sending
+	// cuts the response short, which the gateway reads as a link it could not reach.
+	await pipeline(Readable.fromWeb(response.body), res).catch((e) => console.log(`Fetch of ${url} cut short: ${e.message}`));
+}
+
 // --- HTTP server ---
 
 function respond(res, status, body) {
@@ -304,17 +355,10 @@ async function handleRequest(req, res) {
 		return;
 	}
 
-	// For the gateway's own download: answers 200 where robots.txt lets yapit fetch the URL, 422 with the reason where not.
-	if (req.method === "POST" && req.url === "/robots") {
+	if (req.method === "POST" && req.url === "/fetch") {
 		const parsed = await readJson(req, res);
 		if (!parsed) return;
-		try {
-			await fetcher.forCall().assertAllowed(parsed.url);
-			respond(res, 200, {});
-		} catch (e) {
-			if (e instanceof Refusal) respond(res, 422, { error: e.message });
-			else respond(res, 400, { error: e.message });
-		}
+		await fetchLink(res, parsed.url, parsed.max_bytes);
 		return;
 	}
 

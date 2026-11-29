@@ -12,7 +12,7 @@ Three ways content enters the system:
 | `POST /v1/documents/website` | URL | See below* |
 | `POST /v1/documents/document` | File upload | See format routing table |
 
-*Website flow branches: arXiv URLs (abs, pdf, alphaxiv, ar5iv) → rewritten to PDF URL in `prepare` so they flow through the document path (surfacing the free vs AI toggle). Other URLs → `extract_website_content` in `website.py`: defuddle service extracts markdown via static fetch + linkedom (Playwright fallback for JS-rendered SPAs). The gateway's `download_document` (used in `prepare`) fetches as yapit's fetcher, with the same user agent, `robots.txt` check and signature as the defuddle service ([[web-bot-auth]]), following redirects one hop at a time. HTML 404 responses are passed through (not rejected) so JS-rendered SPAs that return 404 server-side can still be extracted by defuddle's Playwright cascade.
+*Website flow branches: arXiv URLs (abs, pdf, alphaxiv, ar5iv) → rewritten to PDF URL in `prepare` so they flow through the document path (surfacing the free vs AI toggle). Other URLs → `extract_website_content` in `website.py`: defuddle service extracts markdown via static fetch + linkedom (Playwright fallback for JS-rendered SPAs). The gateway makes no request to a link itself: `prepare` asks the defuddle service's `POST /fetch`, yapit's one fetcher ([[web-bot-auth]]), which streams the link's bytes back, or answers why it could not, in the words the reader is shown.
 
 ### Format Routing
 
@@ -59,7 +59,9 @@ arXiv URLs (arxiv.org, alphaxiv.org, ar5iv) are detected in `documents.py` via `
 
 `yapit/gateway/document/defuddle_client.py`
 
-**`extract_website(url, *, html, timeout_ms) → (markdown, title)`** — HTTP client to the defuddle container (`docker/defuddle/app.js`). Accepts `url` for live fetch or `html` for pre-fetched content. Raises HTTPException on 503 (capacity) and on 422, a refusal whose message goes to the reader as is; lets other errors propagate. Drops a paragraph that repeats, word for word, the alt text of the image just before it (`drop_alt_text_repeats`), which defuddle writes under a figure without a caption. `assert_robots_allow(url)` asks the same container's `POST /robots` for the gateway's own download.
+**`extract_website(url, *, html, timeout_ms) → (markdown, title)`** — HTTP client to the defuddle container (`docker/defuddle/app.js`). Accepts `url` for live fetch or `html` for pre-fetched content. Raises HTTPException on 503 (capacity) and on 422, a refusal whose message goes to the reader as is; lets other errors propagate. Drops a paragraph that repeats, word for word, the alt text of the image just before it (`drop_alt_text_repeats`), which defuddle writes under a figure without a caption.
+
+**`fetch_document(url, max_size) → (bytes, content_type)`** — the gateway's download, through the same container's `POST /fetch`. The service checks `Content-Length` against the cap and streams the body; the gateway counts what arrives against the cap, sniffs the content type, records `url_fetch`, and reads a stream cut short as a link it could not reach.
 
 **Defuddle service cascade** (`docker/defuddle/app.js`, Node.js container):
 

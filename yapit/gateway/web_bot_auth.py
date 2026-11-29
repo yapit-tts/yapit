@@ -91,11 +91,6 @@ def init_web_bot_auth(private_key: str, app_url: str) -> None:
     _key = load_signing_key(private_key, app_url)
 
 
-def signature_headers(url: str) -> dict[str, str]:
-    """The signature headers for a request to url, or none where no key is configured."""
-    return _headers_for(_authority(url))
-
-
 router = APIRouter()
 
 

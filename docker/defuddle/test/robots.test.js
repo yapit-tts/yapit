@@ -95,12 +95,6 @@ test("one extraction reads a site's robots.txt once, across its redirect and Chr
 	assert.equal(seen.filter((r) => r.path === "/robots.txt").length, 1);
 });
 
-test("the gateway's robots check answers for a URL without fetching it", async () => {
-	assert.equal((await service.post("/robots", { url: "http://spa.test/fine" })).status, 200);
-	assertRefusedByRobots(await service.post("/robots", { url: "http://spa.test/private/x" }));
-	assert.equal(web.requestsFor("/fine").length, 0);
-});
-
 test("without a key, every request goes out unsigned", async () => {
 	const response = await extract("http://unsigned.test/app-to-page");
 	assert.equal(response.body.extraction_method, "playwright");

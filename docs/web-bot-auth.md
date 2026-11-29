@@ -8,11 +8,12 @@ What the fetcher does, for whoever reads it from outside, is on the page its use
 
 | Part | Where |
 | --- | --- |
-| One user agent, `Mozilla/5.0 (compatible; Yapit/1.0; +https://yapit.md/bot)`, for every request | `docker/defuddle/fetcher.js`, `yapit/gateway/document/http.py` |
-| `robots.txt`, product token `Yapit`, checked before every page request and redirect hop | `docker/defuddle/fetcher.js`; the gateway asks the extraction service's `POST /robots` |
+| The one fetcher: every request to a reader's link, the gateway's download included (`POST /fetch`) | `docker/defuddle/` |
+| One user agent, `Mozilla/5.0 (compatible; Yapit/1.0; +https://yapit.md/bot)`, for every request | `docker/defuddle/fetcher.js` |
+| `robots.txt`, product token `Yapit`, checked before every page request and redirect hop | `docker/defuddle/fetcher.js` |
 | Request signatures (RFC 9421, Cloudflare's Web Bot Auth profile) | `yapit/gateway/web_bot_auth.py`, the one signer; the extraction service asks its `POST /sign` (gateway port 8002) for each request's headers |
 | The key directory, `/.well-known/http-message-signatures-directory` | `yapit/gateway/web_bot_auth.py`, routed by `frontend/nginx.conf` |
-| A `cf-mitigated: challenge` response reported to the reader as the site's bot protection | `docker/defuddle/fetcher.js`, `yapit/gateway/document/http.py` |
+| A `cf-mitigated: challenge` response reported to the reader as the site's bot protection | `docker/defuddle/fetcher.js` |
 
 Without a key, everything but the signatures and the directory (404) still runs: a self-hosted instance obeys `robots.txt` and names itself the same way.
 
