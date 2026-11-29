@@ -1,10 +1,9 @@
 // The gateway's fetch of a reader's link: the service is the one that reaches the site, and passes the bytes on.
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { html, redirect, stubWeb, text } from "./stub-web.js";
+import { FETCH, RENDERED, html, redirect, stubWeb, text } from "./stub-web.js";
 
 const PDF = Buffer.from("%PDF-1.7\n" + "a page of the paper\n".repeat(500));
-const CAP = 100 * 1024 * 1024;
 
 let release;
 const released = new Promise((resolve) => (release = resolve));
@@ -12,7 +11,7 @@ let endlessClosed;
 const endlessClose = new Promise((resolve) => (endlessClosed = resolve));
 
 const web = await stubWeb((req, res) => {
-	if (req.url === "/robots.txt") return text(res, "User-agent: *\nDisallow: /private\n");
+	if (req.url === "/robots.txt") return text(res, "");
 	if (req.url === "/paper.pdf") {
 		res.writeHead(200, { "Content-Type": "application/pdf" });
 		return res.end(PDF);
@@ -37,7 +36,7 @@ const web = await stubWeb((req, res) => {
 	}
 	if (req.url === "/missing") return html(res, "<p>Not here</p>", 404);
 	if (req.url === "/challenged") return html(res, "<title>Just a moment...</title>", 403, { "cf-mitigated": "challenge" });
-	if (req.url === "/old") return redirect(res, "/private/paper.pdf");
+	if (req.url === "/app") return html(res, RENDERED);
 	if (req.url.startsWith("/loop")) return redirect(res, `/loop${Number(req.url.slice(5) || 0) + 1}`);
 	if (req.url === "/reset") return req.socket.destroy();
 	html(res, "<p>ok</p>");
@@ -45,17 +44,17 @@ const web = await stubWeb((req, res) => {
 const service = await web.start();
 after(() => service.close());
 
-const fetchLink = (url, maxBytes = CAP) => service.post("/fetch", { url, max_bytes: maxBytes });
+const fetchLink = (url, maxBytes) => service.post("/fetch", maxBytes ? { url, max_bytes: maxBytes } : FETCH(url));
 
 test("a linked PDF reaches the gateway as the site sent it, under its content type", async () => {
-	const response = await service.send("/fetch", { url: "http://papers.test/paper.pdf", max_bytes: CAP });
+	const response = await service.send("/fetch", FETCH("http://papers.test/paper.pdf"));
 	assert.equal(response.status, 200);
 	assert.equal(response.headers.get("content-type"), "application/pdf");
 	assert.deepEqual(Buffer.from(await response.arrayBuffer()), PDF);
 });
 
 test("a download reaches the gateway as it arrives, before the site has sent all of it", { timeout: 10_000 }, async () => {
-	const response = await service.send("/fetch", { url: "http://papers.test/held.pdf", max_bytes: CAP });
+	const response = await service.send("/fetch", FETCH("http://papers.test/held.pdf"));
 	const reader = response.body.getReader();
 	const first = await reader.read();
 	assert.ok(first.value.length > 0);
@@ -64,7 +63,7 @@ test("a download reaches the gateway as it arrives, before the site has sent all
 });
 
 test("a download the gateway stops reading is stopped at the site", { timeout: 10_000 }, async () => {
-	const response = await service.send("/fetch", { url: "http://papers.test/endless.pdf", max_bytes: CAP });
+	const response = await service.send("/fetch", FETCH("http://papers.test/endless.pdf"));
 	const reader = response.body.getReader();
 	await reader.read();
 	await reader.cancel();
@@ -88,13 +87,25 @@ test("a Cloudflare challenge is reported as the site's bot protection blocking y
 	assert.equal(response.status, 422);
 	assert.match(response.body.error, /bot protection/);
 	assert.equal(response.body.fetch_error, undefined);
+	assert.equal(web.requestsFor("/challenged").length, 1);
 });
 
-test("a redirect into a path robots.txt disallows is refused before the request to it", async () => {
-	const response = await fetchLink("http://papers.test/old");
-	assert.equal(response.status, 422);
-	assert.match(response.body.error, /robots\.txt/);
-	assert.equal(web.requestsFor("/private/paper.pdf").length, 0);
+test("a web page comes back extracted, its bytes requested once though Chromium renders it", async () => {
+	const response = await service.send("/fetch", FETCH("http://spa.test/app"));
+	assert.equal(response.headers.get("yapit-fetched"), "page");
+	const page = await response.json();
+	assert.equal(page.extraction_method, "playwright");
+	assert.match(page.markdown, /Ringstrasse/);
+	assert.equal(page.title, "App");
+	assert.equal(page.content_type, "text/html; charset=utf-8");
+	assert.equal(page.size_bytes, Buffer.byteLength(RENDERED));
+	assert.equal(web.requests.filter((r) => r.host === "spa.test" && r.path === "/app").length, 1);
+});
+
+test("a page whose body passes the cap is refused with the reader's message", async () => {
+	const response = await fetchLink("http://spa.test/app", 100);
+	assert.equal(response.status, 413);
+	assert.match(response.body.error, /^File too large: downloaded \d+ bytes exceeds maximum of 100 bytes$/);
 });
 
 test("a link that keeps redirecting is refused as too many redirects", async () => {

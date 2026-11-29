@@ -52,6 +52,14 @@ export function httpErrorMessage(status) {
 /** A page yapit will not fetch, or a site that refused yapit: its message is for the reader. */
 export class Refusal extends Error {}
 
+/** A body past its cap; `size` is what had arrived when it passed it. */
+export class TooLarge extends Error {
+	constructor(size) {
+		super(`Body too large: ${size} bytes`);
+		this.size = size;
+	}
+}
+
 /** Cloudflare answers a request it challenges with `cf-mitigated: challenge` in place of the page. */
 export function assertNotChallenged(cfMitigated) {
 	if (cfMitigated === "challenge") throw new Refusal(CHALLENGED);
@@ -138,7 +146,7 @@ export async function readCapped(body, maxBytes) {
 	let size = 0;
 	for await (const chunk of body) {
 		size += chunk.byteLength;
-		if (size > maxBytes) throw new Error("Page too large");
+		if (size > maxBytes) throw new TooLarge(size);
 		chunks.push(chunk);
 	}
 	return Buffer.concat(chunks);

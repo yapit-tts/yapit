@@ -2,16 +2,13 @@
 // Here: every request the extraction service sends carries the headers the signer gave for that request's authority.
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { ARTICLE, SHELL, html, redirect, signedFor, stubWeb, text } from "./stub-web.js";
+import { ARTICLE, FETCH, SHELL, html, redirect, signedFor, stubWeb, text } from "./stub-web.js";
 
 const web = await stubWeb(
 	(req, res) => {
 		if (req.url === "/robots.txt") return text(res, "User-agent: *\nAllow: /\n");
 		if (req.url === "/moved") return redirect(res, "http://elsewhere.test/page");
-		// Chromium names image types in Accept; the plain fetch does not.
-		const browser = req.headers.accept?.includes("image/");
-		if (req.url === "/app") return html(res, browser ? ARTICLE : SHELL);
-		if (req.url === "/app-moved") return browser ? redirect(res, "http://elsewhere.test/app") : html(res, SHELL);
+		if (req.url === "/app") return html(res, SHELL.replace("</body>", `<iframe src="http://elsewhere.test/frame"></iframe></body>`));
 		html(res, ARTICLE);
 	},
 	{ signs: true },
@@ -19,8 +16,7 @@ const web = await stubWeb(
 const service = await web.start();
 after(() => service.close());
 
-const extract = (url) => service.post("/extract", { url, timeout_ms: 20_000 });
-const fromBrowser = (r) => r.headers.accept.includes("image/");
+const extract = (url) => service.post("/fetch", FETCH(url));
 
 function assertSignedFor(seen, authority) {
 	assert.ok(seen, `the site saw the request to ${authority}`);
@@ -42,11 +38,10 @@ test("each redirect hop of the plain fetch is signed for its own authority", asy
 	assertSignedFor(web.requests.find((r) => r.host === "elsewhere.test" && r.path === "/page"), "elsewhere.test");
 });
 
-test("Chromium's document requests, across a redirect to another host, are signed for their own authority", async () => {
-	const response = await extract("http://chromium-moves.test/app-moved");
+test("a document Chromium requests, a frame on another host, is signed for its own authority", async () => {
+	const response = await extract("http://chromium-frames.test/app");
 	assert.equal(response.body.extraction_method, "playwright");
-	const browserRequest = (host, path) => web.requests.find((r) => r.host === host && r.path === path && fromBrowser(r));
-	assertSignedFor(browserRequest("chromium-moves.test", "/app-moved"), "chromium-moves.test");
-	assertSignedFor(browserRequest("elsewhere.test", "/app"), "elsewhere.test");
-	assert.equal(browserRequest("elsewhere.test", "/app").headers["user-agent"], "Mozilla/5.0 (compatible; Yapit/1.0; +https://yapit.md/bot)");
+	const frame = web.requests.find((r) => r.host === "elsewhere.test" && r.path === "/frame");
+	assertSignedFor(frame, "elsewhere.test");
+	assert.equal(frame.headers["user-agent"], "Mozilla/5.0 (compatible; Yapit/1.0; +https://yapit.md/bot)");
 });

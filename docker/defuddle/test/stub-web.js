@@ -114,6 +114,15 @@ export const ARTICLE = `<!doctype html><html><head><title>A walk in Vienna</titl
 /** An app shell: no text until a script runs, so the cascade reaches Chromium. */
 export const SHELL = `<!doctype html><html><head><title>App</title></head><body><div id="root"></div></body></html>`;
 
+/** An app shell whose script writes the article, as an SPA does. */
+export const RENDERED = SHELL.replace(
+	"</body>",
+	`<script>document.getElementById("root").innerHTML = ${JSON.stringify(ARTICLE.match(/<article>[\s\S]*<\/article>/)[0])};</script></body>`,
+);
+
+/** The service's fetch of a link, as the gateway asks for it. */
+export const FETCH = (url) => ({ url, max_bytes: 100 * 1024 * 1024 });
+
 export function signedFor(authority) {
 	return {
 		"Signature-Agent": '"https://yapit.example"',

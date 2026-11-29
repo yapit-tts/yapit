@@ -7,60 +7,54 @@ import pytest
 from fastapi import HTTPException
 
 from yapit.gateway.document import defuddle_client
-from yapit.gateway.document.defuddle_client import fetch_document
-
-REFUSAL = "This site's robots.txt does not allow yapit to fetch this page"
-
-
-@pytest.fixture
-def extraction_service(monkeypatch):
-    """The extraction service, refusing every URL the way it refuses one robots.txt disallows."""
-
-    def handle(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(422, json={"error": REFUSAL})
-
-    client = httpx.AsyncClient(base_url="http://defuddle", transport=httpx.MockTransport(handle))
-    monkeypatch.setattr(defuddle_client, "_client", client)
-
-
-@pytest.mark.asyncio
-async def test_a_refused_extraction_reaches_the_api_as_its_reason(extraction_service):
-    with pytest.raises(HTTPException) as exc_info:
-        await defuddle_client.extract_website("https://example.com/private")
-    assert exc_info.value.status_code == 422
-    assert exc_info.value.detail == REFUSAL
+from yapit.gateway.document.defuddle_client import FetchedDocument, FetchedPage, fetch_link
 
 
 def serve_markdown(monkeypatch, markdown: str) -> None:
+    """A stub extraction service whose every extraction, of a linked page or of uploaded HTML, gives markdown."""
+
     def handle(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(200, json={"markdown": markdown, "title": None, "extraction_method": "static"})
+        if request.url.path == "/fetch":
+            page = {"markdown": markdown, "title": None, "extraction_method": "static"}
+            page |= {"content_type": "text/html", "size_bytes": 900}
+            return httpx.Response(200, headers={"yapit-fetched": "page"}, json=page)
+        return httpx.Response(200, json={"markdown": markdown, "title": None, "extraction_method": "html-direct"})
 
     client = httpx.AsyncClient(base_url="http://defuddle", transport=httpx.MockTransport(handle))
     monkeypatch.setattr(defuddle_client, "_client", client)
+    monkeypatch.setattr(defuddle_client, "log_event", AsyncMock())
 
 
-@pytest.mark.asyncio
-async def test_a_caption_repeating_the_alt_text_of_the_image_before_it_is_dropped(monkeypatch):
+async def linked_page(url: str) -> str:
+    page = await fetch_link(url, MAX_SIZE)
+    assert isinstance(page, FetchedPage)
+    return page.markdown
+
+
+async def uploaded_html(url: str) -> str:
+    return (await defuddle_client.extract_html("<html></html>", url))[0]
+
+
+@pytest.mark.parametrize("extract", [linked_page, uploaded_html])
+async def test_a_caption_repeating_the_alt_text_of_the_image_before_it_is_dropped(monkeypatch, extract):
     serve_markdown(
         monkeypatch,
         "![Header Image](https://cdn.example/a.jpeg)\n\n"
         "Header Image\n\n"
         "For decades, we have all known what good code looks like.\n",
     )
-    markdown, _, _ = await defuddle_client.extract_website("https://example.com/post")
+    markdown = await extract("https://example.com/post")
     assert markdown == (
         "![Header Image](https://cdn.example/a.jpeg)\n\nFor decades, we have all known what good code looks like.\n"
     )
 
 
-@pytest.mark.asyncio
 async def test_a_caption_repeating_the_alt_text_of_an_image_is_dropped(monkeypatch):
     serve_markdown(monkeypatch, "Intro.\n\n![A *red* barn](https://cdn.example/b.png)\n\nA\nred barn\n")
-    markdown, _, _ = await defuddle_client.extract_website("https://example.com/post")
+    markdown = await linked_page("https://example.com/post")
     assert markdown == "Intro.\n\n![A *red* barn](https://cdn.example/b.png)\n"
 
 
-@pytest.mark.asyncio
 async def test_a_paragraph_after_an_image_saying_anything_else_is_kept(monkeypatch):
     page = (
         "![Header Image](https://cdn.example/a.jpeg)\n\n"
@@ -72,7 +66,7 @@ async def test_a_paragraph_after_an_image_saying_anything_else_is_kept(monkeypat
         "![Refer to caption](https://cdn.example/right.png)\n"
     )
     serve_markdown(monkeypatch, page)
-    markdown, _, _ = await defuddle_client.extract_website("https://example.com/post")
+    markdown = await linked_page("https://example.com/post")
     assert markdown == page
 
 
@@ -99,22 +93,45 @@ class TestFetchDocument:
     async def test_the_service_is_asked_for_the_link_within_the_cap(self, service):
         service.answer = httpx.Response(200, headers={"content-type": "application/pdf"}, content=b"%PDF-1.7 body")
 
-        content, content_type = await fetch_document("https://example.com/test.pdf", MAX_SIZE)
+        fetched = await fetch_link("https://example.com/test.pdf", MAX_SIZE)
 
         assert service.asked == [{"url": "https://example.com/test.pdf", "max_bytes": MAX_SIZE}]
-        assert (content, content_type) == (b"%PDF-1.7 body", "application/pdf")
+        assert fetched == FetchedDocument(b"%PDF-1.7 body", "application/pdf")
         service.events.assert_awaited_once()
         assert service.events.await_args.kwargs["data"] == {"content_type": "application/pdf", "size_bytes": 13}
+
+    async def test_a_web_page_comes_back_extracted(self, service):
+        page = {
+            "markdown": "We walked to the Prater.",
+            "title": "A walk",
+            "extraction_method": "static",
+            "content_type": "text/html; charset=utf-8",
+            "size_bytes": 2048,
+        }
+        service.answer = httpx.Response(200, headers={"yapit-fetched": "page"}, json=page)
+
+        assert await fetch_link("https://example.com/walk", MAX_SIZE) == FetchedPage(**page)
+        assert service.events.await_args.kwargs["data"] == {
+            "content_type": "text/html; charset=utf-8",
+            "size_bytes": 2048,
+        }
+
+    async def test_chromium_at_capacity_reads_as_a_busy_service(self, service):
+        service.answer = httpx.Response(503, json={"error": "Service at capacity, try again shortly"})
+
+        with pytest.raises(HTTPException, match="busy") as refused:
+            await fetch_link("https://example.com/app", MAX_SIZE)
+        assert refused.value.status_code == 503
 
     async def test_bytes_without_a_content_type_are_sniffed(self, service):
         service.answer = httpx.Response(200, content=b"%PDF-1.7 body")
 
-        assert (await fetch_document("https://example.com/paper", MAX_SIZE))[1] == "application/pdf"
+        assert (await fetch_link("https://example.com/paper", MAX_SIZE)).content_type == "application/pdf"
 
     async def test_bytes_nothing_names_are_octet_stream(self, service):
         service.answer = httpx.Response(200, content=b"Some content")
 
-        assert (await fetch_document("https://example.com/test", MAX_SIZE))[1] == "application/octet-stream"
+        assert (await fetch_link("https://example.com/test", MAX_SIZE)).content_type == "application/octet-stream"
 
     async def test_a_body_past_the_cap_is_refused_while_it_streams(self, service):
         service.answer = httpx.Response(
@@ -122,7 +139,7 @@ class TestFetchDocument:
         )
 
         with pytest.raises(HTTPException, match="File too large: downloaded") as refused:
-            await fetch_document("https://example.com/test.pdf", 1024 * 1024)
+            await fetch_link("https://example.com/test.pdf", 1024 * 1024)
         assert refused.value.status_code == 413
 
     @pytest.mark.parametrize("code", [413, 422])
@@ -131,7 +148,7 @@ class TestFetchDocument:
         service.answer = httpx.Response(code, json={"error": message})
 
         with pytest.raises(HTTPException) as refused:
-            await fetch_document("https://example.com/private", MAX_SIZE)
+            await fetch_link("https://example.com/private", MAX_SIZE)
         assert (refused.value.status_code, refused.value.detail) == (code, message)
         service.events.assert_not_awaited()
 
@@ -141,7 +158,7 @@ class TestFetchDocument:
         )
 
         with pytest.raises(HTTPException, match="Page not found"):
-            await fetch_document("https://example.com/missing.pdf", MAX_SIZE)
+            await fetch_link("https://example.com/missing.pdf", MAX_SIZE)
         assert service.events.await_args.kwargs["status_code"] == 404
         assert service.events.await_args.kwargs["data"] == {"error": "http_status"}
 
@@ -149,7 +166,7 @@ class TestFetchDocument:
         service.answer = httpx.Response(200, headers={"content-type": "application/pdf"}, stream=_cut_short())
 
         with pytest.raises(HTTPException, match="Unable to reach URL") as refused:
-            await fetch_document("https://example.com/test.pdf", MAX_SIZE)
+            await fetch_link("https://example.com/test.pdf", MAX_SIZE)
         assert refused.value.status_code == 422
         assert service.events.await_args.kwargs["data"]["error"] == "request_error"
 

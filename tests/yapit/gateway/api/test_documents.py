@@ -22,6 +22,7 @@ from yapit.gateway.api.v1.documents import (
     _get_uncached_pages,
 )
 from yapit.gateway.auth import authenticate_optional
+from yapit.gateway.document.defuddle_client import FetchedDocument, FetchedPage
 from yapit.gateway.document.types import CachedDocument, ProcessorConfig
 from yapit.gateway.domain_models import DocumentMetadata
 
@@ -77,8 +78,8 @@ async def test_prepare_and_create_document_from_url(client, as_test_user, sessio
     mock_content = (FIXTURES_DIR / "minimal.pdf").read_bytes()
     mock_content_type = "application/pdf"
 
-    with patch("yapit.gateway.api.v1.documents.fetch_document") as mock_download:
-        mock_download.return_value = (mock_content, mock_content_type)
+    with patch("yapit.gateway.api.v1.documents.fetch_link") as mock_download:
+        mock_download.return_value = FetchedDocument(mock_content, mock_content_type)
 
         # Step 1: Prepare document from URL
         prepare_response = await client.post("/v1/documents/prepare", json={"url": "https://example.com/test.pdf"})
@@ -115,8 +116,8 @@ async def test_prepare_caching(client, as_test_user):
     """Test that prepare endpoint uses cache on repeated calls."""
     mock_content = b"Test content"
 
-    with patch("yapit.gateway.api.v1.documents.fetch_document") as mock_download:
-        mock_download.return_value = (mock_content, "text/plain")
+    with patch("yapit.gateway.api.v1.documents.fetch_link") as mock_download:
+        mock_download.return_value = FetchedDocument(mock_content, "text/plain")
 
         # First call - should download
         response1 = await client.post("/v1/documents/prepare", json={"url": "https://example.com/cached.txt"})
@@ -150,6 +151,47 @@ async def test_upload_and_create_document(client, as_test_user):
     assert upload_data.metadata.file_name == "test.txt"
     assert upload_data.metadata.file_size == len(file_content)
     assert upload_data.endpoint == "document"
+
+
+@pytest.mark.asyncio
+async def test_a_linked_web_page_is_fetched_once_and_made_from_its_extraction(client, as_test_user):
+    page = FetchedPage(
+        markdown="We walked to the [Prater](/prater) and back.",
+        title="A walk in Vienna",
+        extraction_method="static",
+        content_type="text/html; charset=utf-8",
+        size_bytes=2048,
+    )
+
+    with (
+        patch("yapit.gateway.api.v1.documents.fetch_link", return_value=page) as fetch,
+        patch("yapit.gateway.api.v1.documents.extract_html") as extract,
+    ):
+        prepared = await client.post("/v1/documents/prepare", json={"url": "https://example.com/walk"})
+        data = DocumentPrepareResponse.model_validate(prepared.json())
+        created = await client.post("/v1/documents/website", json={"hash": data.hash})
+
+    assert data.endpoint == "website"
+    assert (data.metadata.title, data.metadata.file_size) == ("A walk in Vienna", 2048)
+    assert created.status_code == 201
+    assert fetch.call_count == 1
+    extract.assert_not_called()
+    doc = await client.get(f"/v1/documents/{DocumentCreateResponse.model_validate(created.json()).id}")
+    assert doc.json()["title"] == "A walk in Vienna"
+    assert "https://example.com/prater" in doc.json()["original_text"]
+
+
+@pytest.mark.asyncio
+async def test_a_linked_web_page_with_nothing_to_read_is_refused_at_prepare(client, as_test_user):
+    page = FetchedPage(
+        markdown=" ", title=None, extraction_method="playwright", content_type="text/html", size_bytes=90
+    )
+
+    with patch("yapit.gateway.api.v1.documents.fetch_link", return_value=page):
+        prepared = await client.post("/v1/documents/prepare", json={"url": "https://example.com/app"})
+
+    assert prepared.status_code == 422
+    assert prepared.json()["detail"] == "Could not extract readable content from this page"
 
 
 @pytest.mark.asyncio
@@ -207,13 +249,12 @@ async def test_website_from_upload_extracts_html_against_source_url(client, as_t
     assert upload.status_code == 200
     upload_data = DocumentPrepareResponse.model_validate(upload.json())
 
-    with patch("yapit.gateway.document.website.extract_website") as mock_extract:
+    with patch("yapit.gateway.api.v1.documents.extract_html") as mock_extract:
         mock_extract.return_value = ("Body [x](/y) end.", "Extracted title", "html-direct")
         response = await client.post("/v1/documents/website", json={"hash": upload_data.hash})
 
     assert response.status_code == 201
-    assert mock_extract.call_args.args == (source_url,)
-    assert mock_extract.call_args.kwargs["html"] == html
+    assert mock_extract.call_args.args == (html, source_url)
 
     doc = await client.get(f"/v1/documents/{DocumentCreateResponse.model_validate(response.json()).id}")
     assert "https://example.com/y" in doc.json()["original_text"]
@@ -229,13 +270,12 @@ async def test_website_from_upload_without_source_url(client, as_test_user):
     upload_data = DocumentPrepareResponse.model_validate(upload.json())
     assert upload_data.metadata.url is None
 
-    with patch("yapit.gateway.document.website.extract_website") as mock_extract:
+    with patch("yapit.gateway.api.v1.documents.extract_html") as mock_extract:
         mock_extract.return_value = ("Body.", "Extracted title", "html-direct")
         response = await client.post("/v1/documents/website", json={"hash": upload_data.hash})
 
     assert response.status_code == 201
-    assert mock_extract.call_args.args == (None,)
-    assert mock_extract.call_args.kwargs["html"] == html
+    assert mock_extract.call_args.args == (html, None)
 
 
 @pytest.mark.asyncio
@@ -251,12 +291,12 @@ async def test_website_from_cache_entry_without_origin(client, as_test_user, app
     )
     await app.state.document_cache.store(key, entry.model_dump_json(exclude={"content_from_client"}).encode())
 
-    with patch("yapit.gateway.document.website.extract_website") as mock_extract:
+    with patch("yapit.gateway.api.v1.documents.extract_html") as mock_extract:
         mock_extract.return_value = ("Body.", "Extracted title", "html-direct")
         response = await client.post("/v1/documents/website", json={"hash": key})
 
     assert response.status_code == 201
-    assert mock_extract.call_args.kwargs["html"] == html.decode()
+    assert mock_extract.call_args.args[0] == html.decode()
 
 
 @pytest.mark.asyncio
@@ -265,10 +305,10 @@ async def test_document_create_invalid_page_numbers(client, as_test_user):
     mock_content = b"fake pdf"
 
     with (
-        patch("yapit.gateway.api.v1.documents.fetch_document") as mock_download,
+        patch("yapit.gateway.api.v1.documents.fetch_link") as mock_download,
         patch("yapit.gateway.api.v1.documents._extract_document_info") as mock_extract,
     ):
-        mock_download.return_value = (mock_content, "application/pdf")
+        mock_download.return_value = FetchedDocument(mock_content, "application/pdf")
         mock_extract.return_value = (3, "Test PDF")  # 3 pages
 
         # First prepare the document
@@ -339,10 +379,10 @@ async def test_document_create_extraction_prompt_requires_ai(client, as_test_use
     mock_content = b"fake pdf"
 
     with (
-        patch("yapit.gateway.api.v1.documents.fetch_document") as mock_download,
+        patch("yapit.gateway.api.v1.documents.fetch_link") as mock_download,
         patch("yapit.gateway.api.v1.documents._extract_document_info") as mock_extract,
     ):
-        mock_download.return_value = (mock_content, "application/pdf")
+        mock_download.return_value = FetchedDocument(mock_content, "application/pdf")
         mock_extract.return_value = (1, "Test PDF")
 
         prepare_response = await client.post(
@@ -412,10 +452,8 @@ def test_content_type_detection(content_type, expected):
 @pytest.mark.asyncio
 async def test_prepare_detects_html_with_charset_as_website(client, as_test_user, content_type):
     """Test that HTML pages with charset parameters are correctly detected as websites."""
-    mock_html = b"<!DOCTYPE html><html><body>Test</body></html>"
-
-    with patch("yapit.gateway.api.v1.documents.fetch_document") as mock_download:
-        mock_download.return_value = (mock_html, content_type)
+    with patch("yapit.gateway.api.v1.documents.fetch_link") as mock_download:
+        mock_download.return_value = _page(content_type)
 
         response = await client.post("/v1/documents/prepare", json={"url": "https://example.com/page.html"})
 
@@ -428,16 +466,20 @@ async def test_prepare_detects_html_with_charset_as_website(client, as_test_user
 @pytest.mark.asyncio
 async def test_prepare_website_returns_empty_uncached_pages(client, as_test_user):
     """Test that preparing a website always returns empty uncached pages."""
-    mock_html = b"<!DOCTYPE html><html><body>Test</body></html>"
-
-    with patch("yapit.gateway.api.v1.documents.fetch_document") as mock_download:
-        mock_download.return_value = (mock_html, "text/html")
+    with patch("yapit.gateway.api.v1.documents.fetch_link") as mock_download:
+        mock_download.return_value = _page("text/html")
 
         response = await client.post("/v1/documents/prepare", json={"url": "https://example.com/page.html"})
         assert response.status_code == 200
         data = DocumentPrepareResponse.model_validate(response.json())
         assert data.endpoint == "website"
         assert data.uncached_pages == set()
+
+
+def _page(content_type: str) -> FetchedPage:
+    return FetchedPage(
+        markdown="Test", title=None, extraction_method="static", content_type=content_type, size_bytes=45
+    )
 
 
 # Position update tests

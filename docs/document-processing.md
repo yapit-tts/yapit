@@ -12,7 +12,7 @@ Three ways content enters the system:
 | `POST /v1/documents/website` | URL | See below* |
 | `POST /v1/documents/document` | File upload | See format routing table |
 
-*Website flow branches: arXiv URLs (abs, pdf, alphaxiv, ar5iv) → rewritten to PDF URL in `prepare` so they flow through the document path (surfacing the free vs AI toggle). Other URLs → `extract_website_content` in `website.py`: defuddle service extracts markdown via static fetch + linkedom (Playwright fallback for JS-rendered SPAs). The gateway makes no request to a link itself: `prepare` asks the defuddle service's `POST /fetch`, yapit's one fetcher ([[web-bot-auth]]), which streams the link's bytes back, or answers why it could not, in the words the reader is shown.
+*Website flow branches: arXiv URLs (abs, pdf, alphaxiv, ar5iv) → rewritten to PDF URL in `prepare` so they flow through the document path (surfacing the free vs AI toggle). The gateway makes no request to a link itself: `prepare` asks the defuddle service's `POST /fetch`, yapit's one fetcher ([[web-bot-auth]]), which requests the link once. A web page comes back extracted from those bytes (static linkedom, Playwright fallback for JS-rendered SPAs) and is cached with its extraction, which `/website` makes the document from; anything else streams back as its bytes. Where the link cannot be fetched, the service answers why, in the words the reader is shown.
 
 ### Format Routing
 
@@ -22,8 +22,8 @@ Three ways content enters the system:
 | EPUB | Pandoc via `processors/epub.py` | — (not yet) |
 | Images | — (AI only) | Gemini or OpenAI-compatible |
 | Text/Markdown | Passthrough (parse directly) | — |
-| HTML (file upload) | Defuddle (static+linkedom, Playwright fallback) via `extract_website_content()` | — (future: AI on top of defuddle output) |
-| HTML (URL) | Defuddle (static+linkedom, Playwright fallback) via `extract_website_content()` | — (future: AI on top of defuddle output) |
+| HTML (file upload) | Defuddle on the uploaded bytes (`extract_html()`), no fetch | — (future: AI on top of defuddle output) |
+| HTML (URL) | Defuddle in `POST /fetch` (static+linkedom, Playwright fallback), at prepare | — (future: AI on top of defuddle output) |
 
 `GET /v1/documents/supported-formats` (public, no auth) returns format capabilities (free/ai/has_pages/batch per MIME type). Frontend fetches once per session via `useSupportedFormats` hook and derives UI from it (toggle visibility, metadata banner, accepted file types).
 
@@ -49,36 +49,33 @@ For large documents (auto-toggled at >100 pages), extraction uses the Gemini Bat
 
 ### arXiv URLs
 
-arXiv URLs (arxiv.org, alphaxiv.org, ar5iv) are detected in `documents.py` via `_detect_arxiv_id()`. In `prepare`, the URL is rewritten to `arxiv.org/pdf/{id}` so it downloads as a PDF (surfacing the free vs AI toggle). On the free path, `_run_extraction` tries `arxiv.org/html/{id}` via Playwright+defuddle first. If the HTML version doesn't exist (HTTP ≥400), falls back to pymupdf on the downloaded PDF.
+arXiv URLs (arxiv.org, alphaxiv.org, ar5iv) are detected in `documents.py` via `_detect_arxiv_id()`. In `prepare`, the URL is rewritten to `arxiv.org/pdf/{id}` so it downloads as a PDF (surfacing the free vs AI toggle). On the free path, `_run_extraction` fetches `arxiv.org/html/{id}` through `POST /fetch` first. Where that gives no readable page (no HTML version, any refusal), it falls back to pymupdf on the downloaded PDF.
 
 ## Website Extraction
 
-`yapit/gateway/document/website.py`
-
-**`extract_website_content(url, *, html) → (markdown, title)`** — calls the defuddle service, resolves relative image URLs (when URL is known), raises HTTPException if no content extracted. Accepts either a URL (defuddle fetches it) or raw HTML (defuddle parses directly, no fetch). The HTML path is used for uploaded HTML files.
-
 `yapit/gateway/document/defuddle_client.py`
 
-**`extract_website(url, *, html, timeout_ms) → (markdown, title)`** — HTTP client to the defuddle container (`docker/defuddle/app.js`). Accepts `url` for live fetch or `html` for pre-fetched content. Raises HTTPException on 503 (capacity) and on 422, a refusal whose message goes to the reader as is; lets other errors propagate. Drops a paragraph that repeats, word for word, the alt text of the image just before it (`drop_alt_text_repeats`), which defuddle writes under a figure without a caption.
+**`fetch_link(url, max_size) → FetchedPage | FetchedDocument`** — the gateway's one way to a link, the container's `POST /fetch` (`docker/defuddle/app.js`). A web page (`text/html`, `application/xhtml+xml`) comes back as its extraction under `Yapit-Fetched: page`; anything else as a stream. The service checks `Content-Length` against the cap; the gateway counts a stream against it, sniffs its content type, records `url_fetch`, and reads a stream cut short as a link it could not reach. 413, 422 and 503 come back as HTTPException with the reader's message.
 
-**`fetch_document(url, max_size) → (bytes, content_type)`** — the gateway's download, through the same container's `POST /fetch`. The service checks `Content-Length` against the cap and streams the body; the gateway counts what arrives against the cap, sniffs the content type, records `url_fetch`, and reads a stream cut short as a link it could not reach.
+**`extract_html(html, url) → (markdown, title, method)`** — uploaded HTML through the container's `POST /extract`, which parses it and fetches nothing; `url` is its source, for relative links.
 
-**Defuddle service cascade** (`docker/defuddle/app.js`, Node.js container):
+Both drop a paragraph that repeats, word for word, the alt text of the image just before it (`drop_alt_text_repeats`), which defuddle writes under a figure without a caption.
 
-When given a URL (normal flow):
-Every request goes through `fetcher.js`: one user agent, `robots.txt` checked before each page request and redirect hop, Web Bot Auth signatures where a key is set ([[web-bot-auth]]). A refusal (`robots.txt`, or a `cf-mitigated: challenge` response) ends the cascade and comes back as a 422 with the reader's message.
+`yapit/gateway/document/website.py`: **`readable_markdown(markdown, url)`** resolves relative URLs against the page's and refuses markdown with no content.
 
-1. **Static fetch** (normal UA, 5s timeout) → linkedom → defuddle Node API → return if wordCount > 0, unless the markdown holds an inline `<svg>`: then the page is extracted again in Playwright, styled (below), and that result is returned if it keeps 90% of the static words (`playwright-styled`); otherwise, or if Chromium fails or is at capacity, the static result
-2. **Static fetch** (bot UA) → linkedom → defuddle Node API → return if wordCount > 0
-3. **Playwright fallback** → Chromium navigates to URL via Smokescreen with reduced motion, waits for `load` (5s cap), styles the page's figures (`svg-styles.js`: each canvas becomes a PNG of what it shows, each inline SVG gets its computed styles written inline, since defuddle drops classes and never sees the stylesheet), injects defuddle browser bundle, extracts from rendered DOM. Each navigation request is fetched by the route handler (`route.fetch`, through the context's proxy), so it is checked and signed; Chromium follows a redirect without passing the route again, so a redirect of the page is aborted and navigated to anew
+**Defuddle service** (`docker/defuddle/app.js`, Node.js container):
 
-When given raw HTML (uploaded files): runs defuddle Node API directly, no fetch cascade.
+Every request goes through `fetcher.js`: one user agent, `robots.txt` checked before each page request and redirect hop, Web Bot Auth signatures where a key is set ([[web-bot-auth]]), and every refusal and HTTP error worded for the reader. A `cf-mitigated: challenge` response is reported as the site's bot protection.
+
+A fetched web page is extracted from the bytes fetched:
+1. **Static** → linkedom → defuddle Node API → return if wordCount > 0, unless the markdown holds an inline `<svg>`: then the page is extracted again in Playwright, styled (below), and that result is returned if it keeps 90% of the static words (`playwright-styled`); otherwise, or if Chromium fails or is at capacity, the static result
+2. **Playwright fallback** → Chromium is served the fetched document and navigates to it via Smokescreen with reduced motion, waits for `load` (5s cap), styles the page's figures (`svg-styles.js`: each canvas becomes a PNG of what it shows, each inline SVG gets its computed styles written inline, since defuddle drops classes and never sees the stylesheet), injects defuddle browser bundle, extracts from rendered DOM. Every other navigation request (a frame, a script's) is fetched by the route handler (`route.fetch`, through the context's proxy), so it is checked and signed; Chromium follows a redirect without passing the route again, so such a redirect is aborted
 
 - Static path handles most content sites; Playwright for JS-rendered SPAs and for pages with inline SVG figures
 - All fetches go through Smokescreen SSRF proxy
-- Shared time budget: total never exceeds caller's `timeout_ms` (default 30s). Static timeout is 5s per attempt, leaving Playwright ~20s
+- Extraction budget: 30s after the fetch
 - Playwright: single Chromium instance, new context+page per request, 50 concurrent cap
-- `extraction_method` logged in metrics (`static`, `static-bot`, `playwright`, `playwright-styled`, `html-direct`)
+- `extraction_method` logged in metrics (`static`, `static-bot` for the domains fetched with the bot UA, `playwright`, `playwright-styled`, `html-direct`)
 - `resolve_relative_urls` converts `<img>` tags to `![alt](url)` syntax
 - **Gotcha:** `undici` (used by defuddle) through Smokescreen CONNECT tunnel can get different HTTP responses than curl/browsers (e.g. 200 vs 404 from SPAs). The CONNECT tunnel changes how some servers route requests
 

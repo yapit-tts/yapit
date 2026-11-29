@@ -47,7 +47,7 @@ class CachedDocument(BaseModel):
 
     @property
     def fetch_url(self) -> str | None:
-        """Where to fetch this document from, when the gateway is the one that fetched it.
+        """Where to fetch this document from, when yapit is the one that fetched it.
 
         None for anything a client uploaded: metadata.url is then provenance, and no
         fetch could reproduce the bytes anyway.

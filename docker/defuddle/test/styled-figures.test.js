@@ -1,7 +1,7 @@
 // A page whose static extraction holds an inline SVG is drawn in Chromium, so the SVG keeps the look its stylesheet gives it.
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { html, stubWeb, text } from "./stub-web.js";
+import { FETCH, html, stubWeb, text } from "./stub-web.js";
 
 const PROSE = `<p>We walked from the Ringstrasse to the Prater and back again, stopping at every bakery on the way.</p>
 <p>The coffee was strong, the cake was stronger, and the city was quiet in the early morning light.</p>`;
@@ -25,10 +25,10 @@ const web = await stubWeb((req, res) => {
 		res.writeHead(200, { "Content-Type": "text/css" });
 		return res.end(STYLES);
 	}
-	const browser = req.headers.accept?.includes("image/");
 	if (req.url === "/chart") return html(res, page(PROSE + CHART));
 	// In the browser the article loses its text, as a page can whose script rewrites it.
-	if (req.url === "/chart-emptied") return html(res, page(browser ? CHART : PROSE + CHART));
+	if (req.url === "/chart-emptied")
+		return html(res, page(`${PROSE}${CHART}<script>document.querySelectorAll("article p").forEach((p) => p.remove());</script>`));
 	if (req.url === "/canvas")
 		return html(
 			res,
@@ -40,7 +40,7 @@ const web = await stubWeb((req, res) => {
 const service = await web.start();
 after(() => service.close());
 
-const extract = (url) => service.post("/extract", { url, timeout_ms: 20_000 });
+const extract = (url) => service.post("/fetch", FETCH(url));
 
 test("an inline SVG keeps the stroke, dashes, colours and font size its stylesheet gives it", async () => {
 	const { body } = await extract("http://site.test/chart");

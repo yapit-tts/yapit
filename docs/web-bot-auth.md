@@ -60,4 +60,4 @@ The application is submitted in the Cloudflare dashboard, under Application secu
 
 **Traffic**
 
-> Two to four requests to the page per link a reader adds (a download that tells a PDF from a web page, then extraction, which may retry once and then render the page in Chromium), plus the site's robots.txt, read once for each hop of the download and once for the whole extraction. Requests come from yapit's server; verification is by signature, not by address.
+> One request to the page per link a reader adds, plus the site's robots.txt, read once. A page that needs JavaScript is rendered from the bytes of that one request; Chromium then requests only the page's own scripts, styles, images and frames. Requests come from yapit's server; verification is by signature, not by address.

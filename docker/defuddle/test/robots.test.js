@@ -1,6 +1,6 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { ARTICLE, SHELL, html, redirect, stubWeb, text } from "./stub-web.js";
+import { ARTICLE, FETCH, RENDERED, SHELL, html, redirect, stubWeb, text } from "./stub-web.js";
 
 // Each case is its own host, with its own robots.txt.
 const ROBOTS = {
@@ -11,6 +11,7 @@ const ROBOTS = {
 };
 
 const FRAMED = `<!doctype html><title>Framed</title><iframe src="/frame-a"></iframe><iframe src="/frame-b"></iframe>`;
+const FRAMES_PRIVATE = SHELL.replace("</body>", `<iframe src="/private"></iframe></body>`);
 
 const web = await stubWeb((req, res) => {
 	const host = req.headers.host.split(":")[0];
@@ -21,18 +22,16 @@ const web = await stubWeb((req, res) => {
 		return text(res, ROBOTS[host] ?? "");
 	}
 	if (req.url === "/old") return redirect(res, "/private");
-	// Chromium names image types in Accept; the plain fetch does not.
-	const browser = req.headers.accept?.includes("image/");
-	if (req.url === "/app-to-private") return browser ? redirect(res, "/private") : html(res, SHELL);
-	if (req.url === "/app-to-page") return browser ? redirect(res, "/page") : html(res, SHELL);
-	if (req.url === "/framed-moved") return browser ? redirect(res, "/framed") : html(res, SHELL);
-	if (req.url === "/framed") return html(res, browser ? FRAMED : SHELL);
+	if (req.url === "/frames-private") return html(res, FRAMES_PRIVATE);
+	if (req.url === "/app") return html(res, RENDERED);
+	if (req.url === "/framed-moved") return redirect(res, "/framed");
+	if (req.url === "/framed") return html(res, FRAMED);
 	html(res, ARTICLE);
 });
 const service = await web.start();
 after(() => service.close());
 
-const extract = (url) => service.post("/extract", { url, timeout_ms: 20_000 });
+const extract = (url) => service.post("/fetch", FETCH(url));
 
 function assertRefusedByRobots(response) {
 	assert.equal(response.status, 422);
@@ -83,12 +82,13 @@ test("a redirect into a disallowed path is refused before the request to it", as
 	assert.equal(web.requestsFor("/private").length, 0);
 });
 
-test("Chromium checks every redirect hop of the page against robots.txt", async () => {
-	assertRefusedByRobots(await extract("http://spa.test/app-to-private"));
+test("a document Chromium is led to, a path robots.txt disallows, is never requested", async () => {
+	const response = await extract("http://spa.test/frames-private");
+	assert.equal(response.body.extraction_method, "playwright");
 	assert.equal(web.requestsFor("/private").length, 0);
 });
 
-test("one extraction reads a site's robots.txt once, across its redirect and Chromium's frames", async () => {
+test("one fetch reads a site's robots.txt once, across its redirect and Chromium's frames", async () => {
 	await extract("http://framed.test/framed-moved");
 	const seen = web.requests.filter((r) => r.host === "framed.test");
 	for (const path of ["/framed", "/frame-a", "/frame-b"]) assert.ok(seen.some((r) => r.path === path), `Chromium requested ${path}`);
@@ -96,9 +96,8 @@ test("one extraction reads a site's robots.txt once, across its redirect and Chr
 });
 
 test("without a key, every request goes out unsigned", async () => {
-	const response = await extract("http://unsigned.test/app-to-page");
+	const response = await extract("http://unsigned.test/framed-moved");
 	assert.equal(response.body.extraction_method, "playwright");
-	assert.match(response.body.markdown, /Ringstrasse/, "Chromium followed the redirect to the page");
 	const seen = web.requests.filter((r) => r.host === "unsigned.test");
 	for (const r of seen) assert.equal(r.headers["signature"] ?? r.headers["signature-input"] ?? r.headers["signature-agent"], undefined);
 });
