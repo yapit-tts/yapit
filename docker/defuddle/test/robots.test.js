@@ -11,7 +11,7 @@ const ROBOTS = {
 };
 
 const FRAMED = `<!doctype html><title>Framed</title><iframe src="/frame-a"></iframe><iframe src="/frame-b"></iframe>`;
-const FRAMES_PRIVATE = SHELL.replace("</body>", `<iframe src="/private"></iframe></body>`);
+const FRAMES_PRIVATE = SHELL.replace("</body>", `<iframe src="/private"></iframe><iframe src="/frame-moved"></iframe></body>`);
 
 const web = await stubWeb((req, res) => {
 	const host = req.headers.host.split(":")[0];
@@ -23,6 +23,7 @@ const web = await stubWeb((req, res) => {
 	}
 	if (req.url === "/old") return redirect(res, "/private");
 	if (req.url === "/frames-private") return html(res, FRAMES_PRIVATE);
+	if (req.url === "/frame-moved") return redirect(res, "/private");
 	if (req.url === "/app") return html(res, RENDERED);
 	if (req.url === "/framed-moved") return redirect(res, "/framed");
 	if (req.url === "/framed") return html(res, FRAMED);
@@ -82,9 +83,10 @@ test("a redirect into a disallowed path is refused before the request to it", as
 	assert.equal(web.requestsFor("/private").length, 0);
 });
 
-test("a document Chromium is led to, a path robots.txt disallows, is never requested", async () => {
+test("a document Chromium is led to, a path robots.txt disallows, is never requested, nor redirected to", async () => {
 	const response = await extract("http://spa.test/frames-private");
 	assert.equal(response.body.extraction_method, "playwright");
+	assert.equal(web.requestsFor("/frame-moved").length, 1);
 	assert.equal(web.requestsFor("/private").length, 0);
 });
 

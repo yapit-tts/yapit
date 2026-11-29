@@ -512,12 +512,8 @@ async def prepare_document(
     if isinstance(fetched, FetchedPage):
         content_type = fetched.content_type
         markdown = readable_markdown(fetched.markdown, url)
-        await log_event(
-            "document_extraction_complete",
-            processor_slug=f"defuddle:{fetched.extraction_method}",
-            duration_ms=int((time.monotonic() - t0) * 1000),
-            data={"content_type": "text/html", "chars": len(markdown), "images": 0, "pages": 1},
-        )
+        extraction_ms = int((time.monotonic() - t0) * 1000) - fetched.fetch_ms
+        await _log_website_extraction(fetched.extraction_method, markdown, extraction_ms, user_id=None)
         metadata = DocumentMetadata(
             content_type=content_type,
             total_pages=1,
@@ -706,7 +702,7 @@ async def create_website_document(
     if cached_doc.extraction:
         markdown, defuddle_title = cached_doc.extraction.pages[0].markdown, None
     elif cached_doc.content:
-        markdown, defuddle_title = await _extract_uploaded_html(cached_doc.content, cached_doc.metadata.url, user.id)
+        markdown, defuddle_title = await _extract_held_html(cached_doc.content, cached_doc.metadata.url, user.id)
     else:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -737,19 +733,23 @@ async def create_website_document(
     return DocumentCreateResponse(id=doc.id, title=doc.title)
 
 
-async def _extract_uploaded_html(content: bytes, url: str | None, user_id: str) -> tuple[str, str | None]:
+async def _extract_held_html(content: bytes, url: str | None, user_id: str) -> tuple[str, str | None]:
     """Markdown and title of HTML the gateway holds: uploaded, or fetched but not labelled as a web page."""
     t0 = time.monotonic()
     markdown, title, method = await extract_html(content.decode("utf-8", errors="ignore"), url)
     markdown = readable_markdown(markdown, url)
+    await _log_website_extraction(method, markdown, int((time.monotonic() - t0) * 1000), user_id)
+    return markdown, title
+
+
+async def _log_website_extraction(method: str, markdown: str, duration_ms: int, user_id: str | None) -> None:
     await log_event(
         "document_extraction_complete",
         processor_slug=f"defuddle:{method}",
-        duration_ms=int((time.monotonic() - t0) * 1000),
+        duration_ms=duration_ms,
         user_id=user_id,
         data={"content_type": "text/html", "chars": len(markdown), "images": 0, "pages": 1},
     )
-    return markdown, title
 
 
 async def _billing_precheck(

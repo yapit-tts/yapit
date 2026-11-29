@@ -35,6 +35,8 @@ if (!SIGNER_URL) throw new Error("SIGNER_URL is required (e.g. http://gateway:80
 const PORT = 8001;
 const MAX_CONCURRENT_BROWSER = 50;
 const EXTRACTION_TIMEOUT_MS = 30_000;
+// A page is held whole, as a string and a DOM, so it has a cap of its own below the download's.
+const MAX_PAGE_SIZE = 20 * 1024 * 1024;
 const PAGE_TYPES = ["text/html", "application/xhtml+xml"];
 const BOT_UA = USER_AGENT + " bot";
 const BOT_UA_DOMAINS = ["github.com"];
@@ -219,9 +221,10 @@ function log(method, url, t0, result) {
  * Answers a web page's extraction, as JSON under `Yapit-Fetched: page`, and anything else as its bytes, as they
  * arrive, under the site's content type. Where it cannot, answers 422 (413 for a body over `maxBytes`, 503 with
  * Chromium at capacity) with `error` for the reader, and `fetch_error` with the site's `status` (0 for none) where
- * the site failed rather than yapit refusing.
+ * the site failed rather than yapit refusing. A page's `fetch_ms` is the time its bytes took to arrive.
  */
 async function fetchLink(res, url, maxBytes) {
+	const t0 = performance.now();
 	const call = fetcher.forCall();
 	const userAgent = getInitialUA(url);
 	const unreachable = (e) => {
@@ -253,14 +256,16 @@ async function fetchLink(res, url, maxBytes) {
 
 	const contentType = response.headers.get("content-type");
 	if (PAGE_TYPES.some((type) => contentType?.includes(type))) {
+		const pageCap = Math.min(maxBytes, MAX_PAGE_SIZE);
 		let body;
 		try {
-			body = await readCapped(response.body, maxBytes);
+			body = await readCapped(response.body, pageCap);
 		} catch (e) {
 			if (e instanceof TooLarge)
-				return respond(res, 413, { error: `File too large: downloaded ${e.size} bytes exceeds maximum of ${maxBytes} bytes` });
+				return respond(res, 413, { error: `File too large: downloaded ${e.size} bytes exceeds maximum of ${pageCap} bytes` });
 			return unreachable(e);
 		}
+		const fetchMs = Math.round(performance.now() - t0);
 		let result;
 		try {
 			result = await extract(call, { url, userAgent, contentType, body });
@@ -268,7 +273,7 @@ async function fetchLink(res, url, maxBytes) {
 			if (e instanceof CapacityError) return respond(res, 503, { error: "Service at capacity, try again shortly" });
 			throw e;
 		}
-		return respond(res, 200, { ...result, content_type: contentType, size_bytes: body.length }, { "Yapit-Fetched": "page" });
+		return respond(res, 200, { ...result, content_type: contentType, size_bytes: body.length, fetch_ms: fetchMs }, { "Yapit-Fetched": "page" });
 	}
 
 	res.writeHead(200, contentType ? { "Content-Type": contentType } : {});

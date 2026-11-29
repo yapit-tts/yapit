@@ -113,13 +113,10 @@ signer_app = FastAPI(openapi_url=None)
 @signer_app.post("/sign")
 async def sign(request: SignatureRequest) -> dict[str, str]:
     """The headers for one request to the authority, valid for REQUEST_LIFETIME_S; none without a key."""
-    return _headers_for(request.authority)
-
-
-def _headers_for(authority: str) -> dict[str, str]:
     if _key is None:
         return {}
-    return request_signature_headers(_key, authority, time.time(), base64.b64encode(secrets.token_bytes(64)).decode())
+    nonce = base64.b64encode(secrets.token_bytes(64)).decode()
+    return request_signature_headers(_key, request.authority, time.time(), nonce)
 
 
 def _authority(url: str) -> str:

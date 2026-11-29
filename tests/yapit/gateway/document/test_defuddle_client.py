@@ -16,7 +16,7 @@ def serve_markdown(monkeypatch, markdown: str) -> None:
     def handle(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/fetch":
             page = {"markdown": markdown, "title": None, "extraction_method": "static"}
-            page |= {"content_type": "text/html", "size_bytes": 900}
+            page |= {"content_type": "text/html", "size_bytes": 900, "fetch_ms": 40}
             return httpx.Response(200, headers={"yapit-fetched": "page"}, json=page)
         return httpx.Response(200, json={"markdown": markdown, "title": None, "extraction_method": "html-direct"})
 
@@ -107,14 +107,14 @@ class TestFetchDocument:
             "extraction_method": "static",
             "content_type": "text/html; charset=utf-8",
             "size_bytes": 2048,
+            "fetch_ms": 120,
         }
         service.answer = httpx.Response(200, headers={"yapit-fetched": "page"}, json=page)
 
         assert await fetch_link("https://example.com/walk", MAX_SIZE) == FetchedPage(**page)
-        assert service.events.await_args.kwargs["data"] == {
-            "content_type": "text/html; charset=utf-8",
-            "size_bytes": 2048,
-        }
+        recorded = service.events.await_args.kwargs
+        assert recorded["data"] == {"content_type": "text/html; charset=utf-8", "size_bytes": 2048}
+        assert recorded["duration_ms"] == 120
 
     async def test_chromium_at_capacity_reads_as_a_busy_service(self, service):
         service.answer = httpx.Response(503, json={"error": "Service at capacity, try again shortly"})
@@ -152,15 +152,39 @@ class TestFetchDocument:
         assert (refused.value.status_code, refused.value.detail) == (code, message)
         service.events.assert_not_awaited()
 
-    async def test_a_site_answering_an_http_error_is_recorded_with_its_status(self, service):
+    @pytest.mark.parametrize(
+        ("failure", "recorded"),
+        [
+            (
+                {"error": "Page not found - check the URL", "fetch_error": "http_status", "status": 404},
+                (404, {"error": "http_status"}),
+            ),
+            (
+                {
+                    "error": "Unable to reach URL",
+                    "fetch_error": "request_error",
+                    "status": 0,
+                    "detail": "other side closed",
+                },
+                (0, {"error": "request_error", "detail": "other side closed"}),
+            ),
+        ],
+    )
+    async def test_a_site_that_failed_is_recorded_with_its_status(self, service, failure, recorded):
+        service.answer = httpx.Response(422, json=failure)
+
+        with pytest.raises(HTTPException) as refused:
+            await fetch_link("https://example.com/missing.pdf", MAX_SIZE)
+        assert refused.value.detail == failure["error"]
+        kwargs = service.events.await_args.kwargs
+        assert (kwargs["status_code"], kwargs["data"]) == recorded
+
+    async def test_a_body_exactly_at_the_cap_comes_through(self, service):
         service.answer = httpx.Response(
-            422, json={"error": "Page not found - check the URL", "fetch_error": "http_status", "status": 404}
+            200, headers={"content-type": "application/pdf"}, stream=_chunks(b"x" * 1024, 1024)
         )
 
-        with pytest.raises(HTTPException, match="Page not found"):
-            await fetch_link("https://example.com/missing.pdf", MAX_SIZE)
-        assert service.events.await_args.kwargs["status_code"] == 404
-        assert service.events.await_args.kwargs["data"] == {"error": "http_status"}
+        assert len((await fetch_link("https://example.com/test.pdf", 1024 * 1024)).content) == 1024 * 1024
 
     async def test_a_download_cut_short_reads_as_a_link_that_cannot_be_reached(self, service):
         service.answer = httpx.Response(200, headers={"content-type": "application/pdf"}, stream=_cut_short())

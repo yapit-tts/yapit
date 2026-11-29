@@ -35,8 +35,13 @@ const web = await stubWeb((req, res) => {
 		return res.end("x".repeat(2000));
 	}
 	if (req.url === "/missing") return html(res, "<p>Not here</p>", 404);
+	if (req.url === "/missing.pdf") {
+		res.writeHead(404, { "Content-Type": "application/pdf" });
+		return res.end("gone");
+	}
 	if (req.url === "/challenged") return html(res, "<title>Just a moment...</title>", 403, { "cf-mitigated": "challenge" });
 	if (req.url === "/app") return html(res, RENDERED);
+	if (req.url === "/long") return html(res, `<p>${"a long page ".repeat(2_000_000)}</p>`);
 	if (req.url.startsWith("/loop")) return redirect(res, `/loop${Number(req.url.slice(5) || 0) + 1}`);
 	if (req.url === "/reset") return req.socket.destroy();
 	html(res, "<p>ok</p>");
@@ -77,9 +82,11 @@ test("a body its Content-Length puts over the cap is refused with the reader's m
 });
 
 test("an HTTP error is worded for the reader and carries the site's status, for a page as for a file", async () => {
-	const response = await fetchLink("http://papers.test/missing");
-	assert.equal(response.status, 422);
-	assert.deepEqual(response.body, { error: "Page not found - check the URL", fetch_error: "http_status", status: 404 });
+	for (const path of ["/missing", "/missing.pdf"]) {
+		const response = await fetchLink(`http://papers.test${path}`);
+		assert.equal(response.status, 422);
+		assert.deepEqual(response.body, { error: "Page not found - check the URL", fetch_error: "http_status", status: 404 });
+	}
 });
 
 test("a Cloudflare challenge is reported as the site's bot protection blocking yapit", async () => {
@@ -99,10 +106,17 @@ test("a web page comes back extracted, its bytes requested once though Chromium 
 	assert.equal(page.title, "App");
 	assert.equal(page.content_type, "text/html; charset=utf-8");
 	assert.equal(page.size_bytes, Buffer.byteLength(RENDERED));
+	assert.ok(page.fetch_ms >= 0);
 	assert.equal(web.requests.filter((r) => r.host === "spa.test" && r.path === "/app").length, 1);
 });
 
-test("a page whose body passes the cap is refused with the reader's message", async () => {
+test("a page is held to a cap of its own, below the download's", async () => {
+	const response = await fetchLink("http://spa.test/long");
+	assert.equal(response.status, 413);
+	assert.match(response.body.error, /^File too large: downloaded \d+ bytes exceeds maximum of 20971520 bytes$/);
+});
+
+test("a page whose body passes the download's cap is refused with the reader's message", async () => {
 	const response = await fetchLink("http://spa.test/app", 100);
 	assert.equal(response.status, 413);
 	assert.match(response.body.error, /^File too large: downloaded \d+ bytes exceeds maximum of 100 bytes$/);

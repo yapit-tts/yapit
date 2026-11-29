@@ -74,6 +74,7 @@ A fetched web page is extracted from the bytes fetched:
 - Static path handles most content sites; Playwright for JS-rendered SPAs and for pages with inline SVG figures
 - All fetches go through Smokescreen SSRF proxy
 - Extraction budget: 30s after the fetch
+- A page is held whole (bytes, string, DOM), so it is capped at 20 MB, below the 100 MB download cap a streamed file has
 - Playwright: single Chromium instance, new context+page per request, 50 concurrent cap
 - `extraction_method` logged in metrics (`static`, `static-bot` for the domains fetched with the bot UA, `playwright`, `playwright-styled`, `html-direct`)
 - `resolve_relative_urls` converts `<img>` tags to `![alt](url)` syntax

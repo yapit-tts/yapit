@@ -21,6 +21,7 @@ from yapit.gateway.metrics import log_event
 # The service bounds each wait on a site and on Chromium; this bounds a service that stops answering.
 FETCH_TIMEOUT = httpx.Timeout(10, read=90)
 EXTRACT_TIMEOUT = 30
+# The service words this itself (SITE_UNREACHABLE in docker/defuddle/fetcher.js); a stream it cuts short has no body.
 UNREACHABLE = "Unable to reach URL - check it's correct and accessible"
 BUSY = "Content extraction service is busy — please try again in a moment"
 
@@ -34,6 +35,7 @@ class FetchedPage:
     extraction_method: str
     content_type: str
     size_bytes: int
+    fetch_ms: int
 
 
 @dataclass(frozen=True)
@@ -66,8 +68,9 @@ async def fetch_link(url: str, max_size: int) -> FetchedPage | FetchedDocument:
     assert _client is not None, "Call init_defuddle_client() during app startup"
     start = time.monotonic()
 
-    async def log_fetch(**fields) -> None:
-        await log_event("url_fetch", duration_ms=int((time.monotonic() - start) * 1000), **fields)
+    async def log_fetch(duration_ms: int | None = None, **fields) -> None:
+        elapsed = int((time.monotonic() - start) * 1000)
+        await log_event("url_fetch", duration_ms=elapsed if duration_ms is None else duration_ms, **fields)
 
     async with _client.stream(
         "POST", "/fetch", json={"url": url, "max_bytes": max_size}, timeout=FETCH_TIMEOUT
@@ -86,7 +89,7 @@ async def fetch_link(url: str, max_size: int) -> FetchedPage | FetchedDocument:
             await resp.aread()
             fetched = resp.json()
             page = FetchedPage(**fetched | {"markdown": drop_alt_text_repeats(fetched["markdown"])})
-            await log_fetch(data={"content_type": page.content_type, "size_bytes": page.size_bytes})
+            await log_fetch(page.fetch_ms, data={"content_type": page.content_type, "size_bytes": page.size_bytes})
             logger.info(f"Extracted {url} via {page.extraction_method} ({len(page.markdown)} chars)")
             return page
         content = bytearray()
