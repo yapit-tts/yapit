@@ -10,6 +10,9 @@ A page it will not fetch comes back as a 422 whose message is for the reader.
 import httpx
 from fastapi import HTTPException, status
 from loguru import logger
+from markdown_it.tree import SyntaxTreeNode
+
+from yapit.gateway.markdown import parse_markdown
 
 _client: httpx.AsyncClient | None = None
 
@@ -78,9 +81,47 @@ async def extract_website(
         resp.raise_for_status()
 
     data = resp.json()
-    markdown = data.get("markdown", "")
+    markdown = drop_alt_text_repeats(data.get("markdown", ""))
     title = data.get("title")
     method = data.get("extraction_method", "unknown")
 
     logger.info(f"Extracted {label} via {method} ({len(markdown)} chars)")
     return markdown, title, method
+
+
+def drop_alt_text_repeats(markdown: str) -> str:
+    """The markdown without each paragraph that repeats, word for word, the alt text of the image just before it.
+
+    Since defuddle 0.19.13 a figure without a caption gets its alt text written as one
+    (https://github.com/kepano/defuddle/issues/524).
+    """
+    blocks = parse_markdown(markdown).children
+    lines = markdown.splitlines(keepends=True)
+    dropped: set[int] = set()
+    for image_block, block, next_block in zip(blocks, blocks[1:], [*blocks[2:], None]):
+        alt = _standalone_image_alt(image_block)
+        if alt and block.type == "paragraph" and _words(block.children[0]) == alt:
+            end = next_block.map[0] if next_block and next_block.map else len(lines)
+            dropped.update(range(block.map[0], end))
+    return "".join(line for i, line in enumerate(lines) if i not in dropped)
+
+
+def _standalone_image_alt(block: SyntaxTreeNode) -> list[str] | None:
+    if block.type != "paragraph":
+        return None
+    nodes = [n for n in block.children[0].children if n.type != "softbreak" and (n.type != "text" or n.content.strip())]
+    if len(nodes) == 1 and nodes[0].type == "link" and len(nodes[0].children) == 1:
+        nodes = nodes[0].children
+    return _words(nodes[0]) if len(nodes) == 1 and nodes[0].type == "image" else None
+
+
+def _words(node: SyntaxTreeNode) -> list[str]:
+    return _text(node).split()
+
+
+def _text(node: SyntaxTreeNode) -> str:
+    if node.type in ("text", "code_inline"):
+        return node.content
+    if node.type in ("softbreak", "hardbreak"):
+        return " "
+    return "".join(_text(child) for child in node.children)
