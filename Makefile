@@ -5,21 +5,17 @@ SHELL := bash
 DEV_COMPOSE = docker compose -p yapit-dev --profile metrics --env-file .env --env-file .env.dev -f docker-compose.yml -f docker-compose.dev.yml
 SELFHOST_COMPOSE = docker compose --env-file .env.selfhost -f docker-compose.yml -f docker-compose.selfhost.yml
 
-# Takes a fresh checkout or worktree to a working environment. The hook path is set for this
-# worktree alone, so a checkout on a branch without .githooks keeps the hook it had. Per-worktree
-# config makes a core.bare in the shared config apply to every worktree, so a bare repo's moves
-# into its own config.worktree first (git-worktree(1), CONFIGURATION FILE).
+# Takes a fresh checkout or worktree to a working environment. Every worktree of a repo shares one
+# hooks directory, and the hook `pre-commit install` writes runs the venv of the worktree that
+# installed it; this one runs whichever worktree is committing, in its own environment.
 install:
 	uv sync --all-extras
 	npm ci --prefix frontend --onnxruntime-node-install-cuda=skip
-	@common=$$(git rev-parse --path-format=absolute --git-common-dir); \
-	if [ "$$(git config --file "$$common/config" --get core.bare)" = true ]; then \
-		git config --file "$$common/config.worktree" core.bare true; \
-		git config extensions.worktreeConfig true; \
-		git config --file "$$common/config" --unset core.bare; \
-	fi
-	git config extensions.worktreeConfig true
-	git config --worktree core.hooksPath .githooks
+	@hooks=$$(git rev-parse --path-format=absolute --git-common-dir)/hooks; \
+	mkdir -p "$$hooks" && \
+	printf '%s\n' '#!/usr/bin/env bash' 'exec uv run --frozen --all-extras pre-commit run --hook-stage pre-commit' > "$$hooks/pre-commit" && \
+	chmod +x "$$hooks/pre-commit" && \
+	echo "Installed the pre-commit hook in $$hooks"
 
 define create-dev-user
 	@echo "Creating dev user dev@example.com (prints an API token for it)..."

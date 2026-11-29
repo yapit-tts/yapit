@@ -1,2 +1,0 @@
-#!/usr/bin/env bash
-exec uv run --frozen pre-commit run --hook-stage pre-commit
