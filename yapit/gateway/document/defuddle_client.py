@@ -100,7 +100,7 @@ def drop_alt_text_repeats(markdown: str) -> str:
     dropped: set[int] = set()
     for image_block, block, next_block in zip(blocks, blocks[1:], [*blocks[2:], None]):
         alt = _standalone_image_alt(image_block)
-        if alt and block.type == "paragraph" and _words(block.children[0]) == alt:
+        if alt and block.type == "paragraph" and _words(block) == alt and _standalone_image_alt(block) is None:
             end = next_block.map[0] if next_block and next_block.map else len(lines)
             dropped.update(range(block.map[0], end))
     return "".join(line for i, line in enumerate(lines) if i not in dropped)

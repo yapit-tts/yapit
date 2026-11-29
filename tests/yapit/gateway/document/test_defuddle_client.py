@@ -71,7 +71,9 @@ async def test_a_paragraph_after_an_image_saying_anything_else_is_kept(monkeypat
         "Header Image, taken in 2024\n\n"
         "![](https://cdn.example/c.png)\n\n"
         "At 100% coverage, the leverage you get from the tests increases.\n\n"
-        "Header Image\n"
+        "Header Image\n\n"
+        "![Refer to caption](https://cdn.example/left.png)\n\n"
+        "![Refer to caption](https://cdn.example/right.png)\n"
     )
     serve_markdown(monkeypatch, page)
     markdown, _, _ = await defuddle_client.extract_website("https://example.com/post")
