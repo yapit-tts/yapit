@@ -38,6 +38,7 @@ const EXTRACTION_TIMEOUT_MS = 30_000;
 // A page is held whole, as a string and a DOM, so it has a cap of its own below the download's.
 const MAX_PAGE_SIZE = 20 * 1024 * 1024;
 const PAGE_TYPES = ["text/html", "application/xhtml+xml"];
+const PDF_MAGIC = Buffer.from("%PDF");
 const BOT_UA = USER_AGENT + " bot";
 const BOT_UA_DOMAINS = ["github.com"];
 const LOAD_WAIT_MS = 5_000;
@@ -244,22 +245,39 @@ async function fetchLink(res, url, maxBytes) {
 		await response.body?.cancel();
 		return respond(res, 422, { error: e.message });
 	}
-	if (!response.ok) {
-		await response.body?.cancel();
-		return respond(res, 422, { error: httpErrorMessage(response.status), fetch_error: "http_status", status: response.status });
+	const httpError = () =>
+		respond(res, 422, { error: httpErrorMessage(response.status), fetch_error: "http_status", status: response.status });
+
+	const contentType = response.headers.get("content-type");
+	let body = response.body;
+	let isPage = PAGE_TYPES.some((type) => contentType?.includes(type));
+	if (isPage && body) {
+		let first;
+		try {
+			({ first, body } = await peek(body));
+		} catch (e) {
+			return unreachable(e);
+		}
+		// A PDF a site labels as a web page is still a PDF.
+		isPage = !Buffer.from(first).subarray(0, 4).equals(PDF_MAGIC);
+	}
+	// An app shell's server can answer 404 on a route its script then draws.
+	const appShellRoute = isPage && response.status === 404;
+	if (!response.ok && !appShellRoute) {
+		await body?.cancel();
+		return httpError();
 	}
 	const length = Number(response.headers.get("content-length"));
 	if (length > maxBytes) {
-		await response.body?.cancel();
+		await body?.cancel();
 		return respond(res, 413, { error: `File too large: ${length} bytes exceeds maximum of ${maxBytes} bytes` });
 	}
 
-	const contentType = response.headers.get("content-type");
-	if (PAGE_TYPES.some((type) => contentType?.includes(type))) {
+	if (isPage) {
 		const pageCap = Math.min(maxBytes, MAX_PAGE_SIZE);
-		let body;
+		let page;
 		try {
-			body = await readCapped(response.body, pageCap);
+			page = await readCapped(body, pageCap);
 		} catch (e) {
 			if (e instanceof TooLarge)
 				return respond(res, 413, { error: `File too large: downloaded ${e.size} bytes exceeds maximum of ${pageCap} bytes` });
@@ -268,19 +286,39 @@ async function fetchLink(res, url, maxBytes) {
 		const fetchMs = Math.round(performance.now() - t0);
 		let result;
 		try {
-			result = await extract(call, { url, userAgent, contentType, body });
+			result = await extract(call, { url, userAgent, contentType, body: page });
 		} catch (e) {
 			if (e instanceof CapacityError) return respond(res, 503, { error: "Service at capacity, try again shortly" });
 			throw e;
 		}
-		return respond(res, 200, { ...result, content_type: contentType, size_bytes: body.length, fetch_ms: fetchMs }, { "Yapit-Fetched": "page" });
+		if (appShellRoute && !result.markdown.trim()) return httpError();
+		return respond(res, 200, { ...result, content_type: contentType, size_bytes: page.length, fetch_ms: fetchMs }, { "Yapit-Fetched": "page" });
 	}
 
 	res.writeHead(200, contentType ? { "Content-Type": contentType } : {});
-	if (!response.body) return res.end();
+	if (!body) return res.end();
 	// A gateway that stops reading, at its cap or by failing, cancels the download; a site that stops sending
 	// cuts the response short, which the gateway reads as a link it could not reach.
-	await pipeline(Readable.fromWeb(response.body), res).catch((e) => console.log(`Fetch of ${url} cut short: ${e.message}`));
+	await pipeline(Readable.fromWeb(body), res).catch((e) => console.log(`Fetch of ${url} cut short: ${e.message}`));
+}
+
+/** The body's first chunk, and the body whole again, that chunk included. */
+async function peek(body) {
+	const reader = body.getReader();
+	const { value: first = new Uint8Array(), done } = await reader.read();
+	const whole = new ReadableStream({
+		start(controller) {
+			if (first.length) controller.enqueue(first);
+			if (done) controller.close();
+		},
+		async pull(controller) {
+			const { value, done } = await reader.read();
+			if (done) controller.close();
+			else controller.enqueue(value);
+		},
+		cancel: (reason) => reader.cancel(reason),
+	});
+	return { first, body: whole };
 }
 
 // --- HTTP server ---

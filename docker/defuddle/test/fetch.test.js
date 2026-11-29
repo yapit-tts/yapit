@@ -1,7 +1,7 @@
 // The gateway's fetch of a reader's link: the service is the one that reaches the site, and passes the bytes on.
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { FETCH, RENDERED, html, redirect, stubWeb, text } from "./stub-web.js";
+import { FETCH, RENDERED, SHELL, html, redirect, stubWeb, text } from "./stub-web.js";
 
 const PDF = Buffer.from("%PDF-1.7\n" + "a page of the paper\n".repeat(500));
 
@@ -34,7 +34,9 @@ const web = await stubWeb((req, res) => {
 		res.writeHead(200, { "Content-Type": "application/pdf", "Content-Length": 2000 });
 		return res.end("x".repeat(2000));
 	}
-	if (req.url === "/missing") return html(res, "<p>Not here</p>", 404);
+	if (req.url === "/missing") return html(res, SHELL, 404);
+	if (req.url === "/app/route") return html(res, RENDERED, 404);
+	if (req.url === "/labelled-a-page.pdf") return html(res, PDF);
 	if (req.url === "/missing.pdf") {
 		res.writeHead(404, { "Content-Type": "application/pdf" });
 		return res.end("gone");
@@ -81,7 +83,22 @@ test("a body its Content-Length puts over the cap is refused with the reader's m
 	assert.equal(response.body.error, "File too large: 2000 bytes exceeds maximum of 1000 bytes");
 });
 
-test("an HTTP error is worded for the reader and carries the site's status, for a page as for a file", async () => {
+test("an app shell its server answers 404 for, whose script draws the page, comes back extracted", async () => {
+	const response = await service.send("/fetch", FETCH("http://spa.test/app/route"));
+	assert.equal(response.status, 200);
+	const page = await response.json();
+	assert.equal(page.extraction_method, "playwright");
+	assert.match(page.markdown, /Ringstrasse/);
+});
+
+test("a PDF a site labels as a web page reaches the gateway as its bytes", async () => {
+	const response = await service.send("/fetch", FETCH("http://papers.test/labelled-a-page.pdf"));
+	assert.equal(response.status, 200);
+	assert.equal(response.headers.get("yapit-fetched"), null);
+	assert.deepEqual(Buffer.from(await response.arrayBuffer()), PDF);
+});
+
+test("an HTTP error is worded for the reader and carries the site's status, for a page that draws nothing as for a file", async () => {
 	for (const path of ["/missing", "/missing.pdf"]) {
 		const response = await fetchLink(`http://papers.test${path}`);
 		assert.equal(response.status, 422);

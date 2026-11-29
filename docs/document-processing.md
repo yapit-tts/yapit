@@ -55,7 +55,7 @@ arXiv URLs (arxiv.org, alphaxiv.org, ar5iv) are detected in `documents.py` via `
 
 `yapit/gateway/document/defuddle_client.py`
 
-**`fetch_link(url, max_size) → FetchedPage | FetchedDocument`** — the gateway's one way to a link, the container's `POST /fetch` (`docker/defuddle/app.js`). A web page (`text/html`, `application/xhtml+xml`) comes back as its extraction under `Yapit-Fetched: page`; anything else as a stream. The service checks `Content-Length` against the cap; the gateway counts a stream against it, sniffs its content type, records `url_fetch`, and reads a stream cut short as a link it could not reach. 413, 422 and 503 come back as HTTPException with the reader's message.
+**`fetch_link(url, max_size) → FetchedPage | FetchedDocument`** — the gateway's one way to a link, the container's `POST /fetch` (`docker/defuddle/app.js`). A web page (`text/html`, `application/xhtml+xml`, unless its body starts with `%PDF`) comes back as its extraction under `Yapit-Fetched: page`; anything else as a stream. A web page answering 404 is extracted too, since an app shell's server can answer 404 on a route its script draws; only where that extraction yields nothing is it reported as the 404. The service checks `Content-Length` against the cap; the gateway counts a stream against it, sniffs its content type, records `url_fetch`, and reads a stream cut short as a link it could not reach. 413, 422 and 503 come back as HTTPException with the reader's message.
 
 **`extract_html(html, url) → (markdown, title, method)`** — uploaded HTML through the container's `POST /extract`, which parses it and fetches nothing; `url` is its source, for relative links.
 

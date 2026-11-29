@@ -123,8 +123,9 @@ class TestFetchDocument:
             await fetch_link("https://example.com/app", MAX_SIZE)
         assert refused.value.status_code == 503
 
-    async def test_bytes_without_a_content_type_are_sniffed(self, service):
-        service.answer = httpx.Response(200, content=b"%PDF-1.7 body")
+    @pytest.mark.parametrize("headers", [{}, {"content-type": "text/html"}])
+    async def test_a_pdf_is_read_as_a_pdf_whatever_its_label(self, service, headers):
+        service.answer = httpx.Response(200, headers=headers, content=b"%PDF-1.7 body")
 
         assert (await fetch_link("https://example.com/paper", MAX_SIZE)).content_type == "application/pdf"
 
