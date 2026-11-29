@@ -183,8 +183,7 @@ Later:
 ## Development
 
 ```bash
-uv sync                              # install Python dependencies
-npm install --prefix frontend        # install frontend dependencies
+make install                         # Python and frontend dependencies, pre-commit hook
 make dev-env 2>/dev/null || touch .env  # decrypt secrets, or create empty .env
 make dev-cpu                         # start backend services (Docker Compose)
 cd frontend && npm run dev           # start frontend

@@ -5,6 +5,13 @@ SHELL := bash
 DEV_COMPOSE = docker compose -p yapit-dev --profile metrics --env-file .env --env-file .env.dev -f docker-compose.yml -f docker-compose.dev.yml
 SELFHOST_COMPOSE = docker compose --env-file .env.selfhost -f docker-compose.yml -f docker-compose.selfhost.yml
 
+# Takes a fresh checkout or worktree to a working environment. The hook path is relative, so each
+# worktree of the repo runs the hook from its own checkout, with its own environment.
+install:
+	uv sync --all-extras
+	npm ci --prefix frontend --onnxruntime-node-install-cuda=skip
+	git config core.hooksPath .githooks
+
 define create-dev-user
 	@echo "Creating dev user dev@example.com (prints an API token for it)..."
 	uv run python scripts/create_user.py

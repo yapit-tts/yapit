@@ -5,6 +5,7 @@ READ THE `Makefile` — it documents all common commands/workflows.
 ## Quick Start
 
 ```bash
+make install      # Python and frontend dependencies, pre-commit hook; run in every fresh checkout or worktree
 make dev-cpu      # Start backend
 cd frontend && npm run dev  # Start frontend separately
 ```
@@ -51,8 +52,7 @@ This takes 5 seconds and catches most runtime failures (import errors, type erro
 
 ## Frontend (npm)
 
-- **onnxruntime CUDA issue:** Fresh `npm install` may fail with "CUDA 11 binaries not supported". Fix: `npm install --onnxruntime-node-install-cuda=skip`
-- **Version drift:** Always copy `package-lock.json` when setting up worktrees to avoid dependency version mismatches
+- **onnxruntime CUDA issue:** A plain `npm install` may fail with "CUDA 11 binaries not supported"; `make install` passes `--onnxruntime-node-install-cuda=skip`.
 
 ## Dependencies (uv)
 
@@ -60,11 +60,6 @@ This takes 5 seconds and catches most runtime failures (import errors, type erro
 - `dependencies` — the full gateway stack (~25 packages: FastAPI, SQLModel, Redis, Stripe, etc.)
 - `test` optional group — testing (pytest, testcontainers, websockets)
 - `dev` optional group — development tools (pre-commit, tyro)
-
-**Local dev setup:**
-```bash
-uv sync --all-extras  # Install base + test + dev
-```
 
 **Adding dependencies:**
 ```bash
@@ -75,7 +70,7 @@ uv add --optional dev <package>~=<version>    # Dev tools
 
 **Common mistakes:**
 - `uv add <package>>=<version>` → use `~=` for compatible releases
-- `uv sync` without `--all-extras` → missing test/dev deps
+- `uv sync` without `--all-extras` → missing test/dev deps (`make install` passes it)
 
 **Running Python:**
 - Always use `uv run ...` or activate venv first
