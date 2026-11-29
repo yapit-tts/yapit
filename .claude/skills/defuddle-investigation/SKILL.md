@@ -59,7 +59,8 @@ Pull and read the source at `~/repos/github/kepano/defuddle/src/`. Key files:
 | `markdown.ts` | Turndown rules for markdown conversion |
 | `constants.ts` | Selectors, allowed attributes, `PRESERVE_ELEMENTS` |
 
-**Known architectural constraint:** Defuddle operates on a `cloneNode(true)` copy of the document (defuddle.ts ~line 450). The clone has `defaultView: null`, so `getComputedStyle` never runs — even in a real browser. Only inline styles and class-name patterns are checked for hidden element detection. This means any element hidden purely via external CSS stylesheet will survive.
+**Known architectural constraint:** Under linkedom (defuddle.md, yapit's static path) there is no `defaultView`, so `getComputedStyle` never runs: only inline styles and class-name patterns are checked for hidden elements, and an element hidden purely by an external stylesheet survives.
+In a real browser the hidden-element and small-image checks do read computed styles from the live window: on a Playwright run, `debug.removals` lists stylesheet-hidden navigation as `display:none`.
 
 ### 4. Verify hypotheses before writing
 
@@ -72,7 +73,7 @@ Every root cause claim must be tested. Write a verification script to `/tmp/` an
 
 ### 5. Write one issue per problem
 
-Each issue is a separate markdown file in the repo root: `defuddle-issue-{short-name}.md`
+Each issue is a separate markdown file in the session page's `show/` directory (`session-page` prints it): `defuddle-issue-{short-name}.md`. The hub serves that directory and refuses files at the repo root, so a draft linked from the repo root reaches max as a dead link.
 
 **Follow the style of past issues** (fetch them with `gh issue view {N} -R kepano/defuddle`). Structure:
 
@@ -129,17 +130,18 @@ Always file an issue first. Additionally submit a PR only when ALL of these hold
 
 ### PR workflow
 
-1. Clone fresh from GitHub (not from local): `git clone https://github.com/kepano/defuddle.git /tmp/defuddle-pr`. Verify HEAD matches `gh api -X GET repos/kepano/defuddle/commits/main --jq '.sha[:7]'` — the fork remote or stale fetch can silently put you on old code.
-2. `npm install && npm test` — verify clean baseline
-3. Create a **minimal** fixture + expected output following the conventions in defuddle's `CLAUDE.md`. Minimal means: only the HTML structure needed to trigger the bug. Don't replicate the full page — strip everything that isn't load-bearing for the reproduction. Unrelated elements create noise in the expected output and can cause the test to break for reasons unrelated to the bug.
-4. Run tests → must **fail** (proves the fixture exercises the bug)
-5. Apply fix
-6. Run tests → must **pass**, full suite must stay green
-7. Finish the refactor — if your fix touches a pattern that exists in multiple places, apply it everywhere. A PR that fixes two of three call sites isn't "surgical," it's incomplete. (E.g. extracting a helper but leaving one inline copy "to be safe" just creates cleanup for the maintainer.)
-8. Spawn a subagent to review your changes before submission
-9. Add fork remote and push branch: `git remote add fork https://github.com/MaxWolf-01/defuddle.git` (the fork already exists from prior PRs), then `git push fork <branch>`. Open PR with `gh pr create`.
-10. PR body should just be `Fixes #NNN` — the issue already has the explanation. Check recent merged PRs for kepano's style.
-11. No Co-Authored-By lines for external contributions
+1. Check that nobody has opened a PR for the issue already, before building and again right before opening: `gh pr list -R kepano/defuddle --state all --search "<issue number> in:body"`. Other contributors pick up freshly filed issues within days. If one exists, compare it with what you would submit and bring max the comparison instead of a duplicate.
+2. Clone fresh from GitHub (not from local): `git clone https://github.com/kepano/defuddle.git /tmp/defuddle-pr`. Verify HEAD matches `gh api -X GET repos/kepano/defuddle/commits/main --jq '.sha[:7]'` — the fork remote or stale fetch can silently put you on old code.
+3. `npm install && npm test` — verify clean baseline
+4. Create a **minimal** fixture + expected output following the conventions in defuddle's `CLAUDE.md`. Minimal means: only the HTML structure needed to trigger the bug. Don't replicate the full page — strip everything that isn't load-bearing for the reproduction. Unrelated elements create noise in the expected output and can cause the test to break for reasons unrelated to the bug.
+5. Run tests → must **fail** (proves the fixture exercises the bug)
+6. Apply fix
+7. Run tests → must **pass**, full suite must stay green
+8. Finish the refactor — if your fix touches a pattern that exists in multiple places, apply it everywhere. A PR that fixes two of three call sites isn't "surgical," it's incomplete. (E.g. extracting a helper but leaving one inline copy "to be safe" just creates cleanup for the maintainer.)
+9. Spawn a subagent to review your changes before submission
+10. Add fork remote and push branch: `git remote add fork https://github.com/MaxWolf-01/defuddle.git` (the fork already exists from prior PRs), then `git push fork <branch>`. Open PR with `gh pr create`.
+11. PR body should just be `Fixes #NNN` — the issue already has the explanation. Check recent merged PRs for kepano's style.
+12. No Co-Authored-By lines or other trailers for external contributions. A hook in this environment appends a `Session:` trailer to every `git commit`, `--amend` and `core.hooksPath=/dev/null` included: check `git log -1 --format=%B` before pushing, and rewrite a commit's message with `git commit-tree "HEAD^{tree}" -p HEAD~1 -m "<subject>"` plus `git update-ref refs/heads/<branch> <new sha>`.
 
 Reuse `/tmp/test_defuddle.mjs` for all manual testing — the user has to approve each unique filename for `node` execution.
 
@@ -149,8 +151,8 @@ Yapit runs defuddle in an isolated Node.js container (`docker/defuddle/app.js`) 
 
 1. **Static fetch + linkedom** (default) — `Defuddle(html, url, { markdown: true })` via the `defuddle/node` API. No browser, no JS execution. Handles most content sites.
 2. **Bot UA retry** — same as above but with a bot user agent. Some sites serve pre-rendered content to bots.
-3. **Playwright fallback** — real Chromium browser, defuddle browser bundle injected via `context.addInitScript()`, `Defuddle(document, { url, markdown: true }).parseAsync()` in-page. Reserved for JS-rendered SPAs.
+3. **Playwright fallback** — real Chromium browser, defuddle browser bundle injected via `context.addInitScript()`, `Defuddle(document, { url, markdown: true }).parseAsync()` in-page. For JS-rendered SPAs, and (`playwright-styled`) for pages whose static markdown holds an inline `<svg>`: `docker/defuddle/svg-styles.js` first writes each SVG's computed styles inline and turns each canvas into a PNG.
 
-The `cloneNode` limitation applies to both static (linkedom) and Playwright paths — stylesheet-hidden elements leak regardless.
+The static path sees no stylesheet, so stylesheet-hidden elements leak there; the Playwright path reads computed styles.
 
-When investigating extraction issues, first check which path was used (container logs show `static:`, `static-bot:`, or `playwright:` prefix). If defuddle.md produces better output than yapit, the issue is likely in which extraction path was taken, not in defuddle itself.
+When investigating extraction issues, first check which path was used (container logs show `static:`, `static-bot:`, `playwright:` or `playwright-styled:` prefix). If defuddle.md produces better output than yapit, the issue is likely in which extraction path was taken, not in defuddle itself.
