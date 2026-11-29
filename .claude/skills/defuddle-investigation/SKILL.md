@@ -46,30 +46,10 @@ This checks whether defuddle's hidden-element detection (inline styles, class pa
 
 ### 4. Trace root causes in defuddle source
 
-Pull and read the source at `~/repos/github/kepano/defuddle/src/`. Key files:
-
-| File | Handles |
-|------|---------|
-| `elements/code.ts` | Code block recognition, language detection, content extraction |
-| `elements/headings.ts` | Heading cleanup, permalink stripping |
-| `elements/footnotes.ts` | Footnote detection and standardization |
-| `standardize.ts` | Pre-processing: element transforms, attribute stripping, site-specific fixes (arXiv, Verso, etc.) |
-| `defuddle.ts` | Main pipeline: cloning, hidden element removal, scoring, selector removal |
-| `scoring.ts` | Content scoring, navigation detection, `isLikelyContent` |
-| `markdown.ts` | Turndown rules for markdown conversion |
-| `constants.ts` | Selectors, allowed attributes, `PRESERVE_ELEMENTS` |
-
 **Known architectural constraint:** Under linkedom (defuddle.md, yapit's static path) there is no `defaultView`, so `getComputedStyle` never runs: only inline styles and class-name patterns are checked for hidden elements, and an element hidden purely by an external stylesheet survives.
 In a real browser the hidden-element and small-image checks do read computed styles from the live window: on a Playwright run, `debug.removals` lists stylesheet-hidden navigation as `display:none`.
 
 ### 4. Verify hypotheses before writing
-
-Every root cause claim must be tested. Write a verification script to `/tmp/` and run it with `uv run python /tmp/script.py` — this is auto-approved unlike `python -c` which prompts every time. Always use this pattern for verification, never inline `python -c`. Don't state something as fact until confirmed with code. Common verification patterns:
-
-- Check if an element has inline styles: `el.getAttribute('style')`
-- Check cloneNode behavior: clone the doc, check `clone.defaultView`
-- Check what defuddle's selectors match: `document.querySelectorAll(selector)`
-- Check computed styles on originals: `getComputedStyle(el).display`
 
 ### 5. Write one issue per problem
 
@@ -142,8 +122,6 @@ Always file an issue first. Additionally submit a PR only when ALL of these hold
 10. Add fork remote and push branch: `git remote add fork https://github.com/MaxWolf-01/defuddle.git` (the fork already exists from prior PRs), then `git push fork <branch>`. Open PR with `gh pr create`.
 11. PR body should just be `Fixes #NNN` — the issue already has the explanation. Check recent merged PRs for kepano's style.
 12. No Co-Authored-By lines or other trailers for external contributions. A hook in this environment appends a `Session:` trailer to every `git commit`, `--amend` and `core.hooksPath=/dev/null` included: check `git log -1 --format=%B` before pushing, and rewrite a commit's message with `git commit-tree "HEAD^{tree}" -p HEAD~1 -m "<subject>"` plus `git update-ref refs/heads/<branch> <new sha>`.
-
-Reuse `/tmp/test_defuddle.mjs` for all manual testing — the user has to approve each unique filename for `node` execution.
 
 ## Yapit Pipeline Context
 
