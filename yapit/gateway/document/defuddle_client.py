@@ -8,6 +8,7 @@ A page it will not fetch comes back as a 422 whose message is for the reader.
 """
 
 import re
+from itertools import pairwise
 
 import httpx
 from fastapi import HTTPException, status
@@ -100,7 +101,7 @@ def drop_alt_text_repeats(markdown: str) -> str:
     blocks = parse_markdown(markdown).children
     lines = re.sub(r"\r\n?", "\n", markdown).split("\n")
     dropped: set[int] = set()
-    for image_block, block in zip(blocks, blocks[1:]):
+    for image_block, block in pairwise(blocks):
         alt = _standalone_image_alt(image_block)
         if alt and block.type == "paragraph" and _words(block) == alt and _standalone_image_alt(block) is None:
             assert block.map is not None
