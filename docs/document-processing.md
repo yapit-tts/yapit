@@ -59,7 +59,7 @@ arXiv URLs (arxiv.org, alphaxiv.org, ar5iv) are detected in `documents.py` via `
 
 `yapit/gateway/document/defuddle_client.py`
 
-**`extract_website(url, *, html, timeout_ms) → (markdown, title)`** — HTTP client to the defuddle container (`docker/defuddle/app.js`). Accepts `url` for live fetch or `html` for pre-fetched content. Raises HTTPException on 503 (capacity) and on 422, a refusal whose message goes to the reader as is; lets other errors propagate. `assert_robots_allow(url)` asks the same container's `POST /robots` for the gateway's own download.
+**`extract_website(url, *, html, timeout_ms) → (markdown, title)`** — HTTP client to the defuddle container (`docker/defuddle/app.js`). Accepts `url` for live fetch or `html` for pre-fetched content. Raises HTTPException on 503 (capacity) and on 422, a refusal whose message goes to the reader as is; lets other errors propagate. Drops a paragraph that repeats, word for word, the alt text of the image just before it (`drop_alt_text_repeats`), which defuddle writes under a figure without a caption. `assert_robots_allow(url)` asks the same container's `POST /robots` for the gateway's own download.
 
 **Defuddle service cascade** (`docker/defuddle/app.js`, Node.js container):
 
