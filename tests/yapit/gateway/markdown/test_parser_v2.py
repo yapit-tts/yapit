@@ -627,6 +627,31 @@ class TestBasicBlockTypes:
         doc = transform(parse_markdown(f"![{alt}](fig.png)"))
         assert doc.get_audio_blocks() == [alt]
 
+    @pytest.mark.parametrize(
+        "md",
+        [
+            "[![A cute cat](cat.png?w=50)](https://example.com/cat)",
+            "[![A cute cat](cat.png?w=50)](https://example.com/cat)<yap-cap>A cute cat</yap-cap>",
+        ],
+    )
+    def test_link_wrapped_image_is_the_bare_image_block(self, md):
+        bare = transform(parse_markdown(md.replace("[![", "![").replace("](https://example.com/cat)", "")))
+        doc = transform(parse_markdown(md))
+        assert isinstance(doc.blocks[0], ImageBlock)
+        assert doc.blocks[0] == bare.blocks[0]
+
+    @pytest.mark.parametrize(
+        "md",
+        [
+            "[![A cute cat](cat.png) and a dog](https://example.com/cat)",
+            "[![A cute cat](cat.png)](https://example.com/cat) and a dog",
+        ],
+    )
+    def test_link_holding_an_image_and_text_stays_a_paragraph(self, md):
+        doc = transform(parse_markdown(md))
+        assert not isinstance(doc.blocks[0], ImageBlock)
+        assert ast_contains(doc.blocks[0].ast, "inline_image")
+
     def test_inline_image_with_placeholder_alt_is_silent(self):
         """A linked video thumbnail above its title reads only the title."""
         md = "[![pic](thumb.jpg)](https://youtu.be/x)  \n[AI is SO Smart](https://youtu.be/x)"
