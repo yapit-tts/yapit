@@ -543,6 +543,12 @@ export function UnifiedInput() {
         <Textarea
           value={value}
           onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && showTextMode && value.trim() && !isCreating) {
+              e.preventDefault();
+              handleTextSubmit();
+            }
+          }}
           placeholder="Paste a URL, drop a file, or type text..."
           className={cn(
             "min-h-[140px] pr-14 resize-none transition-all text-base",
