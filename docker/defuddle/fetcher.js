@@ -9,7 +9,7 @@ import robotsParser from "robots-parser";
 
 export const USER_AGENT = "Mozilla/5.0 (compatible; Yapit/1.0; +https://yapit.md/bot)";
 const ROBOTS_PRODUCT_TOKEN = "Yapit";
-export const MAX_REDIRECTS = 10;
+const MAX_REDIRECTS = 10;
 const ROBOTS_TIMEOUT_MS = 5_000;
 const ROBOTS_MAX_BYTES = 512 * 1024;
 // The longest a site may keep yapit waiting for its headers, or between two pieces of its body.

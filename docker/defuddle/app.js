@@ -104,7 +104,7 @@ async function extractPlaywright(call, page, timeoutMs) {
 		const request = route.request();
 		if (!request.isNavigationRequest()) return route.continue();
 		if (request.frame().parentFrame() === null && sameDocument(request.url(), page.url)) {
-			return route.fulfill({ status: page.status, headers: page.headers, body: page.body });
+			return route.fulfill({ contentType: page.contentType, body: page.body });
 		}
 		try {
 			await call.assertAllowed(request.url());
@@ -261,11 +261,9 @@ async function fetchLink(res, url, maxBytes) {
 				return respond(res, 413, { error: `File too large: downloaded ${e.size} bytes exceeds maximum of ${maxBytes} bytes` });
 			return unreachable(e);
 		}
-		// fetch has decoded the body, so the headers that framed the encoded one no longer describe it.
-		const headers = Object.fromEntries([...response.headers].filter(([name]) => !["content-encoding", "content-length", "transfer-encoding"].includes(name)));
 		let result;
 		try {
-			result = await extract(call, { url, userAgent, status: response.status, headers, body });
+			result = await extract(call, { url, userAgent, contentType, body });
 		} catch (e) {
 			if (e instanceof CapacityError) return respond(res, 503, { error: "Service at capacity, try again shortly" });
 			throw e;
