@@ -103,6 +103,7 @@ def drop_alt_text_repeats(markdown: str) -> str:
     for image_block, block in zip(blocks, blocks[1:]):
         alt = _standalone_image_alt(image_block)
         if alt and block.type == "paragraph" and _words(block) == alt and _standalone_image_alt(block) is None:
+            assert block.map is not None
             start, end = block.map
             while end < len(lines) and not lines[end].strip():
                 end += 1
