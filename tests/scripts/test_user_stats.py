@@ -313,7 +313,7 @@ def test_prod_reads_are_read_only_copies(tmp_path: Path) -> None:
     calls.mkdir()
     fake_ssh = tmp_path / "ssh"
     fake_ssh.write_text(
-        "#!/bin/bash\n"
+        "#!/usr/bin/env bash\n"
         f'n=$(ls {calls} | wc -l); printf "%s\\n" "$@" > {calls}/$n.args; cat > {calls}/$n.sql\n'
         f'if grep -q useraccount {calls}/$n.sql; then echo "id,email,name,signed_up,last_sign_in,providers,plan,status,documents";'
         ' else echo "user_id,day"; fi\n'

@@ -1,9 +1,21 @@
-SHELL := /bin/bash
+SHELL := bash
 
 -include .env
 
 DEV_COMPOSE = docker compose -p yapit-dev --profile metrics --env-file .env --env-file .env.dev -f docker-compose.yml -f docker-compose.dev.yml
 SELFHOST_COMPOSE = docker compose --env-file .env.selfhost -f docker-compose.yml -f docker-compose.selfhost.yml
+
+# Takes a fresh checkout or worktree to a working environment. Every worktree of a repo shares one
+# hooks directory, and the hook `pre-commit install` writes runs the venv of the worktree that
+# installed it; this one runs whichever worktree is committing, in its own environment.
+install:
+	uv sync --all-extras
+	npm ci --prefix frontend --onnxruntime-node-install-cuda=skip
+	@hooks=$$(git rev-parse --path-format=absolute --git-common-dir)/hooks; \
+	mkdir -p "$$hooks" && \
+	printf '%s\n' '#!/usr/bin/env bash' 'exec uv run --frozen --all-extras pre-commit run --hook-stage pre-commit' > "$$hooks/pre-commit" && \
+	chmod +x "$$hooks/pre-commit" && \
+	echo "Installed the pre-commit hook in $$hooks"
 
 define create-dev-user
 	@echo "Creating dev user dev@example.com (prints an API token for it)..."
