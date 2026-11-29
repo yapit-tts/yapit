@@ -36,6 +36,8 @@ const web = await stubWeb((req, res) => {
 	}
 	if (req.url === "/missing") return html(res, SHELL, 404);
 	if (req.url === "/app/route") return html(res, RENDERED, 404);
+	if (req.url === "/old-post")
+		return html(res, `<!doctype html><title>Not found</title><article><h1>Page not found</h1><p>${"This post has moved or never existed; try the archive. ".repeat(4)}</p></article>`, 404);
 	if (req.url === "/labelled-a-page.pdf") return html(res, PDF);
 	if (req.url === "/missing.pdf") {
 		res.writeHead(404, { "Content-Type": "application/pdf" });
@@ -89,6 +91,12 @@ test("an app shell its server answers 404 for, whose script draws the page, come
 	const page = await response.json();
 	assert.equal(page.extraction_method, "playwright");
 	assert.match(page.markdown, /Ringstrasse/);
+});
+
+test("a 404 page whose server wrote its text reads as the 404 it is", async () => {
+	const response = await fetchLink("http://blog.test/old-post");
+	assert.equal(response.status, 422);
+	assert.deepEqual(response.body, { error: "Page not found - check the URL", fetch_error: "http_status", status: 404 });
 });
 
 test("a PDF a site labels as a web page reaches the gateway as its bytes", async () => {

@@ -156,6 +156,7 @@ function getInitialUA(url) {
 	return USER_AGENT;
 }
 
+/** null where a `shellOnly` page's static pass finds text: it was no app shell. */
 async function extract(call, page) {
 	const t0 = performance.now();
 	const remaining = () => Math.max(0, EXTRACTION_TIMEOUT_MS - (performance.now() - t0));
@@ -163,6 +164,7 @@ async function extract(call, page) {
 	try {
 		const result = await extractStatic(new TextDecoder().decode(page.body), page.url);
 		if (result.wordCount > 0) {
+			if (page.shellOnly) return null;
 			const method = page.userAgent === BOT_UA ? "static-bot" : "static";
 			if (hasInlineSvg(result.markdown)) {
 				const styled = await extractStyled(call, page, result, remaining());
@@ -261,9 +263,10 @@ async function fetchLink(res, url, maxBytes) {
 		// A PDF a site labels as a web page is still a PDF.
 		isPage = !Buffer.from(first).subarray(0, 4).equals(PDF_MAGIC);
 	}
-	// An app shell's server can answer 404 on a route its script then draws.
-	const appShellRoute = isPage && response.status === 404;
-	if (!response.ok && !appShellRoute) {
+	// An app shell's server can answer 404 on a route its script then draws, so a 404 page with no text of its
+	// own is drawn in Chromium; one whose server wrote the text is the 404 it says.
+	const notFoundPage = isPage && response.status === 404;
+	if (!response.ok && !notFoundPage) {
 		await body?.cancel();
 		return httpError();
 	}
@@ -286,12 +289,12 @@ async function fetchLink(res, url, maxBytes) {
 		const fetchMs = Math.round(performance.now() - t0);
 		let result;
 		try {
-			result = await extract(call, { url, userAgent, contentType, body: page });
+			result = await extract(call, { url, userAgent, contentType, body: page, shellOnly: notFoundPage });
 		} catch (e) {
 			if (e instanceof CapacityError) return respond(res, 503, { error: "Service at capacity, try again shortly" });
 			throw e;
 		}
-		if (appShellRoute && !result.markdown.trim()) return httpError();
+		if (notFoundPage && !result?.markdown.trim()) return httpError();
 		return respond(res, 200, { ...result, content_type: contentType, size_bytes: page.length, fetch_ms: fetchMs }, { "Yapit-Fetched": "page" });
 	}
 
