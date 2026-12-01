@@ -4,6 +4,7 @@ import { Play, Pause, Volume2, Volume1, VolumeX, SkipBack, SkipForward, Loader2,
 import { useEffect, useState, useRef, useCallback, useMemo, memo } from "react";
 import { useNavigate, Link } from "react-router";
 import { VoicePicker } from "@/components/voicePicker";
+import { KeyChip } from "@/components/hint";
 import { SettingsDialog } from "@/components/settingsDialog";
 import { type VoiceSelection, setVoiceSelection, isKokoroModel, KOKORO_SLUG, KOKORO_BROWSER_SLUG } from "@/lib/voiceSelection";
 import { useSidebar } from "@/components/ui/sidebar";
@@ -600,9 +601,10 @@ const SoundControl = memo(function SoundControl({
           <button
             onClick={toggleSidebar}
             aria-label="Toggle sidebar"
-            className="w-16 h-10 flex items-center justify-end text-muted-foreground hover:text-foreground transition-colors"
+            className="relative w-16 h-10 flex items-center justify-end text-muted-foreground hover:text-foreground transition-colors"
           >
             <PanelLeft className="h-5 w-5" />
+            <KeyChip shortcut="sidebar" className="-top-2 right-4" />
           </button>
         )}
 
@@ -611,15 +613,17 @@ const SoundControl = memo(function SoundControl({
           <Button
             variant="ghost"
             size="icon"
+            className="relative"
             disabled={(currentBlock ?? 0) <= 0 && !isPlaying}
             {...skipBackProps}
           >
             <SkipBack className="h-5 w-5" />
+            <KeyChip shortcut="previousBlock" />
           </Button>
           <Button
             variant="secondary"
             size="lg"
-            className="rounded-full w-14 h-14"
+            className="relative rounded-full w-14 h-14"
             onClick={isBuffering || isSynthesizing ? onCancelSynthesis : isPlaying ? onPause : handlePlay}
             onMouseEnter={handleSpinnerMouseEnter}
             onMouseLeave={handleSpinnerMouseLeave}
@@ -635,14 +639,17 @@ const SoundControl = memo(function SoundControl({
             ) : (
               <Play className="h-6 w-6 ml-1" />
             )}
+            <KeyChip shortcut="playPause" className="-top-2 -right-6" />
           </Button>
           <Button
             variant="ghost"
             size="icon"
+            className="relative"
             disabled={(currentBlock ?? 0) >= numBlocks - 1}
             {...skipForwardProps}
           >
             <SkipForward className="h-5 w-5" />
+            <KeyChip shortcut="nextBlock" />
           </Button>
         </div>
 
@@ -653,9 +660,10 @@ const SoundControl = memo(function SoundControl({
               <button
                 onClick={outliner.toggleOutliner}
                 aria-label="Toggle outline"
-                className="text-muted-foreground hover:text-foreground transition-colors"
+                className="relative text-muted-foreground hover:text-foreground transition-colors"
               >
                 <List className="h-5 w-5" />
+                <KeyChip shortcut="outliner" />
               </button>
             )}
           </div>
@@ -720,8 +728,9 @@ const SoundControl = memo(function SoundControl({
           </div>
           {/* All rows use same column widths: w-16 left, flex-1 middle, w-16 right */}
           <div className="flex items-center gap-4">
-            <span className="text-sm text-muted-foreground font-mono tabular-nums w-16 text-right flex-shrink-0">
+            <span className="relative text-sm text-muted-foreground font-mono tabular-nums w-16 text-right flex-shrink-0">
               {playbackSpeed.toFixed(1)}x
+              <KeyChip shortcut={["speedDown", "speedUp"]} className="-top-5 right-0" />
             </span>
             <Slider
               value={[playbackSpeed]}
@@ -735,7 +744,9 @@ const SoundControl = memo(function SoundControl({
           </div>
           {VOLUME_SETTABLE ? (
             <div className="flex items-center gap-4">
-              <div className="w-16 flex-shrink-0 flex justify-end">
+              <div className="relative w-16 flex-shrink-0 flex justify-end">
+                <KeyChip shortcut="mute" className="-top-5 right-0" />
+                <KeyChip shortcut={["volumeDown", "volumeUp"]} className="-top-5 -right-14" />
                 {volume === 0 ? <VolumeX className="h-5 w-5 text-muted-foreground" /> : volume <= 50 ? <Volume1 className="h-5 w-5 text-muted-foreground" /> : <Volume2 className="h-5 w-5 text-muted-foreground" />}
               </div>
               <Slider
@@ -770,7 +781,8 @@ const SoundControl = memo(function SoundControl({
             )}
           </div>
           <div className="flex items-center gap-5">
-            <div className="flex items-center gap-2">
+            <div className="relative flex items-center gap-2">
+              <KeyChip shortcut={["speedDown", "speedUp"]} className="-top-5 left-0" />
               <span className="text-sm text-muted-foreground font-mono tabular-nums w-16">
                 {playbackSpeed.toFixed(1)}x
               </span>
@@ -784,7 +796,9 @@ const SoundControl = memo(function SoundControl({
               />
             </div>
             {VOLUME_SETTABLE && (
-              <div className="flex items-center gap-2">
+              <div className="relative flex items-center gap-2">
+                <KeyChip shortcut="mute" className="-top-5 left-0" />
+                <KeyChip shortcut={["volumeDown", "volumeUp"]} className="-top-5 left-9" />
                 {volume === 0 ? <VolumeX className="h-5 w-5 text-muted-foreground" /> : volume <= 50 ? <Volume1 className="h-5 w-5 text-muted-foreground" /> : <Volume2 className="h-5 w-5 text-muted-foreground" />}
                 <Slider
                   value={[volume]}

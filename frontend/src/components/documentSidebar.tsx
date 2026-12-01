@@ -8,7 +8,6 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
-  SidebarMenuAction,
   SidebarHeader,
   SidebarFooter,
   useSidebar,
@@ -31,15 +30,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
-import { ChevronUp, FileText, Loader2, MoreHorizontal, User2, LogOut, LogIn, Trash2, Pencil, CreditCard, Lightbulb, Settings, Info, Link2, Check, Sun, Moon, Search } from "lucide-react";
+import { Hint, KeyChip } from "@/components/hint";
+import { ChevronUp, Loader2, User2, LogOut, LogIn, Trash2, Pencil, CreditCard, Lightbulb, Settings, Info, Link2, Check, Sun, Moon, Search } from "lucide-react";
 import { useApi } from "@/api";
 import { useAuth } from "@/hooks/useAuthUser";
 import { useSubscription } from "@/hooks/useSubscription";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useSettings, useIsDark } from "@/hooks/useSettings";
 import { useDocuments, type DocumentItem } from "@/hooks/useDocuments";
-
-const IS_MAC = /Mac|iPhone|iPad/.test(navigator.userAgent);
+import { cn } from "@/lib/utils";
 
 const formatCompact = (n: number): string => {
   const abs = Math.abs(n);
@@ -81,12 +80,93 @@ function ThemeToggle() {
   );
 }
 
+interface DocumentRowProps {
+  doc: DocumentItem;
+  isActive: boolean;
+  justShared: boolean;
+  onOpen: () => void;
+  onRename: () => void;
+  onShareToggle: () => void;
+  onDelete: () => void;
+}
+
+export function DocumentRow({ doc, isActive, justShared, onOpen, onRename, onShareToggle, onDelete }: DocumentRowProps) {
+  const [deleteArmed, setDeleteArmed] = useState(false);
+  const deleteRef = useRef<HTMLButtonElement>(null);
+
+  // A tap on iOS neither focuses the button nor leaves the row, so a press anywhere else is what disarms it there
+  useEffect(() => {
+    if (!deleteArmed) return;
+    const disarmUnlessDelete = (e: PointerEvent) => {
+      if (!deleteRef.current?.contains(e.target as Node)) setDeleteArmed(false);
+    };
+    document.addEventListener("pointerdown", disarmUnlessDelete, true);
+    return () => document.removeEventListener("pointerdown", disarmUnlessDelete, true);
+  }, [deleteArmed]);
+  const title = doc.title || "Untitled";
+
+  return (
+    <SidebarMenuItem onMouseLeave={() => setDeleteArmed(false)}>
+      <SidebarMenuButton
+        asChild
+        isActive={isActive}
+        size="lg"
+        className="group-hover/menu-item:bg-sidebar-accent group-has-focus-visible/menu-item:bg-sidebar-accent [@media(hover:none)]:pr-[6rem]"
+      >
+        <Link to={`/listen/${doc.id}`} state={{ documentTitle: doc.title }} onClick={onOpen}>
+          <span className="truncate" title={title}>{title}</span>
+        </Link>
+      </SidebarMenuButton>
+      <div
+        className={cn(
+          "absolute inset-y-0 right-1 flex items-center gap-0.5 pl-1 rounded-md",
+          "bg-sidebar-accent opacity-0 pointer-events-none",
+          "group-hover/menu-item:opacity-100 group-hover/menu-item:pointer-events-auto group-has-focus-visible/menu-item:opacity-100",
+          "[@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:bg-transparent",
+          isActive && "opacity-100 pointer-events-auto",
+        )}
+      >
+        <Hint content="Rename">
+          <button type="button" aria-label="Rename" onClick={onRename} className={rowActionClass}>
+            <Pencil />
+          </button>
+        </Hint>
+        <Hint open={justShared || undefined} content={doc.is_public
+          ? (justShared ? "Link copied" : "Shared: anyone with the link can listen. Click to stop sharing.")
+          : "Share: anyone with the link can listen. Copies the link."}>
+          <button
+            type="button"
+            aria-label={doc.is_public ? "Stop sharing" : "Share"}
+            onClick={onShareToggle}
+            className={cn(rowActionClass, doc.is_public && "text-primary hover:text-primary")}
+          >
+            {justShared ? <Check /> : <Link2 />}
+          </button>
+        </Hint>
+        <Hint open={deleteArmed || undefined} content={deleteArmed ? "Click again to delete" : "Delete"}>
+          <button
+            ref={deleteRef}
+            type="button"
+            aria-label={deleteArmed ? "Click again to delete" : "Delete"}
+            onClick={() => deleteArmed ? onDelete() : setDeleteArmed(true)}
+            onBlur={() => setDeleteArmed(false)}
+            className={cn(rowActionClass, deleteArmed && "bg-destructive text-white hover:bg-destructive hover:text-white")}
+          >
+            <Trash2 />
+          </button>
+        </Hint>
+      </div>
+    </SidebarMenuItem>
+  );
+}
+
+const rowActionClass = "flex size-7 items-center justify-center rounded-md text-sidebar-foreground/70 outline-hidden hover:bg-sidebar hover:text-sidebar-foreground focus-visible:ring-2 ring-sidebar-ring [&>svg]:size-4";
+
 function DocumentSidebar() {
   const { documents, setDocuments, isLoading, hasMore, isFetchingMore, loadMore } = useDocuments();
   const sentinelRef = useRef<HTMLLIElement | null>(null);
   const [renameDoc, setRenameDoc] = useState<DocumentItem | null>(null);
   const [newTitle, setNewTitle] = useState("");
-  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [subscription, setSubscription] = useState<SubscriptionSummary | null>(null);
   const [justSharedId, setJustSharedId] = useState<string | null>(null);
   const { api, isAnonymous } = useApi();
@@ -121,8 +201,7 @@ function DocumentSidebar() {
     return () => observer.disconnect();
   }, [hasMore, loadMore]);
 
-  const handleDeleteDocument = async (e: React.MouseEvent, docId: string) => {
-    e.stopPropagation();
+  const handleDeleteDocument = async (docId: string) => {
     try {
       await api.delete(`/v1/documents/${docId}`);
       setDocuments(prev => prev.filter(d => d.id !== docId));
@@ -134,9 +213,7 @@ function DocumentSidebar() {
     }
   };
 
-  const openRenameDialog = (e: React.MouseEvent, doc: DocumentItem) => {
-    e.stopPropagation();
-    setOpenMenuId(null); // Close dropdown before opening dialog
+  const openRenameDialog = (doc: DocumentItem) => {
     setRenameDoc(doc);
     setNewTitle(doc.title || "");
   };
@@ -155,8 +232,7 @@ function DocumentSidebar() {
     }
   };
 
-  const handleShareToggle = async (e: React.MouseEvent, doc: DocumentItem) => {
-    e.stopPropagation();
+  const handleShareToggle = async (doc: DocumentItem) => {
     const newIsPublic = !doc.is_public;
     try {
       await api.patch(`/v1/documents/${doc.id}`, { is_public: newIsPublic });
@@ -221,10 +297,10 @@ function DocumentSidebar() {
               closeMobileSheet();
               window.dispatchEvent(new CustomEvent("open-command-palette"));
             }}
-            className="text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground ring-sidebar-ring flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2 text-xs outline-hidden focus-visible:ring-2"
+            className="relative text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground ring-sidebar-ring flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2 text-xs outline-hidden focus-visible:ring-2"
           >
             <Search className="size-4" />
-            {!isMobile && <kbd className="ml-auto font-sans">{IS_MAC ? "⌘K" : "Ctrl K"}</kbd>}
+            <KeyChip shortcut="search" className="right-1 top-1/2 -translate-y-1/2" />
           </button>
           <SidebarGroupContent>
             <SidebarMenu>
@@ -239,63 +315,16 @@ function DocumentSidebar() {
               ) : (
                 <>
                 {documents.map((doc) => (
-                  <SidebarMenuItem key={doc.id}>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={documentId === doc.id}
-                      size="lg"
-                    >
-                      <Link to={`/listen/${doc.id}`} state={{ documentTitle: doc.title }} onClick={closeMobileSheet}>
-                        <FileText className="shrink-0" />
-                        <span className="truncate" title={doc.title || "Untitled"}>
-                          {doc.title || "Untitled"}
-                        </span>
-                      </Link>
-                    </SidebarMenuButton>
-                    <DropdownMenu
-                      open={openMenuId === doc.id}
-                      onOpenChange={(open) => setOpenMenuId(open ? doc.id : null)}
-                    >
-                      <DropdownMenuTrigger asChild>
-                        <SidebarMenuAction>
-                          <MoreHorizontal />
-                          <span className="sr-only">Actions</span>
-                        </SidebarMenuAction>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent side="right" align="start">
-                        <DropdownMenuItem onClick={(e) => openRenameDialog(e, doc)}>
-                          <Pencil className="mr-2 h-4 w-4" />
-                          Rename
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onClick={(e) => handleShareToggle(e, doc)}
-                          onSelect={(e) => e.preventDefault()}
-                        >
-                          {doc.is_public ? (
-                            <>
-                              <Check className="mr-2 h-4 w-4 text-primary" />
-                              <span className="text-primary">
-                                {justSharedId === doc.id ? "Link copied!" : "Shared"}
-                              </span>
-                            </>
-                          ) : (
-                            <>
-                              <Link2 className="mr-2 h-4 w-4" />
-                              Share...
-                            </>
-                          )}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        <DropdownMenuItem
-                          onClick={(e) => handleDeleteDocument(e, doc.id)}
-                          className="text-destructive focus:text-destructive"
-                        >
-                          <Trash2 className="mr-2 h-4 w-4" />
-                          Delete
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </SidebarMenuItem>
+                  <DocumentRow
+                    key={doc.id}
+                    doc={doc}
+                    isActive={documentId === doc.id}
+                    justShared={justSharedId === doc.id}
+                    onOpen={closeMobileSheet}
+                    onRename={() => openRenameDialog(doc)}
+                    onShareToggle={() => handleShareToggle(doc)}
+                    onDelete={() => handleDeleteDocument(doc.id)}
+                  />
                 ))}
                 {hasMore && <li ref={sentinelRef} className="h-px" aria-hidden />}
                 {isFetchingMore && (

@@ -2,7 +2,7 @@ import { Component, memo, useCallback, useEffect, useMemo, useRef, useState, typ
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import { Copy, Download, Check, ChevronRight, FileDown, FileCode2, FileAudio } from "lucide-react";
-import { ActionLine, Hint } from "@/components/hint";
+import { ActionLine, Hint, KeyChip } from "@/components/hint";
 import { isPageShortcut } from "@/lib/keyboardShortcuts";
 import { InlineContentRenderer } from "./inlineContent";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
@@ -918,8 +918,9 @@ function ActionButtons({
 
   return (
     <div className="flex items-center gap-1 shrink-0">
-      <Hint content={<ActionLine action={copied ? "Copied" : "Copy markdown"} keys="c" />}>
-        <span>
+      <Hint content={<ActionLine action={copied ? "Copied" : undefined} shortcut="copyMarkdown" />}>
+        <span className="relative">
+          <KeyChip shortcut="copyMarkdown" className="top-full left-1/2 -translate-x-1/2" />
           <button
             onClick={onCopy}
             disabled={!hasContent}
@@ -931,8 +932,9 @@ function ActionButtons({
         </span>
       </Hint>
       <DropdownMenu open={downloadMenuOpen} onOpenChange={setDownloadMenuOpen}>
-        <Hint content={<ActionLine action="Download markdown" keys="d" />}>
-          <span>
+        <Hint content={<ActionLine shortcut="downloadMarkdown" />}>
+          <span className="relative">
+            <KeyChip shortcut="downloadMarkdown" className="top-full left-1/2 -translate-x-1/2" />
             <DropdownMenuTrigger asChild>
               <button
                 disabled={!hasContent}
@@ -956,10 +958,11 @@ function ActionButtons({
         </DropdownMenuContent>
       </DropdownMenu>
       <Hint align="end" content={<>
-        <ActionLine action="Generate in background" keys="g" />
+        <ActionLine shortcut="generateAudio" />
         <span className="text-muted-foreground">The server generates audio for the sections you pick, while you read on or close the tab.</span>
       </>}>
-        <span>
+        <span className="relative">
+          <KeyChip shortcut="generateAudio" className="top-full left-1/2 -translate-x-1/2" />
           <button
             onClick={onGenerateAudio}
             disabled={!onGenerateAudio}
@@ -1285,7 +1288,7 @@ export const StructuredDocumentView = memo(function StructuredDocumentView({
       {title ? (
         <div
           className={cn(
-            "flex flex-col sm:flex-row sm:items-center sm:justify-between mb-6 pb-2 border-b border-b-border overflow-hidden",
+            "flex flex-col sm:flex-row sm:items-center sm:justify-between mb-6 pb-2 border-b border-b-border overflow-x-clip",
             onTitleChange && !isEditingTitle && "cursor-text"
           )}
           onClick={!isEditingTitle && onTitleChange ? () => setIsEditingTitle(true) : undefined}
