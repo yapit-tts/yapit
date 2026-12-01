@@ -23,6 +23,8 @@ def _parsed(markdown: str) -> dict:
         ("/rel/i.png", "https://x.com/rel/i.png"),
         ("i.png", "https://x.com/p/i.png"),
         ("/my file.png", "https://x.com/my%20file.png"),
+        ("/wiki/Mercury_(planet)", "https://x.com/wiki/Mercury_(planet)"),
+        ("/wiki/Mantle_\\(geology\\)", "https://x.com/wiki/Mantle_(geology)"),
     ],
 )
 @pytest.mark.parametrize(

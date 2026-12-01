@@ -161,7 +161,7 @@ def get_http_error_message(status_code: int) -> str:
 
 
 # [text](destination "title"), the title in any CommonMark form: "…", '…' or (…)
-_LINK = r"""\[([^\]]*)\]\(([^()]+?)(\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)"""
+_LINK = r"""\[([^\]]*)\]\(((?:\\.|[^()\\]|\([^()]*\))+?)(\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)"""
 
 
 def resolve_relative_urls(markdown: str, base_url: str) -> str:
