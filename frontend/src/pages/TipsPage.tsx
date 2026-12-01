@@ -164,7 +164,7 @@ const TipsPage = () => {
 
         <h3 className="text-xl font-semibold mb-3">Keyboard shortcuts</h3>
         <p className="text-muted-foreground mb-3">
-          Press <kbd className={kbdClass} style={codeStyle}>?</kbd> while reading a document to see all shortcuts, or hold <kbd className={kbdClass} style={codeStyle}>Alt</kbd>, or <kbd className={kbdClass} style={codeStyle}>{IS_MAC ? "⌘" : "Ctrl"}</kbd> for a moment, to see each key beside its control.
+          Press <kbd className={kbdClass} style={codeStyle}>?</kbd> while reading a document to see all shortcuts, or hold <kbd className={kbdClass} style={codeStyle}>{IS_MAC ? "⌘" : "Ctrl"}</kbd> for a moment to see each key beside its control.
         </p>
         <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm mb-6">
           {Object.values(SHORTCUTS).filter(s => s !== SHORTCUTS.shortcutsDialog).map(({ keys, action }) => (

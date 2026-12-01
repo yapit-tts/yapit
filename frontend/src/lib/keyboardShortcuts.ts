@@ -34,10 +34,10 @@ export function isPageShortcut(e: KeyboardEvent): boolean {
 }
 
 /**
- * Marks the root `data-keys-shown`, which is what shows the key chips, while Alt alone is held, and once Ctrl alone (Cmd
- * on a Mac) has been held for 400 ms. Any other key, a pointer press, a release or the window losing focus clears it.
- * Alt shows them at once; Ctrl waits so that a quick Ctrl+C never flashes them, and stands in because Firefox toggles
- * its menu bar on Alt's release whatever the page does (bugzilla 1335347, 1568130). Returns the function that stops it.
+ * Marks the root `data-keys-shown`, which is what shows the key chips, once Ctrl alone (Cmd on a Mac) has been held for
+ * 400 ms, so a quick Ctrl+C never flashes them. Any other key, a pointer press, the release or the window losing focus
+ * clears it. Not Alt: Firefox toggles its menu bar on Alt's release whatever the page does (bugzilla 1335347,
+ * 1568130). Returns the function that stops it.
  */
 export function trackKeysShown(holdKey: "Control" | "Meta" = IS_MAC ? "Meta" : "Control") {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -46,11 +46,10 @@ export function trackKeysShown(holdKey: "Control" | "Meta" = IS_MAC ? "Meta" : "
     document.documentElement.toggleAttribute("data-keys-shown", shown);
   };
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.repeat && (e.key === "Alt" || e.key === holdKey)) return;
-    const others = [e.ctrlKey && e.key !== "Control", e.metaKey && e.key !== "Meta", e.altKey && e.key !== "Alt", e.shiftKey];
-    const alone = !others.some(Boolean);
-    set(alone && e.key === "Alt");
-    if (alone && e.key === holdKey) timer = setTimeout(() => set(true), 400);
+    if (e.repeat && e.key === holdKey) return;
+    set(false);
+    const alone = e.key === holdKey && !e.altKey && !e.shiftKey && !(holdKey === "Control" ? e.metaKey : e.ctrlKey);
+    if (alone) timer = setTimeout(() => set(true), 400);
   };
   const clear = () => set(false);
   window.addEventListener("keydown", onKeyDown);

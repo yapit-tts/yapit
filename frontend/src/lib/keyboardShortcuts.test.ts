@@ -9,49 +9,10 @@ const key = (type: "keydown" | "keyup", key: string, init: KeyboardEventInit = {
   return e;
 };
 
-describe("trackKeysShown, Alt", () => {
-  let stop: () => void;
-  beforeEach(() => { stop = trackKeysShown("Control"); });
-  afterEach(() => { stop(); root.removeAttribute("data-keys-shown"); });
-
-  it("shows the keys at once while Alt alone is held, and hides them on release", () => {
-    key("keydown", "Alt", { altKey: true });
-    expect(shown()).toBe(true);
-    key("keyup", "Alt");
-    expect(shown()).toBe(false);
-  });
-
-  it("hides the keys when another key joins Alt, and keeps them hidden while Alt stays down", () => {
-    key("keydown", "Alt", { altKey: true });
-    key("keydown", "f", { altKey: true });
-    expect(shown()).toBe(false);
-    key("keydown", "Alt", { altKey: true, repeat: true });
-    expect(shown()).toBe(false);
-  });
-
-  it("shows no keys for Alt pressed with Ctrl, Cmd or Shift", () => {
-    for (const mod of ["ctrlKey", "metaKey", "shiftKey"] as const) {
-      key("keydown", "Alt", { altKey: true, [mod]: true });
-      expect(shown(), mod).toBe(false);
-    }
-  });
-
-  it("hides the keys when the window loses focus", () => {
-    key("keydown", "Alt", { altKey: true });
-    window.dispatchEvent(new Event("blur"));
-    expect(shown()).toBe(false);
-  });
-
-  it("leaves the browser's Alt combinations alone", () => {
-    expect(key("keydown", "Alt", { altKey: true }).defaultPrevented).toBe(false);
-    expect(key("keydown", "d", { altKey: true }).defaultPrevented).toBe(false);
-  });
-});
-
 describe.each([
-  ["Ctrl", "Control", "ctrlKey", "c"],
-  ["Cmd on a Mac", "Meta", "metaKey", "c"],
-] as const)("trackKeysShown, %s", (_, holdKey, flag, other) => {
+  ["Ctrl", "Control", "ctrlKey", "metaKey", "c"],
+  ["Cmd on a Mac", "Meta", "metaKey", "ctrlKey", "c"],
+] as const)("trackKeysShown, %s", (_, holdKey, flag, otherModifier, other) => {
   let stop: () => void;
   const press = () => key("keydown", holdKey, { [flag]: true });
   beforeEach(() => { vi.useFakeTimers(); stop = trackKeysShown(holdKey); });
@@ -97,14 +58,40 @@ describe.each([
     expect(shown()).toBe(false);
   });
 
+  it("hides the keys when the window loses focus", () => {
+    press();
+    vi.advanceTimersByTime(400);
+    window.dispatchEvent(new Event("blur"));
+    expect(shown()).toBe(false);
+  });
+
+  it("never shows the keys when it is held with another modifier", () => {
+    for (const mod of ["altKey", "shiftKey", otherModifier] as const) {
+      key("keydown", holdKey, { [flag]: true, [mod]: true });
+      vi.advanceTimersByTime(1000);
+      expect(shown(), mod).toBe(false);
+      key("keyup", holdKey);
+    }
+  });
+
   it("leaves the browser's combinations alone", () => {
     expect(press().defaultPrevented).toBe(false);
     expect(key("keydown", other, { [flag]: true }).defaultPrevented).toBe(false);
   });
 });
 
-describe("trackKeysShown off a Mac", () => {
-  it("shows no keys for Cmd held alone", () => {
+describe("trackKeysShown, other keys", () => {
+  it("shows no keys for Alt held alone", () => {
+    vi.useFakeTimers();
+    const stop = trackKeysShown("Control");
+    key("keydown", "Alt", { altKey: true });
+    vi.advanceTimersByTime(1000);
+    expect(shown()).toBe(false);
+    stop();
+    vi.useRealTimers();
+  });
+
+  it("shows no keys for Cmd held alone off a Mac", () => {
     vi.useFakeTimers();
     const stop = trackKeysShown("Control");
     key("keydown", "Meta", { metaKey: true });
