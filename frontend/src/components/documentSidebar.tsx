@@ -90,8 +90,19 @@ interface DocumentRowProps {
   onDelete: () => void;
 }
 
-function DocumentRow({ doc, isActive, justShared, onOpen, onRename, onShareToggle, onDelete }: DocumentRowProps) {
+export function DocumentRow({ doc, isActive, justShared, onOpen, onRename, onShareToggle, onDelete }: DocumentRowProps) {
   const [deleteArmed, setDeleteArmed] = useState(false);
+  const deleteRef = useRef<HTMLButtonElement>(null);
+
+  // A tap on iOS neither focuses the button nor leaves the row, so a press anywhere else is what disarms it there
+  useEffect(() => {
+    if (!deleteArmed) return;
+    const disarmUnlessDelete = (e: PointerEvent) => {
+      if (!deleteRef.current?.contains(e.target as Node)) setDeleteArmed(false);
+    };
+    document.addEventListener("pointerdown", disarmUnlessDelete, true);
+    return () => document.removeEventListener("pointerdown", disarmUnlessDelete, true);
+  }, [deleteArmed]);
   const title = doc.title || "Untitled";
 
   return (
@@ -100,7 +111,7 @@ function DocumentRow({ doc, isActive, justShared, onOpen, onRename, onShareToggl
         asChild
         isActive={isActive}
         size="lg"
-        className="group-hover/menu-item:bg-sidebar-accent group-has-focus-visible/menu-item:bg-sidebar-accent [@media(hover:none)]:pr-[5.5rem]"
+        className="group-hover/menu-item:bg-sidebar-accent group-has-focus-visible/menu-item:bg-sidebar-accent [@media(hover:none)]:pr-[6rem]"
       >
         <Link to={`/listen/${doc.id}`} state={{ documentTitle: doc.title }} onClick={onOpen}>
           <span className="truncate" title={title}>{title}</span>
@@ -120,21 +131,21 @@ function DocumentRow({ doc, isActive, justShared, onOpen, onRename, onShareToggl
             <Pencil />
           </button>
         </Hint>
-        <Hint content={doc.is_public
+        <Hint open={justShared || undefined} content={doc.is_public
           ? (justShared ? "Link copied" : "Shared: anyone with the link can listen. Click to stop sharing.")
           : "Share: anyone with the link can listen. Copies the link."}>
           <button
             type="button"
             aria-label={doc.is_public ? "Stop sharing" : "Share"}
-            aria-pressed={doc.is_public}
             onClick={onShareToggle}
             className={cn(rowActionClass, doc.is_public && "text-primary hover:text-primary")}
           >
             {justShared ? <Check /> : <Link2 />}
           </button>
         </Hint>
-        <Hint content={deleteArmed ? "Click again to delete" : "Delete"}>
+        <Hint open={deleteArmed || undefined} content={deleteArmed ? "Click again to delete" : "Delete"}>
           <button
+            ref={deleteRef}
             type="button"
             aria-label={deleteArmed ? "Click again to delete" : "Delete"}
             onClick={() => deleteArmed ? onDelete() : setDeleteArmed(true)}

@@ -9,6 +9,8 @@ interface HintProps {
   content: React.ReactNode;
   children: React.ReactNode;
   align?: "start" | "center" | "end";
+  /** Holds the tooltip open, for a state the click that caused it would otherwise close the tooltip on. */
+  open?: boolean;
 }
 
 /**
@@ -16,10 +18,10 @@ interface HintProps {
  * keyboard focus. That element is the trigger itself, so a disabled button needs a span around it, which still gets
  * the pointer. Focus that is not keyboard focus (a dialog focusing its first control after a click) leaves it shut.
  */
-export function Hint({ content, children, align = "center" }: HintProps) {
+export function Hint({ content, children, align = "center", open }: HintProps) {
   return (
     <TooltipPrimitive.Provider delayDuration={500}>
-      <TooltipPrimitive.Root>
+      <TooltipPrimitive.Root open={open}>
         <TooltipPrimitive.Trigger asChild onFocus={skipUnlessKeyboardFocus}>{children}</TooltipPrimitive.Trigger>
         <TooltipPrimitive.Portal>
           <TooltipPrimitive.Content align={align} sideOffset={6} collisionPadding={8} className={`${overlayClass} flex flex-col gap-1.5`}>
@@ -58,4 +60,4 @@ export function KeyChip({ shortcut, className = "-top-2 -right-2" }: { shortcut:
   );
 }
 
-const keyClass = "font-mono text-xs bg-muted px-1.5 py-0.5 rounded text-foreground";
+export const keyClass = "font-mono text-xs bg-muted px-1.5 py-0.5 rounded text-foreground";

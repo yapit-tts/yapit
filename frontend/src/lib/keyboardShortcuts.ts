@@ -1,9 +1,6 @@
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.userAgent);
 
-/**
- * The page's keys and what each does. The shortcuts dialog and the Tips page list them; the chips that show while Alt
- * is held, and the tooltips, show the first key of each.
- */
+/** The page's keys and what each does; a control's chip and tooltip show its first key. */
 export const SHORTCUTS = {
   playPause: { keys: ["Space"], action: "Play / pause" },
   nextBlock: { keys: ["j", "↓"], action: "Next block" },
@@ -38,7 +35,7 @@ export function isPageShortcut(e: KeyboardEvent): boolean {
 
 /**
  * Marks the root `data-alt-held` while Alt alone is held, which is what shows the key chips: any other key, Alt's
- * release or the window losing focus clears it. Returns the function that stops tracking.
+ * release or the window losing focus clears it.
  */
 export function trackAltHeld() {
   const set = (held: boolean) => document.documentElement.toggleAttribute("data-alt-held", held);
@@ -46,13 +43,7 @@ export function trackAltHeld() {
     if (e.repeat && e.key === "Alt") return;
     set(e.type === "keydown" && e.key === "Alt" && !e.ctrlKey && !e.metaKey && !e.shiftKey);
   };
-  const clear = () => set(false);
   window.addEventListener("keydown", onKey);
   window.addEventListener("keyup", onKey);
-  window.addEventListener("blur", clear);
-  return () => {
-    window.removeEventListener("keydown", onKey);
-    window.removeEventListener("keyup", onKey);
-    window.removeEventListener("blur", clear);
-  };
+  window.addEventListener("blur", () => set(false));
 }

@@ -16,6 +16,7 @@ import { buildSlugMap } from '@/components/structuredDocument';
 import { type VoiceSelection, getVoiceSelection, getPlaybackSpeed, setPlaybackSpeed as savePlaybackSpeed, getVolume, setVolume as saveVolume } from '@/lib/voiceSelection';
 import { useSettings } from '@/hooks/useSettings';
 import { SHORTCUTS, isPageShortcut } from '@/lib/keyboardShortcuts';
+import { keyClass } from '@/components/hint';
 import { useUserPreferences } from '@/hooks/useUserPreferences';
 
 const OUTLINER_STATE_KEY_PREFIX = "yapit_outliner_state_";
@@ -567,7 +568,7 @@ const PlaybackPage = () => {
             <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
               {Object.values(SHORTCUTS).map(({ keys, action }) => (
                 <div key={action} className="contents">
-                  <kbd className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded text-center">{keys.join(" ")}</kbd>
+                  <kbd className={`${keyClass} text-center`}>{keys.join(" ")}</kbd>
                   <span className="text-muted-foreground">{action}</span>
                 </div>
               ))}

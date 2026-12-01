@@ -1,8 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { trackAltHeld } from "./keyboardShortcuts";
 
 describe("trackAltHeld", () => {
-  let stop: () => void;
   const root = document.documentElement;
   const held = () => root.hasAttribute("data-alt-held");
   const key = (type: "keydown" | "keyup", key: string, init: KeyboardEventInit = {}) => {
@@ -11,17 +10,17 @@ describe("trackAltHeld", () => {
     return e;
   };
 
-  beforeEach(() => { stop = trackAltHeld(); });
-  afterEach(() => { stop(); root.removeAttribute("data-alt-held"); });
+  beforeAll(() => trackAltHeld());
+  afterEach(() => root.removeAttribute("data-alt-held"));
 
-  it("shows the chips while Alt alone is held and hides them on release", () => {
+  it("marks the root alt-held while Alt alone is held, and clears it on release", () => {
     key("keydown", "Alt", { altKey: true });
     expect(held()).toBe(true);
     key("keyup", "Alt");
     expect(held()).toBe(false);
   });
 
-  it("hides the chips when another key joins Alt, and keeps them hidden while Alt stays down", () => {
+  it("clears the mark when another key joins Alt, and keeps it clear while Alt stays down", () => {
     key("keydown", "Alt", { altKey: true });
     key("keydown", "f", { altKey: true });
     expect(held()).toBe(false);
@@ -29,14 +28,14 @@ describe("trackAltHeld", () => {
     expect(held()).toBe(false);
   });
 
-  it("shows no chips for Alt pressed with Ctrl, Cmd or Shift", () => {
+  it("does not mark the root for Alt pressed with Ctrl, Cmd or Shift", () => {
     for (const mod of ["ctrlKey", "metaKey", "shiftKey"] as const) {
       key("keydown", "Alt", { altKey: true, [mod]: true });
       expect(held(), mod).toBe(false);
     }
   });
 
-  it("hides the chips when the window loses focus", () => {
+  it("clears the mark when the window loses focus", () => {
     key("keydown", "Alt", { altKey: true });
     window.dispatchEvent(new Event("blur"));
     expect(held()).toBe(false);
