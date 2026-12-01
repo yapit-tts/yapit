@@ -36,17 +36,15 @@ export function isPageShortcut(e: KeyboardEvent): boolean {
   return !el.closest('[role="dialog"], [role="menu"]');
 }
 
-/** Whether the key chips show after this key event: Alt pressed alone shows them, anything else hides them. */
-function altHeldAfter(e: Pick<KeyboardEvent, "type" | "key" | "ctrlKey" | "metaKey" | "shiftKey">): boolean {
-  return e.type === "keydown" && e.key === "Alt" && !e.ctrlKey && !e.metaKey && !e.shiftKey;
-}
-
-/** Marks the root `data-alt-held` while Alt alone is held, which is what shows the key chips. */
-export function trackAltHeld(root: HTMLElement = document.documentElement) {
-  const set = (held: boolean) => root.toggleAttribute("data-alt-held", held);
+/**
+ * Marks the root `data-alt-held` while Alt alone is held, which is what shows the key chips: any other key, Alt's
+ * release or the window losing focus clears it. Returns the function that stops tracking.
+ */
+export function trackAltHeld() {
+  const set = (held: boolean) => document.documentElement.toggleAttribute("data-alt-held", held);
   const onKey = (e: KeyboardEvent) => {
     if (e.repeat && e.key === "Alt") return;
-    set(altHeldAfter(e));
+    set(e.type === "keydown" && e.key === "Alt" && !e.ctrlKey && !e.metaKey && !e.shiftKey);
   };
   const clear = () => set(false);
   window.addEventListener("keydown", onKey);

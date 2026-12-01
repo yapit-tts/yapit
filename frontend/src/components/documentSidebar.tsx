@@ -90,10 +90,6 @@ interface DocumentRowProps {
   onDelete: () => void;
 }
 
-/**
- * A document in the sidebar: its title, and its rename, share and delete buttons, which show on hover, on keyboard
- * focus and on the active row, and always where there is no hover. Delete takes a second click to go through.
- */
 function DocumentRow({ doc, isActive, justShared, onOpen, onRename, onShareToggle, onDelete }: DocumentRowProps) {
   const [deleteArmed, setDeleteArmed] = useState(false);
   const title = doc.title || "Untitled";
