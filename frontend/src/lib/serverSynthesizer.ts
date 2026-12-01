@@ -1,5 +1,5 @@
-import type { Synthesizer } from "./synthesizer";
-import type { AudioBufferData, WordTiming } from "./playbackEngine";
+import type { SynthesisOutcome, Synthesizer } from "./synthesizer";
+import type { WordTiming } from "./playbackEngine";
 
 interface WSSynthesizeRequest {
   type: "synthesize";
@@ -30,14 +30,8 @@ export interface WSBlockStatusMessage {
   duration_ms?: number | null;
 }
 
-export interface WSEvictedMessage {
-  type: "evicted";
-  document_id: string;
-  block_indices: number[];
-}
-
 interface PendingRequest {
-  resolve: (data: AudioBufferData | null) => void;
+  resolve: (outcome: SynthesisOutcome) => void;
   model: string;
   voice: string;
   timer: ReturnType<typeof setTimeout>;
@@ -45,6 +39,7 @@ interface PendingRequest {
   blockIdx: number;
   documentId: string;
   acknowledged: boolean; // server responded "queued"/"processing" since last timer
+  fetching: boolean; // audio is cached on the server and being downloaded
 }
 
 const MAX_RETRIES = 2;
@@ -64,12 +59,10 @@ interface ServerSynthesizerDeps {
  * WS message. Retries on timeout and recovers pending requests on reconnect.
  */
 export function createServerSynthesizer(deps: ServerSynthesizerDeps): Synthesizer & {
-  onWSMessage(msg: WSBlockStatusMessage | WSEvictedMessage): void;
+  onWSMessage(msg: WSBlockStatusMessage): void;
   retryAllPending(): void;
 } {
   const pending = new Map<string, PendingRequest>();
-  let lastError: string | null = null;
-  let lastErrorRecoverable = true;
 
   // Batch: collect synthesize calls within a microtask, send as one WS message
   let batchQueue: { documentId: string; model: string; voice: string } | null = null;
@@ -107,7 +100,7 @@ export function createServerSynthesizer(deps: ServerSynthesizerDeps): Synthesize
       } else {
         console.warn(`[ServerSynth] Giving up on block ${req.blockIdx} after ${MAX_RETRIES} retries`);
         pending.delete(key);
-        req.resolve(null);
+        req.resolve({ kind: "failed", error: "The server did not answer", recoverable: true });
       }
     }, RETRY_TIMEOUT_MS);
   }
@@ -134,12 +127,12 @@ export function createServerSynthesizer(deps: ServerSynthesizerDeps): Synthesize
     documentId: string,
     model: string,
     voice: string,
-  ): Promise<AudioBufferData | null> {
+  ): Promise<SynthesisOutcome> {
     const key = pendingKey(documentId, blockIdx, model, voice);
     const existing = pending.get(key);
     if (existing) return new Promise((resolve) => {
       const origResolve = existing.resolve;
-      existing.resolve = (data) => { origResolve(data); resolve(data); };
+      existing.resolve = (outcome) => { origResolve(outcome); resolve(outcome); };
     });
 
     return new Promise((resolve) => {
@@ -152,6 +145,7 @@ export function createServerSynthesizer(deps: ServerSynthesizerDeps): Synthesize
         blockIdx,
         documentId,
         acknowledged: false,
+        fetching: false,
       };
       req.timer = createRetryTimer(key, req);
       pending.set(key, req);
@@ -169,13 +163,11 @@ export function createServerSynthesizer(deps: ServerSynthesizerDeps): Synthesize
   function cancelAll() {
     for (const [key, req] of pending) {
       clearTimeout(req.timer);
-      req.resolve(null);
+      req.resolve({ kind: "cancelled" });
       pending.delete(key);
     }
     batchQueue = null;
     batchIndices = [];
-    lastError = null;
-    lastErrorRecoverable = true;
   }
 
   /**
@@ -183,11 +175,12 @@ export function createServerSynthesizer(deps: ServerSynthesizerDeps): Synthesize
    * Called on WS connect/reconnect. Idempotent — server handles duplicates.
    */
   function retryAllPending() {
-    if (pending.size === 0) return;
+    const waiting = [...pending].filter(([, req]) => !req.fetching);
+    if (waiting.length === 0) return;
 
     // Group by document+model+voice for batch efficiency
     const groups = new Map<string, { documentId: string; model: string; voice: string; indices: number[] }>();
-    for (const req of pending.values()) {
+    for (const [, req] of waiting) {
       const groupKey = `${req.documentId}:${req.model}:${req.voice}`;
       let group = groups.get(groupKey);
       if (!group) {
@@ -202,81 +195,65 @@ export function createServerSynthesizer(deps: ServerSynthesizerDeps): Synthesize
     }
 
     // Reset all timers (reconnect resets the clock)
-    for (const [key, req] of pending) {
+    for (const [key, req] of waiting) {
       clearTimeout(req.timer);
       req.retryCount = 0;
       req.timer = createRetryTimer(key, req);
     }
 
-    console.log(`[ServerSynth] Retried ${pending.size} pending blocks on reconnect`);
+    console.log(`[ServerSynth] Retried ${waiting.length} pending blocks on reconnect`);
   }
 
-  function onWSMessage(msg: WSBlockStatusMessage | WSEvictedMessage) {
-    if (msg.type === "evicted") {
-      for (const idx of msg.block_indices) {
-        for (const [key, req] of pending) {
-          if (key.startsWith(`${msg.document_id}:${idx}:`)) {
-            clearTimeout(req.timer);
-            req.resolve(null);
-            pending.delete(key);
-          }
-        }
-      }
-      return;
-    }
-
-    // Status message
+  function onWSMessage(msg: WSBlockStatusMessage) {
     const { block_idx, model_slug, voice_slug } = msg;
     if (!model_slug || !voice_slug) return;
 
     const key = pendingKey(msg.document_id, block_idx, model_slug, voice_slug);
     const req = pending.get(key);
+    if (!req || req.fetching) return;
+
+    if (msg.status === "queued" || msg.status === "processing") {
+      req.acknowledged = true;
+      return;
+    }
 
     if (msg.status === "cached" && msg.audio_url) {
-      if (!req) return;
       clearTimeout(req.timer);
-      pending.delete(key);
-      lastError = null;
-      lastErrorRecoverable = true;
-
-      let wordTimings: WordTiming[] | undefined;
-      try {
-        wordTimings = msg.word_timestamps ? JSON.parse(msg.word_timestamps) : undefined;
-      } catch { /* ignore malformed timestamps */ }
-
-      deps.fetchAudio(msg.audio_url)
-        .then((arrayBuffer) => {
-          req.resolve({
-            rawAudio: arrayBuffer,
-            mimeType: "audio/ogg",
-            duration_ms: msg.duration_ms ?? 0,
-            wordTimings,
-          });
-        })
-        .catch((err) => {
-          console.error(`[ServerSynth] Failed to fetch audio for block ${block_idx}:`, err);
-          req.resolve(null);
-        });
+      req.fetching = true;
+      fetchBlockAudio(key, req, msg.audio_url, msg);
     } else if (msg.status === "error") {
-      lastError = msg.error || "Synthesis error";
-      lastErrorRecoverable = msg.recoverable ?? true;
-      if (req) {
-        clearTimeout(req.timer);
-        req.resolve(null);
-        pending.delete(key);
-      }
+      settle(key, req, { kind: "failed", error: msg.error || "Synthesis error", recoverable: msg.recoverable ?? true });
     } else if (msg.status === "skipped") {
-      // A skip is a good outcome for the block: an earlier error must not be read into it
-      lastError = null;
-      lastErrorRecoverable = true;
-      if (req) {
-        clearTimeout(req.timer);
-        req.resolve(null);
-        pending.delete(key);
-      }
-    } else if (msg.status === "queued" || msg.status === "processing") {
-      if (req) req.acknowledged = true;
+      settle(key, req, { kind: "skipped" });
     }
+  }
+
+  function settle(key: string, req: PendingRequest, outcome: SynthesisOutcome) {
+    clearTimeout(req.timer);
+    pending.delete(key);
+    req.resolve(outcome);
+  }
+
+  /** The request stays pending while its audio downloads, so `cancelAll` still reaches it. */
+  function fetchBlockAudio(key: string, req: PendingRequest, url: string, msg: WSBlockStatusMessage) {
+    let wordTimings: WordTiming[] | undefined;
+    try {
+      wordTimings = msg.word_timestamps ? JSON.parse(msg.word_timestamps) : undefined;
+    } catch { /* ignore malformed timestamps */ }
+
+    deps.fetchAudio(url)
+      .then((arrayBuffer): SynthesisOutcome => ({
+        kind: "audio",
+        audio: { rawAudio: arrayBuffer, mimeType: "audio/ogg", duration_ms: msg.duration_ms ?? 0, wordTimings },
+      }))
+      .catch((err): SynthesisOutcome => {
+        console.error(`[ServerSynth] Failed to fetch audio for block ${req.blockIdx}:`, err);
+        return { kind: "failed", error: "Couldn't download the audio", recoverable: true };
+      })
+      .then((outcome) => {
+        if (pending.get(key) === req) pending.delete(key);
+        req.resolve(outcome);
+      });
   }
 
   function onCursorMove(documentId: string, cursor: number) {
@@ -291,9 +268,6 @@ export function createServerSynthesizer(deps: ServerSynthesizerDeps): Synthesize
     onWSMessage,
     onCursorMove,
     retryAllPending,
-    getError: () => lastError,
-    isRecoverable: () => lastErrorRecoverable,
-    clearError: () => { lastError = null; lastErrorRecoverable = true; },
     destroy: cancelAll,
   };
 }

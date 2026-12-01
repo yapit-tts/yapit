@@ -31,8 +31,7 @@ interface PlaybackOverlayProps {
   onVoiceChange: (v: VoiceSelection) => void;
   liveScrollTracking: boolean;
   ws: UsePlaybackEngineReturn['ws'];
-  getServerTTSStatus: UsePlaybackEngineReturn['getServerTTSStatus'];
-  getBrowserTTSStatus: UsePlaybackEngineReturn['getBrowserTTSStatus'];
+  getBrowserTTSDevice: UsePlaybackEngineReturn['getBrowserTTSDevice'];
   onSectionToggle: (sectionId: string) => void;
   onExpandAll: () => void;
   onCollapseAll: () => void;
@@ -60,8 +59,7 @@ export function PlaybackOverlay({
   onVoiceChange,
   liveScrollTracking,
   ws,
-  getServerTTSStatus,
-  getBrowserTTSStatus,
+  getBrowserTTSDevice,
   onSectionToggle,
   onExpandAll,
   onCollapseAll,
@@ -80,8 +78,6 @@ export function PlaybackOverlay({
   const isBuffering = snapshot.status === "buffering";
   const currentBlock = snapshot.currentBlock;
 
-  const serverTTS = getServerTTSStatus();
-  const browserTTS = getBrowserTTSStatus();
 
   const estimated_ms = useMemo(
     () => documentBlocks.reduce((sum, b) => sum + (b.est_duration_ms || 0), 0),
@@ -401,10 +397,8 @@ export function PlaybackOverlay({
         voiceSelection={voiceSelection}
         onVoiceChange={onVoiceChange}
         playbackError={snapshot.playbackError}
-        serverTTSError={serverTTS.error}
-        serverTTSRecoverable={serverTTS.recoverable}
-        browserTTSError={browserTTS.error}
-        browserTTSDevice={browserTTS.device}
+        synthesisError={snapshot.synthesisError}
+        browserTTSDevice={getBrowserTTSDevice()}
         audioJob={audioJob}
         onOpenAudioPanel={onOpenAudioPanel}
       />

@@ -13,6 +13,7 @@ import { useCanUseLocalTTS } from "@/hooks/useCanUseLocalTTS";
 import { useProgressBarInteraction } from "@/hooks/useProgressBarInteraction";
 import { AudioJobBanner } from "@/components/audioJobBanner";
 import type { AudioJob } from "@/lib/audioJob";
+import type { SynthesisError } from "@/lib/playbackEngine";
 import { useDismissableBanner } from "@/hooks/useDismissableBanner";
 
 type BlockState = 'pending' | 'synthesizing' | 'cached';
@@ -262,9 +263,7 @@ interface Props {
   voiceSelection: VoiceSelection;
   onVoiceChange: (selection: VoiceSelection) => void;
   playbackError?: string | null;
-  serverTTSError?: string | null;
-  serverTTSRecoverable?: boolean;
-  browserTTSError?: string | null;
+  synthesisError?: SynthesisError | null;
   browserTTSDevice?: "webgpu" | "wasm" | null;
   audioJob: AudioJob | null;
   onOpenAudioPanel: () => void;
@@ -303,9 +302,7 @@ const SoundControl = memo(function SoundControl({
   voiceSelection,
   onVoiceChange,
   playbackError,
-  serverTTSError,
-  serverTTSRecoverable,
-  browserTTSError,
+  synthesisError,
   browserTTSDevice,
   audioJob,
   onOpenAudioPanel,
@@ -320,7 +317,7 @@ const SoundControl = memo(function SoundControl({
   const [isDraggingProgressBar, setIsDraggingProgressBar] = useState(false);
   const navigate = useNavigate();
 
-  const usageLimitError = (serverTTSError && serverTTSRecoverable === false) ? serverTTSError : null;
+  const usageLimitError = synthesisError && !synthesisError.recoverable ? synthesisError.error : null;
   const isUsingPremium = !isKokoroModel(voiceSelection.model);
   const isUsingKokoroServer = voiceSelection.model === KOKORO_SLUG;
   const isUsingBrowser = voiceSelection.model === KOKORO_BROWSER_SLUG;
@@ -370,7 +367,7 @@ const SoundControl = memo(function SoundControl({
   }, [voiceSelection, onVoiceChange]);
 
   const [browserErrorDismissed, setBrowserErrorDismissed] = useDismissableBanner(voiceSelection.model);
-  const showBrowserErrorBanner = isUsingBrowser && browserTTSError && !browserErrorDismissed;
+  const showBrowserErrorBanner = isUsingBrowser && !!synthesisError && !browserErrorDismissed;
 
   // WASM fallback info banner — localStorage, persists across sessions
   const WASM_DISMISSED_KEY = "yapit_wasm_info_dismissed";
@@ -386,7 +383,7 @@ const SoundControl = memo(function SoundControl({
 
   // Synthesis error banner (non-quota server errors like API outage, timeouts)
   const [synthErrorDismissed, setSynthErrorDismissed] = useState(false);
-  const showSynthErrorBanner = !!serverTTSError && !usageLimitError && !synthErrorDismissed && !isUsingBrowser;
+  const showSynthErrorBanner = !!synthesisError && !usageLimitError && !synthErrorDismissed && !isUsingBrowser;
 
   // Playback stopped because the browser can't decode the audio at all — no retry will help.
   const showPlaybackErrorBanner = !!playbackError;

@@ -8,8 +8,9 @@ import {
 } from "@/lib/playbackEngine";
 import { isServerSideModel, type VoiceSelection } from "@/lib/voiceSelection";
 import type { Section } from "@/lib/sectionIndex";
-import { createServerSynthesizer, type ServerSynthesizerInstance, type WSBlockStatusMessage, type WSEvictedMessage } from "@/lib/serverSynthesizer";
+import { createServerSynthesizer, type ServerSynthesizerInstance, type WSBlockStatusMessage } from "@/lib/serverSynthesizer";
 import { createBrowserSynthesizer, type BrowserSynthesizerInstance } from "@/lib/browserSynthesizer";
+import type { TTSDevice } from "@/lib/browserTTS/types";
 import type { WSAudioDocumentMessage } from "@/lib/audioJob";
 import { useTTSWebSocket, type WSMessage } from "./useTTSWebSocket";
 
@@ -22,11 +23,7 @@ export interface UsePlaybackEngineReturn {
     isReconnecting: boolean;
     connectionError: string | null;
   };
-  getServerTTSStatus: () => { error: string | null; recoverable: boolean };
-  getBrowserTTSStatus: () => {
-    error: string | null;
-    device: "webgpu" | "wasm" | null;
-  };
+  getBrowserTTSDevice: () => TTSDevice | null;
 }
 
 export function usePlaybackEngine(
@@ -68,8 +65,6 @@ export function usePlaybackEngine(
     if (!serverSynthRef.current) return;
     if (data.type === "status") {
       serverSynthRef.current.onWSMessage(data as unknown as WSBlockStatusMessage);
-    } else if (data.type === "evicted") {
-      serverSynthRef.current.onWSMessage(data as unknown as WSEvictedMessage);
     } else if (data.type === "error") {
       console.error("[TTS WS] Server error:", (data as { error?: string }).error);
     }
@@ -179,18 +174,8 @@ export function usePlaybackEngine(
     };
   }, [engine]);
 
-  // Getter functions for TTS status — called by the overlay during its render
-  // to get fresh values without requiring a shell re-render.
-  const getServerTTSStatus = useCallback(() => ({
-    error: serverSynthRef.current!.getError(),
-    recoverable: serverSynthRef.current!.isRecoverable(),
-  }), []);
-
-  const getBrowserTTSStatus = useCallback(() => {
-    const synth = browserSynthRef.current;
-    if (!synth) return { error: null, device: null };
-    return { error: synth.getError(), device: synth.getDevice() };
-  }, []);
+  // Called by the overlay during its render to get a fresh value without requiring a shell re-render.
+  const getBrowserTTSDevice = useCallback(() => browserSynthRef.current?.getDevice() ?? null, []);
 
   return {
     engine,
@@ -199,7 +184,6 @@ export function usePlaybackEngine(
       isReconnecting: ttsWS.isReconnecting,
       connectionError: ttsWS.connectionError,
     },
-    getServerTTSStatus,
-    getBrowserTTSStatus,
+    getBrowserTTSDevice,
   };
 }

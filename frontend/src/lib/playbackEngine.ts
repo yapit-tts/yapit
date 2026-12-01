@@ -2,7 +2,7 @@ import type { AudioPlayer } from "./audio";
 import { StaleLoadError, UnplayableAudioError } from "./audio";
 import type { Section } from "./sectionIndex";
 import { findSectionForBlock } from "./sectionIndex";
-import type { Synthesizer } from "./synthesizer";
+import type { SynthesisOutcome, Synthesizer } from "./synthesizer";
 import { perfStart } from "./perfMonitor";
 
 // --- Types ---
@@ -40,6 +40,13 @@ export interface PlaybackSnapshot {
   totalDuration: number;
   /** Set when playback stopped for a reason the user needs to see (unsupported audio format). */
   playbackError: string | null;
+  /** The synthesis failure that stopped playback. */
+  synthesisError: SynthesisError | null;
+}
+
+export interface SynthesisError {
+  error: string;
+  recoverable: boolean;
 }
 
 // --- Configuration ---
@@ -113,11 +120,12 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
   let totalDuration = 0;
   let initialTotalEstimate = 0;
   let playbackError: string | null = null;
+  let synthesisError: SynthesisError | null = null;
   let consecutiveSynthesisFailures = 0;
   const durationCorrections = new Map<number, number>();
 
   const audioCache = new Map<VariantKey, AudioBufferData>();
-  const synthesisPromises = new Map<VariantKey, Promise<AudioBufferData | null>>();
+  const synthesisPromises = new Map<VariantKey, Promise<SynthesisOutcome>>();
   const knownCached = new Set<VariantKey>();
   const resolvedEmpty = new Set<VariantKey>();
 
@@ -267,36 +275,33 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       isSynthesizingCurrent = true;
       notify();
 
-      const audioData = await synthesizeBlock(blockIdx);
+      const outcome = await synthesizeBlock(blockIdx);
+      // Whatever cancelled it moved the cursor, changed the voice or stopped, and owns playback now
+      if (outcome.kind === "cancelled") return;
       if (currentBlock !== blockIdx || status !== "playing") {
         console.debug("[PlaybackEngine] playBlock: stale after synthesis", { blockIdx, currentBlock, status });
         return;
       }
       isSynthesizingCurrent = false;
 
-      if (!audioData) {
-        const err = synthesizer.getError();
-        if (err && !synthesizer.isRecoverable()) {
-          console.debug("[PlaybackEngine] playBlock: unrecoverable error, stopping", { blockIdx, error: err });
-          engineStop();
-          return;
-        }
+      if (outcome.kind === "failed") {
         // Skipping a failed block is right for one bad block. When every block fails
         // (browser TTS that can't run here), skipping would race silently through the
-        // whole document, saving a position the user never heard. The synthesizer's
-        // own error drives the banner (with the right recovery action), so none is set here.
-        if (err && ++consecutiveSynthesisFailures >= MAX_CONSECUTIVE_SYNTHESIS_FAILURES) {
-          console.error("[PlaybackEngine] Synthesis failed repeatedly, stopping:", err);
-          engineStop();
+        // whole document, saving a position the user never heard.
+        if (!outcome.recoverable || ++consecutiveSynthesisFailures >= MAX_CONSECUTIVE_SYNTHESIS_FAILURES) {
+          console.error("[PlaybackEngine] Synthesis failed, stopping:", outcome.error);
+          stopOnSynthesisFailure(outcome);
           return;
         }
-        console.debug("[PlaybackEngine] playBlock: block skipped/failed, advancing", { blockIdx, error: err });
+      }
+      if (outcome.kind !== "audio") {
+        console.debug("[PlaybackEngine] playBlock: block skipped/failed, advancing", { blockIdx, outcome });
         advanceToNext();
         return;
       }
       consecutiveSynthesisFailures = 0;
       notify();
-      await startAudioPlayback(audioData, blockIdx);
+      await startAudioPlayback(outcome.audio, blockIdx);
     }
 
     checkAndRefillBuffer();
@@ -356,6 +361,11 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     }
   }
 
+  function stopOnSynthesisFailure(failure: SynthesisError) {
+    synthesisError = { error: failure.error, recoverable: failure.recoverable };
+    engineStop();
+  }
+
   function engineStop() {
     stopWordTracking();
     setStatus("stopped", "engineStop");
@@ -365,45 +375,39 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
 
   // --- Synthesis coordination ---
 
-  function synthesizeBlock(blockIdx: number): Promise<AudioBufferData | null> {
+  function synthesizeBlock(blockIdx: number): Promise<SynthesisOutcome> {
     const key = currentVariantKey(blockIdx);
 
     const cached = audioCache.get(key);
-    if (cached) return Promise.resolve(cached);
+    if (cached) return Promise.resolve({ kind: "audio", audio: cached });
 
     const existing = synthesisPromises.get(key);
     if (existing) return existing;
 
     const block = blocks[blockIdx];
-    if (!block || !documentId) return Promise.resolve(null);
+    if (!block || !documentId) return Promise.resolve({ kind: "skipped" });
 
-    const promise = synthesizer.synthesize(blockIdx, block.text, documentId, model, voiceSlug)
-      .then((result) => {
-        synthesisPromises.delete(key);
+    const promise: Promise<SynthesisOutcome> = synthesizer.synthesize(blockIdx, block.text, documentId, model, voiceSlug)
+      .catch((err): SynthesisOutcome => ({ kind: "failed", error: String(err), recoverable: true }))
+      .then((outcome) => {
+        // A cancelled request's entry may already be replaced by the request that followed it
+        if (synthesisPromises.get(key) === promise) synthesisPromises.delete(key);
         invalidateBlockStates();
-        if (result) {
-          audioCache.set(key, result);
+        if (outcome.kind === "audio") {
+          audioCache.set(key, outcome.audio);
           knownCached.add(key);
-          invalidateBlockStates();
           const blk = blocks[blockIdx];
-          if (blk && result.duration_ms > 0) recordDurationCorrection(blk, result.duration_ms);
+          if (blk && outcome.audio.duration_ms > 0) recordDurationCorrection(blk, outcome.audio.duration_ms);
           checkBufferReady();
-        } else {
+        } else if (outcome.kind === "failed" && !outcome.recoverable && status === "buffering") {
           resolvedEmpty.add(key);
-          if (status === "buffering" && synthesizer.getError() && !synthesizer.isRecoverable()) {
-            engineStop();
-          } else {
-            checkBufferReady();
-          }
+          stopOnSynthesisFailure(outcome);
+        } else if (outcome.kind !== "cancelled") {
+          resolvedEmpty.add(key);
+          checkBufferReady();
         }
         notify();
-        return result;
-      })
-      .catch(() => {
-        synthesisPromises.delete(key);
-        invalidateBlockStates();
-        notify();
-        return null;
+        return outcome;
       });
 
     synthesisPromises.set(key, promise);
@@ -546,8 +550,8 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     if (!blocks.length) return;
 
     playbackError = null;
+    synthesisError = null;
     consecutiveSynthesisFailures = 0;
-    synthesizer.clearError();
 
     let startBlock = currentBlock;
     if (currentBlock === -1) {
@@ -626,6 +630,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
 
     // A voice change is the way out of a failing synthesizer: start it clean
     playbackError = null;
+    synthesisError = null;
     consecutiveSynthesisFailures = 0;
 
     model = newModel;
@@ -664,6 +669,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
 
   function setDocument(newDocumentId: string, newBlocks: Block[]) {
     playbackError = null;
+    synthesisError = null;
     deps.audioPlayer.stop();
 
     synthesizer.cancelAll();
@@ -740,6 +746,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       audioProgress,
       totalDuration,
       playbackError,
+      synthesisError,
     };
     end();
     return snapshot;
