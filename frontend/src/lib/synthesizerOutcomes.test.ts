@@ -15,7 +15,10 @@ class FakeWorker {
   lastRequestId() { return (this.sent.at(-1) as { requestId: string }).requestId; }
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 describe("browser synthesizer", () => {
   function browserSynth() {
@@ -113,6 +116,14 @@ describe("server synthesizer", () => {
 
     expect(await failed).toEqual({ kind: "failed", error: "Usage limit exceeded", recoverable: false });
     expect(await skipped).toEqual({ kind: "skipped" });
+  });
+
+  it("fails a block the server never answers for", async () => {
+    vi.useFakeTimers();
+    const synth = serverSynth();
+    const request = synth.synthesize(0, "Real words", "doc", "kokoro", "am_fenrir");
+    await vi.runAllTimersAsync();
+    expect(await request).toMatchObject({ kind: "failed", recoverable: true });
   });
 
   it("fails a block whose audio cannot be downloaded", async () => {

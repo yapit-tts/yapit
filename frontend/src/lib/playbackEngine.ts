@@ -44,10 +44,7 @@ export interface PlaybackSnapshot {
   synthesisError: SynthesisError | null;
 }
 
-export interface SynthesisError {
-  error: string;
-  recoverable: boolean;
-}
+export type SynthesisError = Extract<SynthesisOutcome, { kind: "failed" }>;
 
 // --- Configuration ---
 
@@ -362,7 +359,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
   }
 
   function stopOnSynthesisFailure(failure: SynthesisError) {
-    synthesisError = { error: failure.error, recoverable: failure.recoverable };
+    synthesisError = failure;
     engineStop();
   }
 

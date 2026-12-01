@@ -618,10 +618,12 @@ describe("createPlaybackEngine", () => {
   });
 
   describe("synthesis error handling", () => {
-    it("stops immediately when synthesis fails unrecoverably (buffering)", async () => {
+    it("stops while buffering when any block fails unrecoverably", async () => {
       const usageLimit = "Usage limit exceeded for premium_voice: limit 0, used 0, requested 16, remaining 0";
       const synth = mockSynthesizer();
-      synth.onSynthesize = () => Promise.resolve(failed(usageLimit, false));
+      // Block 0 is still being made when block 1 hits the limit
+      synth.onSynthesize = (blockIdx) =>
+        blockIdx === 0 ? new Promise(() => {}) : Promise.resolve(failed(usageLimit, false));
 
       const e = createPlaybackEngine(makeDeps({ synthesizer: synth }));
       e.setVoice("openai-tts", "alex");
@@ -630,7 +632,7 @@ describe("createPlaybackEngine", () => {
       expect(e.getSnapshot().status).toBe("buffering");
 
       await vi.waitFor(() => expect(e.getSnapshot().status).toBe("stopped"));
-      expect(e.getSnapshot().synthesisError).toEqual({ error: usageLimit, recoverable: false });
+      expect(e.getSnapshot().synthesisError).toEqual(failed(usageLimit, false));
     });
 
     it("stops when reaching an unrecoverable error block during playback", async () => {
@@ -714,7 +716,7 @@ describe("createPlaybackEngine", () => {
       // Blocks 1, 2, 3 fail → stop on the third, not at the end of the document
       await vi.waitFor(() => expect(e.getSnapshot().status).toBe("stopped"));
       expect(e.getSnapshot().currentBlock).toBe(3);
-      expect(e.getSnapshot().synthesisError).toEqual({ error: "Kernel failed", recoverable: true });
+      expect(e.getSnapshot().synthesisError).toEqual(failed("Kernel failed", true));
       // The unplayable-format banner must not fire for this
       expect(e.getSnapshot().playbackError).toBeNull();
 

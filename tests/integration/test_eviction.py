@@ -78,6 +78,7 @@ async def test_cursor_moved_takes_every_pending_block_off_the_queue(
     """Even blocks at and past the cursor leave: the frontend re-requests what it needs."""
     document_id = multi_block_document["id"]
     await request_blocks_0_to_7(subscribed_ws_client, document_id)
+    assert await queued_blocks(redis_client, document_id), "every block was pulled before the cursor moved"
 
     await move_cursor(subscribed_ws_client, document_id, cursor=5)
 
