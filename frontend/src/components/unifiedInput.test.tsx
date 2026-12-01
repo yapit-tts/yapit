@@ -52,51 +52,38 @@ describe("UnifiedInput", () => {
 
 describe("UnifiedInput extraction polling", () => {
   it("stops polling and shows the error when the status endpoint refuses the poll", async () => {
-    vi.useFakeTimers();
-    api.post.mockImplementation((url) => {
-      if (url === "/v1/documents/prepare/upload") return Promise.resolve({ data: preparedPdf });
-      if (url === "/v1/documents/document") return Promise.resolve({ status: 202, data: { extraction_id: "x1" } });
-      return Promise.reject(refused(404, "Extraction 'x1' not found"));
-    });
-    const { container } = render(
-      <MemoryRouter>
-        <UnifiedInput />
-      </MemoryRouter>,
-    );
-
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
-    await act(async () => {
-      fireEvent.change(fileInput, { target: { files: [new File(["%PDF"], "long.pdf", { type: "application/pdf" })] } });
-    });
-    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    await uploadPdfWhileStatusFails(refused(404, "Extraction 'x1' not found"));
 
     expect(statusPolls()).toEqual([[{ extraction_id: "x1" }]]);
     expect(screen.getByText("Extraction 'x1' not found")).toBeTruthy();
   });
 
   it("keeps polling through a server error", async () => {
-    vi.useFakeTimers();
-    api.post.mockImplementation((url) => {
-      if (url === "/v1/documents/prepare/upload") return Promise.resolve({ data: preparedPdf });
-      if (url === "/v1/documents/document") return Promise.resolve({ status: 202, data: { extraction_id: "x1" } });
-      return Promise.reject(refused(503, "Service unavailable"));
-    });
-    const { container } = render(
-      <MemoryRouter>
-        <UnifiedInput />
-      </MemoryRouter>,
-    );
-
-    const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
-    await act(async () => {
-      fireEvent.change(fileInput, { target: { files: [new File(["%PDF"], "long.pdf", { type: "application/pdf" })] } });
-    });
-    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    await uploadPdfWhileStatusFails(refused(503, "Service unavailable"));
 
     expect(statusPolls().length).toBeGreaterThan(1);
     expect(screen.queryByText("Service unavailable")).toBeNull();
   });
 });
+
+async function uploadPdfWhileStatusFails(error: AxiosError) {
+  vi.useFakeTimers();
+  api.post.mockImplementation((url) => {
+    if (url === "/v1/documents/prepare/upload") return Promise.resolve({ data: preparedPdf });
+    if (url === "/v1/documents/document") return Promise.resolve({ status: 202, data: { extraction_id: "x1" } });
+    return Promise.reject(error);
+  });
+  const { container } = render(
+    <MemoryRouter>
+      <UnifiedInput />
+    </MemoryRouter>,
+  );
+  const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  await act(async () => {
+    fireEvent.change(fileInput, { target: { files: [new File(["%PDF"], "long.pdf", { type: "application/pdf" })] } });
+  });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+}
 
 const preparedPdf = {
   hash: "h",
