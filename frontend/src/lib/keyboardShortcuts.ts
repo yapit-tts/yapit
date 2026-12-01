@@ -1,4 +1,4 @@
-const IS_MAC = /Mac|iPhone|iPad/.test(navigator.userAgent);
+export const IS_MAC = /Mac|iPhone|iPad/.test(navigator.userAgent);
 
 /** The page's keys and what each does; a control's chip and tooltip show its first key. */
 export const SHORTCUTS = {
@@ -34,16 +34,34 @@ export function isPageShortcut(e: KeyboardEvent): boolean {
 }
 
 /**
- * Marks the root `data-alt-held` while Alt alone is held, which is what shows the key chips: any other key, Alt's
- * release or the window losing focus clears it.
+ * Marks the root `data-keys-shown`, which is what shows the key chips, while Alt alone is held, and once Ctrl alone (Cmd
+ * on a Mac) has been held for 400 ms. Any other key, a pointer press, a release or the window losing focus clears it.
+ * Alt shows them at once; Ctrl waits so that a quick Ctrl+C never flashes them, and stands in because Firefox toggles
+ * its menu bar on Alt's release whatever the page does (bugzilla 1335347, 1568130). Returns the function that stops it.
  */
-export function trackAltHeld() {
-  const set = (held: boolean) => document.documentElement.toggleAttribute("data-alt-held", held);
-  const onKey = (e: KeyboardEvent) => {
-    if (e.repeat && e.key === "Alt") return;
-    set(e.type === "keydown" && e.key === "Alt" && !e.ctrlKey && !e.metaKey && !e.shiftKey);
+export function trackKeysShown(holdKey: "Control" | "Meta" = IS_MAC ? "Meta" : "Control") {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const set = (shown: boolean) => {
+    clearTimeout(timer);
+    document.documentElement.toggleAttribute("data-keys-shown", shown);
   };
-  window.addEventListener("keydown", onKey);
-  window.addEventListener("keyup", onKey);
-  window.addEventListener("blur", () => set(false));
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.repeat && (e.key === "Alt" || e.key === holdKey)) return;
+    const others = [e.ctrlKey && e.key !== "Control", e.metaKey && e.key !== "Meta", e.altKey && e.key !== "Alt", e.shiftKey];
+    const alone = !others.some(Boolean);
+    set(alone && e.key === "Alt");
+    if (alone && e.key === holdKey) timer = setTimeout(() => set(true), 400);
+  };
+  const clear = () => set(false);
+  window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("keyup", clear);
+  window.addEventListener("pointerdown", clear, true);
+  window.addEventListener("blur", clear);
+  return () => {
+    clear();
+    window.removeEventListener("keydown", onKeyDown);
+    window.removeEventListener("keyup", clear);
+    window.removeEventListener("pointerdown", clear, true);
+    window.removeEventListener("blur", clear);
+  };
 }

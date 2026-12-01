@@ -48,13 +48,13 @@ export function ActionLine({ action, shortcut }: { action?: React.ReactNode; sho
 }
 
 /**
- * The keys of one or more shortcuts in a mono chip that overlays its control's surroundings while Alt is held, and is
- * hidden otherwise. Its control is the nearest positioned ancestor; `className` places the chip against it.
+ * The keys of one or more shortcuts in a mono chip that overlays its control's surroundings while the keys are shown
+ * (`trackKeysShown`), and is hidden otherwise. Its control is the nearest positioned ancestor; `className` places the chip against it.
  */
 export function KeyChip({ shortcut, className = "-top-2 -right-2" }: { shortcut: ShortcutId | ShortcutId[]; className?: string }) {
   const keys = [shortcut].flat().map(id => SHORTCUTS[id].keys[0]).join(" ");
   return (
-    <kbd aria-hidden className={cn("pointer-events-none absolute z-50 invisible alt-held:visible whitespace-nowrap border", keyClass, className)}>
+    <kbd aria-hidden className={cn("pointer-events-none absolute z-50 invisible keys-shown:visible whitespace-nowrap border", keyClass, className)}>
       {keys}
     </kbd>
   );

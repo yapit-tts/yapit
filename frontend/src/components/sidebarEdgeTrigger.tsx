@@ -166,7 +166,7 @@ export function SidebarEdgeTrigger() {
           ${open
             ? "z-[9] bg-sidebar border border-border hover:bg-muted/80"
             : `z-20 bg-background/70 backdrop-blur-md border-y border-r border-border shadow-lg hover:bg-muted/80
-               ${isVisible ? "opacity-100 translate-x-0" : "opacity-0 -translate-x-4 pointer-events-none alt-held:opacity-100 alt-held:translate-x-0"}`
+               ${isVisible ? "opacity-100 translate-x-0" : "opacity-0 -translate-x-4 pointer-events-none keys-shown:opacity-100 keys-shown:translate-x-0"}`
           }`}
         style={{
           left: open ? `calc(${SIDEBAR_WIDTH} - 4px)` : 0,
