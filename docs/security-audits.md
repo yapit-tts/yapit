@@ -41,7 +41,7 @@ Three red-team audits conducted before and after public launch. Each audit used 
 | v2-M3 | Playwright concurrency semaphore at 100 | Fixed `67d3df2` — reduced to 50 |
 | v2-M10 | Inactive models/voices still usable by slug | Fixed — `is_active` filter added, then regressed and re-fixed in v3 |
 | v2-L9→M | No `pinned_voices` size validation | Fixed — `max_length` constraints |
-| v3-M5 | Unbounded `pages` arrays | Fixed `7e1ca84` — `max_length=1500` |
+| v3-M5 | Unbounded `pages` arrays | Fixed `7e1ca84` — `max_length=1500`; the status poll has since dropped its `pages` (the gateway keeps them under the extraction id), and a document request's range is capped at `MAX_DOCUMENT_PAGES`, the PDF processors' `max_pages` |
 | v3-M6 | EPUB decompression bomb | Fixed `7e1ca84` — ZIP pre-scan, pandoc timeout |
 
 ### Accepted Risks (re-confirmed across audits)
