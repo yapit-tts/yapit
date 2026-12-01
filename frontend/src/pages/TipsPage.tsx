@@ -4,7 +4,7 @@ import { ChevronDown, Copy, Check } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { cn } from "@/lib/utils";
 import { SHOWCASE_DOCS } from "@/config/showcase";
-import { KEYBOARD_SHORTCUTS } from "@/lib/keyboardShortcuts";
+import { SHORTCUTS } from "@/lib/keyboardShortcuts";
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
 
 const codeClass = "text-sm font-mono px-1.5 py-0.5 rounded" as const;
@@ -164,12 +164,12 @@ const TipsPage = () => {
 
         <h3 className="text-xl font-semibold mb-3">Keyboard shortcuts</h3>
         <p className="text-muted-foreground mb-3">
-          Press <kbd className={kbdClass} style={codeStyle}>?</kbd> while reading a document to see all shortcuts.
+          Press <kbd className={kbdClass} style={codeStyle}>?</kbd> while reading a document to see all shortcuts, or hold <kbd className={kbdClass} style={codeStyle}>Alt</kbd> to see each key beside its control.
         </p>
         <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm mb-6">
-          {KEYBOARD_SHORTCUTS.filter(([keys]) => keys !== "?").map(([keys, action]) => (
-            <div key={keys} className="contents">
-              <kbd className={kbdClass} style={codeStyle}>{keys}</kbd>
+          {Object.values(SHORTCUTS).filter(s => s !== SHORTCUTS.shortcutsDialog).map(({ keys, action }) => (
+            <div key={action} className="contents">
+              <kbd className={kbdClass} style={codeStyle}>{keys.join(" ")}</kbd>
               <span className="text-muted-foreground">{action}</span>
             </div>
           ))}

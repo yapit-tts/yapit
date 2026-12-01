@@ -10,6 +10,7 @@ import { useApi } from '@/api';
 import { AudioLines, X } from "lucide-react";
 import type { Section } from '@/lib/sectionIndex';
 import type { PlaybackEngine, Block, BlockVisualState } from '@/lib/playbackEngine';
+import { KeyChip } from '@/components/hint';
 import type { AudioJob } from '@/lib/audioJob';
 import type { VoiceSelection } from '@/lib/voiceSelection';
 import type { UsePlaybackEngineReturn } from '@/hooks/usePlaybackEngine';
@@ -372,9 +373,10 @@ export function PlaybackOverlay({
           }}
         >
           <div className="flex items-center gap-2 bg-background/95 backdrop-blur-sm border border-border rounded-full px-4 py-2 shadow-lg pointer-events-auto">
-            <button onClick={handleBackToReading} className="flex items-center gap-2 text-sm font-medium text-foreground hover:text-primary transition-colors">
+            <button onClick={handleBackToReading} className="relative flex items-center gap-2 text-sm font-medium text-foreground hover:text-primary transition-colors">
               <AudioLines className="h-4 w-4 text-primary" />
               Back to Reading
+              <KeyChip shortcut="backToReading" className="-top-4 -left-3" />
             </button>
             <button onClick={() => setBackToReadingDismissed(true)} className="p-1 text-muted-foreground hover:text-foreground transition-colors" aria-label="Dismiss">
               <X className="h-4 w-4" />

@@ -2,6 +2,7 @@
 @import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant alt-held (:root[data-alt-held] &);
 
 @theme inline {
   --radius-sm: calc(var(--radius) - 4px);
