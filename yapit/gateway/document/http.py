@@ -160,10 +160,14 @@ def get_http_error_message(status_code: int) -> str:
     return f"URL returned unexpected status: HTTP {status_code}"
 
 
+# [text](destination "title"), the title in any CommonMark form: "…", '…' or (…)
+_LINK = r"""\[([^\]]*)\]\(([^()]+?)(\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)"""
+
+
 def resolve_relative_urls(markdown: str, base_url: str) -> str:
     """Resolve relative URLs in markdown images and links to absolute URLs.
 
-    When converting webpages, MarkItDown preserves URLs as-is. Relative paths
+    Converted webpages keep their URLs as-is. Relative paths
     like `/images/foo.png` would resolve to Yapit's domain when rendered in the browser.
     This function resolves them to absolute URLs using the source webpage's URL.
 
@@ -177,12 +181,12 @@ def resolve_relative_urls(markdown: str, base_url: str) -> str:
 
     def make_resolver(is_image: bool):
         def resolve(match: re.Match) -> str:
-            text, url = match.group(1), match.group(2)
+            text, url, title = match.group(1), match.group(2).strip(), match.group(3) or ""
             url_encoded = url.replace(" ", "%20")
 
             if url.startswith(("#", "data:")):
                 prefix = "!" if is_image else ""
-                return f"{prefix}[{text}]({url_encoded})"
+                return f"{prefix}[{text}]({url_encoded}{title})"
 
             # Check if it's an absolute URL pointing to same page with fragment
             if url.startswith(("http://", "https://")):
@@ -190,10 +194,10 @@ def resolve_relative_urls(markdown: str, base_url: str) -> str:
                 url_without_fragment = f"{parsed.scheme}://{parsed.netloc}{parsed.path}".rstrip("/")
                 if url_without_fragment == base_normalized and parsed.fragment:
                     # Same page anchor - convert to just the fragment
-                    return f"[{text}](#{parsed.fragment})"
+                    return f"[{text}](#{parsed.fragment}{title})"
                 # Different page - keep as external link
                 prefix = "!" if is_image else ""
-                return f"{prefix}[{text}]({url_encoded})"
+                return f"{prefix}[{text}]({url_encoded}{title})"
 
             # Relative URL - resolve against base
             resolved = urljoin(base_url, url_encoded)
@@ -203,16 +207,14 @@ def resolve_relative_urls(markdown: str, base_url: str) -> str:
                 f"{parsed_resolved.scheme}://{parsed_resolved.netloc}{parsed_resolved.path}".rstrip("/")
             )
             if resolved_without_fragment == base_normalized and parsed_resolved.fragment:
-                return f"[{text}](#{parsed_resolved.fragment})"
+                return f"[{text}](#{parsed_resolved.fragment}{title})"
             prefix = "!" if is_image else ""
-            return f"{prefix}[{text}]({resolved})"
+            return f"{prefix}[{text}]({resolved}{title})"
 
         return resolve
 
-    # Images: ![alt](url) - MarkItDown doesn't output titles, so just match to closing paren
-    markdown = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", make_resolver(True), markdown)
-    # Links: [text](url)
-    markdown = re.sub(r"(?<!!)\[([^\]]*)\]\(([^)]+)\)", make_resolver(False), markdown)
+    markdown = re.sub(r"!" + _LINK, make_resolver(True), markdown)
+    markdown = re.sub(r"(?<!!)" + _LINK, make_resolver(False), markdown)
 
     # HTML <img> tags → markdown image syntax (our parser handles ![alt](url) but not <img>)
     def img_to_markdown(match: re.Match) -> str:
