@@ -105,9 +105,7 @@ async def _create_with_ai(client, prepared: DocumentPrepareResponse) -> str:
     r = await client.post("/v1/documents/document", json={"hash": prepared.hash, "ai_transform": True})
     assert r.status_code == 202, r.text
     accepted = ExtractionAcceptedResponse.model_validate(r.json())
-    status = await poll_for_document(
-        client, accepted.extraction_id, accepted.content_hash, list(range(prepared.metadata.total_pages))
-    )
+    status = await poll_for_document(client, accepted.extraction_id)
     assert status.document_id, status.error
     r = await client.get(f"/v1/documents/{status.document_id}")
     assert r.status_code == 200

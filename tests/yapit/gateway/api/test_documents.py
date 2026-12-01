@@ -4,6 +4,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
+import pymupdf
 import pytest
 from pydantic import ValidationError
 
@@ -28,25 +29,15 @@ from yapit.gateway.domain_models import DocumentMetadata
 FIXTURES_DIR = Path("tests/fixtures/documents")
 
 
-async def poll_for_document(
-    client,
-    extraction_id: str,
-    content_hash: str,
-    pages: list[int],
-    timeout: float = 5.0,
-) -> ExtractionStatusResponse:
+async def poll_for_document(client, extraction_id: str, timeout: float = 5.0) -> ExtractionStatusResponse:
     """Poll /extraction/status until document_id or error appears."""
     deadline = asyncio.get_event_loop().time() + timeout
     while asyncio.get_event_loop().time() < deadline:
         r = await client.post(
             "/v1/documents/extraction/status",
-            json={
-                "extraction_id": extraction_id,
-                "content_hash": content_hash,
-                "ai_transform": False,
-                "pages": pages,
-            },
+            json={"extraction_id": extraction_id},
         )
+        assert r.status_code == 200, r.text
         status_data = ExtractionStatusResponse.model_validate(r.json())
         if status_data.document_id or status_data.error:
             return status_data
@@ -105,9 +96,37 @@ async def test_prepare_and_create_document_from_url(client, as_test_user, sessio
         accepted = ExtractionAcceptedResponse.model_validate(create_response.json())
 
         # Step 3: Poll for completion
-        status_data = await poll_for_document(client, accepted.extraction_id, accepted.content_hash, pages=[0])
+        status_data = await poll_for_document(client, accepted.extraction_id)
         assert status_data.document_id is not None
         assert status_data.error is None
+
+
+@pytest.mark.asyncio
+async def test_pdf_over_1500_pages_reaches_its_document(client, as_test_user):
+    """The uploader of a long PDF is handed its document once free extraction finishes."""
+    pdf = pymupdf.open()
+    for i in range(1600):
+        pdf.new_page().insert_text((72, 72), f"Page {i + 1}.")
+    files = {"file": ("long.pdf", pdf.tobytes(), "application/pdf")}
+
+    prepared = DocumentPrepareResponse.model_validate(
+        (await client.post("/v1/documents/prepare/upload", files=files)).json()
+    )
+    r = await client.post("/v1/documents/document", json={"hash": prepared.hash, "ai_transform": False})
+    assert r.status_code == 202, r.text
+    accepted = ExtractionAcceptedResponse.model_validate(r.json())
+
+    status_data = await poll_for_document(client, accepted.extraction_id, timeout=60.0)
+    assert status_data.error is None
+    assert status_data.document_id is not None
+    assert status_data.total_pages == 1600
+
+
+@pytest.mark.asyncio
+async def test_status_of_an_unknown_extraction_is_not_found(client, as_test_user):
+    r = await client.post("/v1/documents/extraction/status", json={"extraction_id": "no-such-extraction"})
+
+    assert r.status_code == 404
 
 
 @pytest.mark.asyncio
