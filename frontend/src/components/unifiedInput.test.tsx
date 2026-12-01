@@ -4,11 +4,7 @@ import { AxiosError, AxiosHeaders } from "axios";
 import { MemoryRouter } from "react-router";
 import { UnifiedInput } from "./unifiedInput";
 
-const api = {
-  post: vi.fn<(url: string, body?: unknown) => Promise<unknown>>(() =>
-    Promise.resolve({ data: { id: "doc", title: null, failed_pages: [] } }),
-  ),
-};
+const api = { post: vi.fn<(url: string, body?: unknown) => Promise<unknown>>() };
 vi.mock("@/api", () => ({ useApi: () => ({ api, isAnonymous: false }) }));
 vi.mock("@/hooks/useSubscription", () => ({ useSubscription: () => ({ tier: "free" }) }));
 vi.mock("@/hooks/useSupportedFormats", () => ({
@@ -17,7 +13,8 @@ vi.mock("@/hooks/useSupportedFormats", () => ({
 vi.mock("@/hooks/useUserPreferences", () => ({ useUserPreferences: () => ({ extractionPrompt: "" }) }));
 
 beforeEach(() => {
-  api.post.mockClear();
+  api.post.mockReset();
+  api.post.mockResolvedValue({ data: { id: "doc", title: null, failed_pages: [] } });
   vi.useRealTimers();
 });
 
@@ -51,22 +48,27 @@ describe("UnifiedInput", () => {
 });
 
 describe("UnifiedInput extraction polling", () => {
-  it("stops polling and shows the error when the status endpoint refuses the poll", async () => {
-    await uploadPdfWhileStatusFails(refused(404, "Extraction 'x1' not found"));
+  it.each([422, 404, 400])("stops polling and shows the error when the status endpoint refuses the poll with %i", async (status) => {
+    await uploadPdfWhileStatusFails(refused(status, "Extraction 'x1' not found"));
 
-    expect(statusPolls()).toEqual([[{ extraction_id: "x1" }]]);
+    expect(statusPolls()).toEqual([{ extraction_id: "x1" }]);
     expect(screen.getByText("Extraction 'x1' not found")).toBeTruthy();
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).disabled).toBe(false);
   });
 
-  it("keeps polling through a server error", async () => {
-    await uploadPdfWhileStatusFails(refused(503, "Service unavailable"));
+  it.each([
+    ["a server error", refused(503, "Service unavailable")],
+    ["too many requests", refused(429, "Rate limit exceeded")],
+    ["a network error", new AxiosError<{ detail: string }>("Network Error", "ERR_NETWORK")],
+  ])("keeps polling through %s", async (_, error) => {
+    await uploadPdfWhileStatusFails(error);
 
     expect(statusPolls().length).toBeGreaterThan(1);
-    expect(screen.queryByText("Service unavailable")).toBeNull();
+    expect(screen.queryByText(error.response?.data.detail ?? error.message)).toBeNull();
   });
 });
 
-async function uploadPdfWhileStatusFails(error: AxiosError) {
+async function uploadPdfWhileStatusFails(error: AxiosError<{ detail: string }>) {
   vi.useFakeTimers();
   api.post.mockImplementation((url) => {
     if (url === "/v1/documents/prepare/upload") return Promise.resolve({ data: preparedPdf });
@@ -94,7 +96,7 @@ const preparedPdf = {
   uncached_pages: [],
 };
 
-function refused(status: number, detail: string) {
+function refused(status: number, detail: string): AxiosError<{ detail: string }> {
   const config = { headers: new AxiosHeaders() };
   return new AxiosError(`Request failed with status code ${status}`, "ERR_BAD_RESPONSE", config, null, {
     status,
@@ -106,7 +108,7 @@ function refused(status: number, detail: string) {
 }
 
 function statusPolls() {
-  return api.post.mock.calls.filter(([url]) => url === "/v1/documents/extraction/status").map(([, body]) => [body]);
+  return api.post.mock.calls.filter(([url]) => url === "/v1/documents/extraction/status").map(([, body]) => body);
 }
 
 function renderInput(text: string) {

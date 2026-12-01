@@ -102,7 +102,12 @@ async def test_prepare_and_create_document_from_url(client, as_test_user, sessio
 
 
 @pytest.mark.asyncio
-async def test_pdf_over_1500_pages_reaches_its_document(client, as_test_user):
+@pytest.mark.parametrize(
+    ("pages", "requested_pages"),
+    [(None, 1600), ([*range(1550), 0, 1], 1550)],
+    ids=["whole document", "range over 1500 pages, repeats included"],
+)
+async def test_pdf_over_1500_pages_reaches_its_document(client, as_test_user, pages, requested_pages):
     """The uploader of a long PDF is handed its document once free extraction finishes."""
     pdf = pymupdf.open()
     for i in range(1600):
@@ -112,14 +117,14 @@ async def test_pdf_over_1500_pages_reaches_its_document(client, as_test_user):
     prepared = DocumentPrepareResponse.model_validate(
         (await client.post("/v1/documents/prepare/upload", files=files)).json()
     )
-    r = await client.post("/v1/documents/document", json={"hash": prepared.hash, "ai_transform": False})
+    r = await client.post("/v1/documents/document", json={"hash": prepared.hash, "ai_transform": False, "pages": pages})
     assert r.status_code == 202, r.text
     accepted = ExtractionAcceptedResponse.model_validate(r.json())
 
     status_data = await poll_for_document(client, accepted.extraction_id, timeout=60.0)
     assert status_data.error is None
     assert status_data.document_id is not None
-    assert status_data.total_pages == 1600
+    assert status_data.total_pages == requested_pages
 
 
 @pytest.mark.asyncio

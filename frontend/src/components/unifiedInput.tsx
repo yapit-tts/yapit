@@ -16,6 +16,8 @@ const URL_REGEX = /^https?:\/\/[^\s.]+\.[^\s]{2,}/i;
 const AI_TRANSFORM_STORAGE_KEY = "yapit-ai-transform-enabled";
 
 const MAX_FILE_SIZE_MB = 100;
+// Request Timeout and Too Many Requests ask for the same request again later.
+const RETRYABLE_STATUSES = new Set([408, 429]);
 const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
 
 interface DocumentMetadata {
@@ -305,7 +307,7 @@ export function UnifiedInput() {
           }
         } catch (err) {
           const status = err instanceof AxiosError ? err.response?.status : undefined;
-          if (status !== undefined && status >= 400 && status < 500) {
+          if (status !== undefined && status >= 400 && status < 500 && !RETRYABLE_STATUSES.has(status)) {
             extractionIdRef.current = null;
             setIsCreating(false);
             setCompletedPages([]);

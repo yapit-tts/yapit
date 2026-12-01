@@ -308,9 +308,7 @@ class ExtractionAcceptedResponse(BaseModel):
     """Response when extraction is accepted for background processing."""
 
     extraction_id: str
-    content_hash: str
     total_pages: int
-    prompt_hash: str | None = None
 
 
 class BatchSubmittedResponse(BaseModel):
@@ -1350,15 +1348,14 @@ async def create_document(
     arxiv_id = _detect_arxiv_id(cached_doc.fetch_url) if cached_doc.fetch_url else None
 
     extraction_id = str(uuid4())
-    prompt_hash = _hash_prompt(extraction_prompt) if extraction_prompt else None
     await redis.set(
         _accepted_extraction_key(extraction_id),
         AcceptedExtraction(
             content_hash=content_hash,
             total_pages=cached_doc.metadata.total_pages,
-            pages=req.pages,
+            pages=sorted(set(req.pages)) if req.pages else None,
             ai_transform=req.ai_transform,
-            prompt_hash=prompt_hash,
+            prompt_hash=_hash_prompt(extraction_prompt) if extraction_prompt else None,
         ).model_dump_json(),
         ex=ACCEPTED_EXTRACTION_TTL,
     )
@@ -1396,9 +1393,7 @@ async def create_document(
 
     return ExtractionAcceptedResponse(
         extraction_id=extraction_id,
-        content_hash=content_hash,
         total_pages=cached_doc.metadata.total_pages,
-        prompt_hash=prompt_hash,
     )
 
 
