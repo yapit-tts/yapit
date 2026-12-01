@@ -8,12 +8,13 @@ from collections.abc import AsyncIterator
 import pymupdf
 from loguru import logger
 
+from yapit.contracts import MAX_DOCUMENT_PAGES
 from yapit.gateway.document.types import ExtractedPage, PageResult, ProcessorConfig, cpu_executor
 
 config = ProcessorConfig(
     slug="pymupdf",
     supported_mime_types=frozenset({"application/pdf"}),
-    max_pages=10000,
+    max_pages=MAX_DOCUMENT_PAGES,
     max_file_size=100 * 1024 * 1024,
     is_paid=False,
     output_token_multiplier=1,

@@ -25,6 +25,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from yapit.contracts import (
     MAX_CONCURRENT_EXTRACTIONS,
+    MAX_DOCUMENT_PAGES,
     MAX_DOCUMENT_TITLE_LENGTH,
     MAX_DOCUMENT_URL_LENGTH,
     MAX_EXTRACTION_PROMPT_LENGTH,
@@ -285,7 +286,7 @@ class DocumentCreateRequest(BasePreparedDocumentCreateRequest):
             to the user's stored preference, then the server default. Requires ai_transform=true.
     """
 
-    pages: list[int] | None = Field(None, max_length=1500)
+    pages: list[int] | None = Field(None, max_length=MAX_DOCUMENT_PAGES)
     ai_transform: bool = False
     batch_mode: bool = False
     extraction_prompt: str | None = Field(None, max_length=MAX_EXTRACTION_PROMPT_LENGTH)
