@@ -266,13 +266,17 @@ The first line is exactly one of these status lines, which a script reads to dec
 - ⚠️ **Issues detected** — problems that need someone
 - 🔍 **Anomalies noted** — something unusual, nothing to act on yet
 
+Then a **Brief** for the human who opens the alert email: it is all they read, the sections after it are detail for whoever investigates.
+- One bullet per issue, then one per anomaly; for a nominal report, one sentence saying so.
+- Each bullet: what is broken or odd, in words a non-engineer could follow; who or what it affects and whether it is still happening; what someone should do about it.
+- At most two lines a bullet. No file paths, line numbers, field names, user IDs or raw counts beyond the one number that shows the scale.
+
 Then, with times in CET:
-1. **Summary**: 2–3 sentences.
-2. **Key metrics**: counts, rates and latencies for the window.
-3. **Issues**: what, severity (P0 to P3), and the evidence.
-4. **Patterns**: correlations, clusters, trends.
-5. **Recommendations**, where something is actionable.
-6. **Tooling gaps**: commands that were refused, and data, fields or a reusable query that would have made this analysis better within this offline setup. Leave the section out when there are none.
+1. **Key metrics**: counts, rates and latencies for the window.
+2. **Issues**: what, severity (P0 to P3), and the evidence.
+3. **Patterns**: correlations, clusters, trends.
+4. **Recommendations**, where something is actionable.
+5. **Tooling gaps**: commands that were refused, and data, fields or a reusable query that would have made this analysis better within this offline setup. Leave the section out when there are none.
 EOF
 
 echo "Running Claude analysis..."
@@ -329,18 +333,20 @@ session_id=$(echo "$result_event" | jq -r '.session_id // "unknown"')
 result=$(echo "$result_event" | jq -r '.result // "No result"')
 denials=$(echo "$result_event" | jq -r '.permission_denials | if length > 0 then .[] | "- \(.tool_name): \(.tool_input.command // .tool_input | tostring)" else empty end')
 
-message="Session: $session_id
----
-
-$result"
+message="$result"
 
 if [[ -n "$denials" ]]; then
     message="$message
 
 ---
-⚠️ Permission denials:
+Commands the analysis agent was not allowed to run (its own sandbox, nothing on prod; only worth a look if they cost the report something):
 $denials"
 fi
+
+message="$message
+
+---
+Session: $session_id"
 
 # Save full report
 REPORT_FILE="$REPORT_DIR/report-$(date +%Y-%m-%d-%H%M%S).md"
