@@ -38,15 +38,14 @@ Frontend connects via WebSocket for real-time synthesis control:
 | Direction | Type | Purpose |
 |-----------|------|---------|
 | Client→Server | `synthesize` | Request synthesis for block indices |
-| Client→Server | `cursor_moved` | Evict blocks outside playback window |
+| Client→Server | `cursor_moved` | Evict the document's pending blocks; unanswered |
 | Client→Server | `watch` | Hear of the user's audio job over a document; sent on each connect and on opening a document |
 | Server→Client | `status` | Per-block status update (queued/processing/cached/error/skipped). Includes `recoverable` bool — `false` only for session-level errors (usage limit). Playback engine advances past recoverable errors. |
-| Server→Client | `evicted` | Blocks evicted after cursor move |
 | Server→Client | `error` | Document-level errors (not found, invalid model) |
 | Server→Client | `audio_job` | The document's audio job as it stands (`job` is null for none), after a `watch` and after each change |
 | Server→Client | `audio_export` | An audio file the user asked for is a percent further (`status` `building`, with `progress` from 0 to 1), is built (`ready`) or could not be (`failed`, with `error`) |
 
-**Cursor-aware eviction:** When cursor moves (`cursor_moved` message), backend evicts ALL pending blocks — clean slate. The frontend is the sole authority on what blocks to synthesize; the next `synthesize` message fills the queue fresh. Uses sorted set for O(log N) eviction.
+**Cursor-aware eviction:** When cursor moves (`cursor_moved` message), backend evicts ALL pending blocks — clean slate — and sends nothing back. The frontend is the sole authority on what blocks it waits for: it cancels its own requests before sending `cursor_moved`, and the next `synthesize` message fills the queue fresh. A job a worker already pulled still finishes, and its `cached` status settles the frontend's re-request for that block. Uses sorted set for O(log N) eviction.
 
 ### 3. Deduplication
 
@@ -206,9 +205,9 @@ Built-in model: kokoro. Model/voice definitions in `yapit/gateway/seed.py`.
 
 - **Billing is async, not in result_consumer:** `ws.py` checks usage limits (gating). Result consumer handles cache + notification only. Actual billing (`record_usage`) happens in `billing_consumer.py` via the `tts:billing:stream` Redis Stream. Billing is eventually consistent — a few seconds of delay is normal. At-least-once delivery with idempotent `record_usage` (dedup via `UsageLog.event_id`).
 - **Per-block vs document-level errors:** Document-level errors use `error` message type (see table above). Per-block errors (usage limit exceeded) use `status` message type with `status="error"` field. Tests must check the correct message type.
-- **Eviction timing:** Pending check happens at dequeue time, not enqueue. Jobs can sit in queue, then get skipped if cursor moved.
+- **Eviction timing:** Eviction removes queued jobs from the queue; a job a worker pulled before the cursor moved still finishes and is delivered. Nothing tells the frontend which blocks were evicted, and nothing needs to: it only waits on what it re-requested.
 - **Variant sharing:** Two users requesting same text+model+voice share the cached audio. Good for efficiency, but means cache eviction affects everyone.
-- **Empty audio / per-block failures:** Some blocks produce empty audio (whitespace-only text, garbage markup from extraction). Marked as "skipped" or "error" with `recoverable: true`. Frontend tracks these in a `resolvedEmpty` set so buffer readiness checks still work, and auto-advances past them. Only session-level errors (`recoverable: false`, e.g. usage limit) stop playback.
+- **Empty audio / per-block failures:** Some blocks produce empty audio (whitespace-only text, garbage markup from extraction). Marked as "skipped" or "error" with `recoverable: true`. The server synthesizer turns each block's status into that block's own `SynthesisOutcome` (`skipped`, or `failed` with the status's error and `recoverable`); see [[frontend]]. The engine tracks these blocks in a `resolvedEmpty` set so buffer readiness checks still work, and auto-advances past them. Only session-level errors (`recoverable: false`, e.g. usage limit) stop playback. A `cancelled` outcome is none of these: it never advances playback or lands in `resolvedEmpty`.
 - **Usage multiplier:** Different models have different character costs. `TTSModel.usage_multiplier` in database. Passed in job to avoid DB query on finalization.
 - **Voice change race condition:** WebSocket status messages include `model_slug` and `voice_slug` to prevent stale cache hits when user changes voice mid-playback. Without this, status messages from old voice arriving after reset would incorrectly mark blocks as cached.
 - **Double synthesis prevention:** The first result for a variant finalizes it by setting `tts:finalized:{hash}` to its job id, kept a day, longer than any job for the variant can still be queued or in flight; duplicates (from visibility timeout requeue + original completion, or a second job queued after the first's marker expired) find it set and skip. A job queued once the variant is gone from the cache reopens it (`open:<job_id>`), so that job alone may finalize it again. This prevents duplicate BillingEvents from being produced. A result whose marker expired is still kept. On the consumer side, `record_usage` has its own idempotency via `UsageLog.event_id` (keyed on `job_id`) as a second line of defense.

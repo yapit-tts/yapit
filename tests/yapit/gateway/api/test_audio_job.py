@@ -533,7 +533,6 @@ async def test_a_cursor_move_leaves_a_block_a_job_awaits_in_the_queue(client, ko
     await pipeline.feed()
 
     await _handle_cursor_moved(
-        FakeWebSocket(),
         WSCursorMoved(document_id=document_id, cursor=20),
         DEFAULT_TEST_USER,
         app.state.redis_client,
