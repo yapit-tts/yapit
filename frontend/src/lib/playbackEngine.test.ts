@@ -9,7 +9,7 @@ import {
 } from "./playbackEngine";
 import type { Section } from "./sectionIndex";
 import { StaleLoadError, UnplayableAudioError, type AudioPlayer } from "./audio";
-import type { Synthesizer } from "./synthesizer";
+import type { SynthesisOutcome, Synthesizer } from "./synthesizer";
 
 // --- Test helpers ---
 
@@ -53,7 +53,12 @@ const FAKE_AUDIO: AudioBufferData = {
 const fakeRawAudio = (wordTimings?: WordTiming[]): AudioBufferData =>
   ({ rawAudio: new ArrayBuffer(8), mimeType: "audio/ogg", duration_ms: 0, wordTimings });
 
-type SynthesizeHandler = (blockIdx: number, text: string, documentId: string, model: string, voice: string) => Promise<AudioBufferData | null>;
+const audio = (data: AudioBufferData = FAKE_AUDIO): SynthesisOutcome => ({ kind: "audio", audio: data });
+const SKIPPED: SynthesisOutcome = { kind: "skipped" };
+const CANCELLED: SynthesisOutcome = { kind: "cancelled" };
+const failed = (error: string, recoverable: boolean): SynthesisOutcome => ({ kind: "failed", error, recoverable });
+
+type SynthesizeHandler = (blockIdx: number, text: string, documentId: string, model: string, voice: string) => Promise<SynthesisOutcome>;
 
 /**
  * Mock synthesizer that lets tests control when synthesis resolves.
@@ -61,15 +66,12 @@ type SynthesizeHandler = (blockIdx: number, text: string, documentId: string, mo
  */
 function mockSynthesizer(): Synthesizer & { onSynthesize: SynthesizeHandler; cancelAll: Mock } {
   const synth: Synthesizer & { onSynthesize: SynthesizeHandler; cancelAll: Mock } = {
-    onSynthesize: () => Promise.resolve(FAKE_AUDIO),
+    onSynthesize: () => Promise.resolve(audio()),
     synthesize(blockIdx, text, documentId, model, voice) {
       return synth.onSynthesize(blockIdx, text, documentId, model, voice);
     },
     cancelAll: vi.fn(),
     onCursorMove: vi.fn(),
-    getError: () => null,
-    isRecoverable: () => true,
-    clearError: vi.fn(),
     destroy: vi.fn(),
   };
   return synth;
@@ -79,7 +81,7 @@ function mockSynthesizer(): Synthesizer & { onSynthesize: SynthesizeHandler; can
  * Mock synthesizer that holds synthesis promises for manual resolution.
  */
 function deferredSynthesizer() {
-  const pending = new Map<number, { resolve: (data: AudioBufferData | null) => void }>();
+  const pending = new Map<number, { resolve: (outcome: SynthesisOutcome) => void }>();
   const synth = mockSynthesizer();
   synth.onSynthesize = (blockIdx) => new Promise((resolve) => {
     pending.set(blockIdx, { resolve });
@@ -175,7 +177,7 @@ describe("createPlaybackEngine", () => {
       expect(e.getSnapshot().status).toBe("buffering");
 
       // Clean up deferred promises
-      for (const [, p] of pending) p.resolve(null);
+      for (const [, p] of pending) p.resolve(CANCELLED);
     });
 
     it("transitions to playing when buffer fills", async () => {
@@ -246,7 +248,7 @@ describe("createPlaybackEngine", () => {
       expect(states[0]).toBe("synthesizing");
       expect(states[1]).toBe("synthesizing");
 
-      for (const [, p] of pending) p.resolve(null);
+      for (const [, p] of pending) p.resolve(CANCELLED);
     });
 
     it("shows cached after synthesis resolves", async () => {
@@ -279,7 +281,7 @@ describe("createPlaybackEngine", () => {
       expect(e.getSnapshot().status).toBe("buffering");
       expect(synth.cancelAll).toHaveBeenCalled();
 
-      for (const [, p] of pending) p.resolve(null);
+      for (const [, p] of pending) p.resolve(CANCELLED);
     });
 
     it("evicts old voice audio from cache", async () => {
@@ -392,9 +394,9 @@ describe("createPlaybackEngine", () => {
   describe("duration correction", () => {
     it("adjusts totalDuration when actual audio duration differs from estimate", async () => {
       const synth = mockSynthesizer();
-      synth.onSynthesize = () => Promise.resolve({
+      synth.onSynthesize = () => Promise.resolve(audio({
         rawAudio: new ArrayBuffer(8), mimeType: "audio/ogg", duration_ms: 1500,
-      });
+      }));
       const d = makeDeps({ synthesizer: synth });
       const e = createPlaybackEngine(d);
 
@@ -412,9 +414,9 @@ describe("createPlaybackEngine", () => {
   });
 
   describe("server audio (compressed, duration known only at play time)", () => {
-    function rawDeps(onSynthesize?: () => Promise<AudioBufferData | null>) {
+    function rawDeps(onSynthesize?: () => Promise<SynthesisOutcome>) {
       const synth = mockSynthesizer();
-      synth.onSynthesize = onSynthesize ?? (() => Promise.resolve(fakeRawAudio()));
+      synth.onSynthesize = onSynthesize ?? (() => Promise.resolve(audio(fakeRawAudio())));
       return makeDeps({ synthesizer: synth });
     }
 
@@ -433,9 +435,9 @@ describe("createPlaybackEngine", () => {
     });
 
     it("uses the server-reported duration before a block is played", async () => {
-      const d = rawDeps(() => Promise.resolve({
+      const d = rawDeps(() => Promise.resolve(audio({
         rawAudio: new ArrayBuffer(8), mimeType: "audio/ogg", duration_ms: 2500,
-      }));
+      })));
       // Never resolves: isolates the synthesis-time duration from the play-time correction.
       (d.audioPlayer.loadRawAudio as Mock).mockImplementation(() => new Promise<number>(() => {}));
       const e = createPlaybackEngine(d);
@@ -544,206 +546,199 @@ describe("createPlaybackEngine", () => {
     });
   });
 
-  describe("synthesis error handling", () => {
-    it("stops immediately when synthesizer has an unrecoverable error (buffering)", async () => {
+  describe("a seek while a block is synthesizing", () => {
+    /** Each synthesize call gets its own handle, so a test can settle an earlier request apart from a later one. */
+    function callsSynthesizer() {
+      const calls: Array<{ blockIdx: number; resolve: (outcome: SynthesisOutcome) => void }> = [];
       const synth = mockSynthesizer();
-      let errorMsg: string | null = null;
-      synth.getError = () => errorMsg;
-      synth.isRecoverable = () => false;
-      synth.onSynthesize = () => {
-        errorMsg = "Usage limit exceeded for premium_voice: limit 0, used 0, requested 16, remaining 0";
-        return Promise.resolve(null);
-      };
+      synth.onSynthesize = (blockIdx) => new Promise((resolve) => calls.push({ blockIdx, resolve }));
+      const callsFor = (blockIdx: number) => calls.filter((c) => c.blockIdx === blockIdx);
+      return { synth, callsFor };
+    }
 
+    it("waits for the seeked block's audio when its earlier request is cancelled late", async () => {
+      const { synth, callsFor } = callsSynthesizer();
       const d = makeDeps({ synthesizer: synth });
       const e = createPlaybackEngine(d);
+      e.setVoice("kokoro", "am_fenrir");
+      e.setDocument("doc-1", makeBlocks(5));
+      e.play();
+      callsFor(0)[0].resolve(audio());
+      await vi.waitFor(() => expect(e.getSnapshot().status).toBe("playing"));
 
+      // Block 0 ends while block 1 is still being made
+      (d.audioPlayer.setOnEnded as Mock).mock.calls.at(-1)?.[0]();
+      await vi.waitFor(() => expect(e.getSnapshot().currentBlock).toBe(1));
+      const [earlier] = callsFor(1);
+
+      e.seekToBlock(1);
+      await vi.waitFor(() => expect(callsFor(1)).toHaveLength(2));
+      earlier.resolve(CANCELLED);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(e.getSnapshot().currentBlock).toBe(1);
+
+      callsFor(1)[1].resolve(audio());
+      await vi.waitFor(() => expect(d.audioPlayer.loadRawAudio).toHaveBeenCalledTimes(2));
+      expect(e.getSnapshot().currentBlock).toBe(1);
+      expect(e.getSnapshot().status).toBe("playing");
+    });
+
+    it("keeps the re-request when the request it replaced is cancelled late", async () => {
+      const { synth, callsFor } = callsSynthesizer();
+      const d = makeDeps({ synthesizer: synth });
+      const e = createPlaybackEngine(d);
+      e.setVoice("kokoro", "am_fenrir");
+      e.setDocument("doc-1", makeBlocks(5));
+      e.play();
+      callsFor(0)[0].resolve(audio());
+      await vi.waitFor(() => expect(e.getSnapshot().status).toBe("playing"));
+      const [earlier] = callsFor(1);
+
+      e.seekToBlock(0);
+      await vi.waitFor(() => expect(callsFor(1)).toHaveLength(2));
+      earlier.resolve(CANCELLED);
+      await new Promise((r) => setTimeout(r, 0));
+
+      expect(e.getSnapshot().blockStates[1]).toBe("synthesizing");
+    });
+
+    it("does not count a cancelled block as ready to play", async () => {
+      const { synth, callsFor } = callsSynthesizer();
+      const e = createPlaybackEngine(makeDeps({ synthesizer: synth }));
+      e.setVoice("kokoro", "am_fenrir");
+      e.setDocument("doc-1", makeBlocks(5));
+      e.play();
+      e.stop();
+      callsFor(0)[0].resolve(CANCELLED);
+      await new Promise((r) => setTimeout(r, 0));
+
+      e.play();
+      expect(e.getSnapshot().status).toBe("buffering");
+    });
+  });
+
+  describe("synthesis error handling", () => {
+    it("stops while buffering when any block fails unrecoverably", async () => {
+      const usageLimit = "Usage limit exceeded for premium_voice: limit 0, used 0, requested 16, remaining 0";
+      const synth = mockSynthesizer();
+      // Block 0 is still being made when block 1 hits the limit
+      synth.onSynthesize = (blockIdx) =>
+        blockIdx === 0 ? new Promise(() => {}) : Promise.resolve(failed(usageLimit, false));
+
+      const e = createPlaybackEngine(makeDeps({ synthesizer: synth }));
       e.setVoice("openai-tts", "alex");
       e.setDocument("doc-1", makeBlocks(5));
       e.play();
       expect(e.getSnapshot().status).toBe("buffering");
 
-      await vi.waitFor(() => {
-        expect(e.getSnapshot().status).toBe("stopped");
-      });
+      await vi.waitFor(() => expect(e.getSnapshot().status).toBe("stopped"));
+      expect(e.getSnapshot().synthesisError).toEqual(failed(usageLimit, false));
     });
 
     it("stops when reaching an unrecoverable error block during playback", async () => {
       const synth = mockSynthesizer();
-      let errorMsg: string | null = null;
-      let callCount = 0;
-      synth.getError = () => errorMsg;
-      synth.isRecoverable = () => errorMsg === null;
-      synth.onSynthesize = () => {
-        callCount++;
-        if (callCount > 2) {
-          errorMsg = "Usage limit exceeded";
-          return Promise.resolve(null);
-        }
-        return Promise.resolve(FAKE_AUDIO);
-      };
+      synth.onSynthesize = (blockIdx) =>
+        Promise.resolve(blockIdx >= 2 ? failed("Usage limit exceeded", false) : audio());
 
       const d = makeDeps({ synthesizer: synth });
       const e = createPlaybackEngine(d);
-
       e.setVoice("openai-tts", "alex");
       e.setDocument("doc-1", makeBlocks(10));
       e.play();
+      await vi.waitFor(() => expect(e.getSnapshot().status).toBe("playing"));
 
-      await vi.waitFor(() => {
-        expect(e.getSnapshot().status).toBe("playing");
-      });
-
-      // Advance through cached blocks: block 0 → block 1 → block 2 (error)
+      // Block 0 → block 1 → block 2 (error)
       const setOnEnded = d.audioPlayer.setOnEnded as Mock;
-      let onEnded = setOnEnded.mock.calls.at(-1)?.[0];
-      onEnded(); // Block 0 finishes → plays block 1
-      await vi.waitFor(() => {
-        expect(e.getSnapshot().currentBlock).toBe(1);
-      });
+      setOnEnded.mock.calls.at(-1)?.[0]();
+      await vi.waitFor(() => expect(e.getSnapshot().currentBlock).toBe(1));
+      setOnEnded.mock.calls.at(-1)?.[0]();
 
-      onEnded = setOnEnded.mock.calls.at(-1)?.[0];
-      onEnded(); // Block 1 finishes → tries block 2 (fails with error)
-
-      await vi.waitFor(() => {
-        expect(e.getSnapshot().status).toBe("stopped");
-      });
+      await vi.waitFor(() => expect(e.getSnapshot().status).toBe("stopped"));
+      expect(e.getSnapshot().currentBlock).toBe(2);
     });
 
-    it("advances past transient null (no getError) instead of stopping", async () => {
+    it("reads a skipped block as skipped whatever another block failed with", async () => {
       const synth = mockSynthesizer();
-      // All blocks succeed — getError always null. The getError() check
-      // must not interfere with normal null results (e.g. from cancellation).
-      synth.getError = () => null;
+      synth.onSynthesize = (blockIdx) => Promise.resolve(
+        blockIdx === 0 ? audio() : blockIdx === 1 ? SKIPPED : failed("Usage limit exceeded", false),
+      );
 
       const d = makeDeps({ synthesizer: synth });
       const e = createPlaybackEngine(d);
-
-      e.setVoice("kokoro", "af_heart");
+      e.setVoice("openai-tts", "alex");
       e.setDocument("doc-1", makeBlocks(5));
       e.play();
+      await vi.waitFor(() => expect(e.getSnapshot().status).toBe("playing"));
 
-      await vi.waitFor(() => {
-        expect(e.getSnapshot().status).toBe("playing");
-      });
+      (d.audioPlayer.setOnEnded as Mock).mock.calls.at(-1)?.[0]();
 
-      // Advance block 0 → block 1 via onEnded (normal flow, no error)
-      const setOnEnded = d.audioPlayer.setOnEnded as Mock;
-      const onEnded = setOnEnded.mock.calls.at(-1)?.[0];
-      onEnded();
-
-      await vi.waitFor(() => {
-        expect(e.getSnapshot().currentBlock).toBe(1);
-        expect(e.getSnapshot().status).toBe("playing");
-      });
+      // Block 1 has nothing to voice; it is block 2's own failure that stops playback
+      await vi.waitFor(() => expect(e.getSnapshot().status).toBe("stopped"));
+      expect(e.getSnapshot().currentBlock).toBe(2);
     });
 
     it("advances past recoverable error during playback instead of stopping", async () => {
       const synth = mockSynthesizer();
-      let errorMsg: string | null = null;
-      synth.getError = () => errorMsg;
-      synth.isRecoverable = () => true;
-      // Block 1 always fails (recoverable), all others succeed
-      synth.onSynthesize = (blockIdx) => {
-        if (blockIdx === 1) {
-          errorMsg = "[Errno 12] Cannot allocate memory";
-          return Promise.resolve(null);
-        }
-        errorMsg = null;
-        return Promise.resolve(FAKE_AUDIO);
-      };
+      synth.onSynthesize = (blockIdx) =>
+        Promise.resolve(blockIdx === 1 ? failed("[Errno 12] Cannot allocate memory", true) : audio());
 
       const d = makeDeps({ synthesizer: synth });
       const e = createPlaybackEngine(d);
-
       e.setVoice("kokoro", "af_heart");
       e.setDocument("doc-1", makeBlocks(5));
       e.play();
-
-      await vi.waitFor(() => {
-        expect(e.getSnapshot().status).toBe("playing");
-      });
+      await vi.waitFor(() => expect(e.getSnapshot().status).toBe("playing"));
 
       // Block 0 finishes → tries block 1 (recoverable error) → should advance to block 2
-      const setOnEnded = d.audioPlayer.setOnEnded as Mock;
-      const onEnded = setOnEnded.mock.calls.at(-1)?.[0];
-      onEnded();
+      (d.audioPlayer.setOnEnded as Mock).mock.calls.at(-1)?.[0]();
 
       await vi.waitFor(() => {
         expect(e.getSnapshot().currentBlock).toBe(2);
         expect(e.getSnapshot().status).toBe("playing");
       });
+      expect(e.getSnapshot().synthesisError).toBeNull();
     });
 
-    it("stops after repeated recoverable synthesis errors, leaving the banner to the synthesizer", async () => {
+    it("stops after repeated recoverable synthesis errors and says why", async () => {
       const synth = mockSynthesizer();
-      let errorMsg: string | null = null;
-      synth.getError = () => errorMsg;
-      synth.isRecoverable = () => true;
       // Block 0 plays; everything after it fails the way a broken browser TTS does
-      synth.onSynthesize = (blockIdx) => {
-        if (blockIdx === 0) {
-          errorMsg = null;
-          return Promise.resolve(FAKE_AUDIO);
-        }
-        errorMsg = "Kernel failed";
-        return Promise.resolve(null);
-      };
+      synth.onSynthesize = (blockIdx) => Promise.resolve(blockIdx === 0 ? audio() : failed("Kernel failed", true));
 
       const d = makeDeps({ synthesizer: synth });
       const e = createPlaybackEngine(d);
-
       e.setVoice("kokoro", "af_heart");
       e.setDocument("doc-1", makeBlocks(20));
       e.play();
+      await vi.waitFor(() => expect(e.getSnapshot().status).toBe("playing"));
 
-      await vi.waitFor(() => {
-        expect(e.getSnapshot().status).toBe("playing");
-      });
-
-      const setOnEnded = d.audioPlayer.setOnEnded as Mock;
-      const onEnded = setOnEnded.mock.calls.at(-1)?.[0];
-      onEnded();
+      (d.audioPlayer.setOnEnded as Mock).mock.calls.at(-1)?.[0]();
 
       // Blocks 1, 2, 3 fail → stop on the third, not at the end of the document
-      await vi.waitFor(() => {
-        expect(e.getSnapshot().status).toBe("stopped");
-      });
+      await vi.waitFor(() => expect(e.getSnapshot().status).toBe("stopped"));
       expect(e.getSnapshot().currentBlock).toBe(3);
+      expect(e.getSnapshot().synthesisError).toEqual(failed("Kernel failed", true));
       // The unplayable-format banner must not fire for this
       expect(e.getSnapshot().playbackError).toBeNull();
 
-      // Pressing play again gets a fresh budget: blocks 3, 4, 5 fail before it stops again
+      // Pressing play again clears the error and gets a fresh budget: blocks 3, 4, 5 fail before it stops again
       e.play();
-      await vi.waitFor(() => {
-        expect(e.getSnapshot().status).toBe("stopped");
-      });
+      expect(e.getSnapshot().synthesisError).toBeNull();
+      await vi.waitFor(() => expect(e.getSnapshot().status).toBe("stopped"));
       expect(e.getSnapshot().currentBlock).toBe(5);
     });
 
     it("transitions from buffering to playing when first block is skipped", async () => {
       const synth = mockSynthesizer();
-      let callCount = 0;
-      // First block returns null (skipped), rest succeed
-      synth.onSynthesize = () => {
-        callCount++;
-        if (callCount === 1) return Promise.resolve(null);
-        return Promise.resolve(FAKE_AUDIO);
-      };
+      synth.onSynthesize = (blockIdx) => Promise.resolve(blockIdx === 0 ? SKIPPED : audio());
 
-      const d = makeDeps({ synthesizer: synth });
-      const e = createPlaybackEngine(d);
-
+      const e = createPlaybackEngine(makeDeps({ synthesizer: synth }));
       e.setVoice("openai-tts", "blake");
       e.setDocument("doc-1", makeBlocks(5));
       e.play();
       expect(e.getSnapshot().status).toBe("buffering");
 
-      // Block 0 resolves null (skipped) → resolvedEmpty. Block 1 resolves with audio.
-      // checkBufferReady should count block 0 (resolvedEmpty) + block 1 (cached) → buffer ready.
-      await vi.waitFor(() => {
-        expect(e.getSnapshot().status).toBe("playing");
-      });
+      // Block 0 is skipped and block 1 has audio → buffer ready.
+      await vi.waitFor(() => expect(e.getSnapshot().status).toBe("playing"));
     });
   });
 });

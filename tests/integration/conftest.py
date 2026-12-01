@@ -196,7 +196,7 @@ class TTSWebSocketClient:
         )
 
     async def cursor_moved(self, document_id: str, cursor: int) -> None:
-        """Send cursor_moved message for eviction."""
+        """Send cursor_moved message for eviction. The server does not answer it."""
         await self.ws.send(
             json.dumps(
                 {
@@ -226,20 +226,6 @@ class TTSWebSocketClient:
                     return msg
             await asyncio.sleep(0.1)
         return None
-
-    async def wait_for_evicted(self, timeout: float = 5.0) -> dict | None:
-        """Wait for an evicted message."""
-        start = asyncio.get_event_loop().time()
-        while asyncio.get_event_loop().time() - start < timeout:
-            for msg in self.messages:
-                if msg.get("type") == "evicted":
-                    return msg
-            await asyncio.sleep(0.1)
-        return None
-
-    def get_evicted_messages(self) -> list[dict]:
-        """Get all evicted messages received."""
-        return [msg for msg in self.messages if msg.get("type") == "evicted"]
 
     def get_status_messages(self, block_idx: int | None = None) -> list[dict]:
         """Get all status messages, optionally filtered by block_idx."""

@@ -99,7 +99,7 @@ const PlaybackPage = () => {
   }, [receiveAudioJob, receiveAudioExport]);
 
   // --- Playback engine (no snapshot subscription — that lives in PlaybackOverlay) ---
-  const { engine, ws, getServerTTSStatus, getBrowserTTSStatus } = usePlaybackEngine(
+  const { engine, ws, getBrowserTTSDevice } = usePlaybackEngine(
     documentId,
     documentBlocks,
     voiceSelection,
@@ -526,8 +526,7 @@ const PlaybackPage = () => {
           onVoiceChange={setVoiceSelection}
           liveScrollTracking={settings.liveScrollTracking}
           ws={ws}
-          getServerTTSStatus={getServerTTSStatus}
-          getBrowserTTSStatus={getBrowserTTSStatus}
+          getBrowserTTSDevice={getBrowserTTSDevice}
           onSectionToggle={handleSectionToggle}
           onExpandAll={handleExpandAllSections}
           onCollapseAll={handleCollapseAllSections}
