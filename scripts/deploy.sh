@@ -197,18 +197,5 @@ COMMIT_MSG=$(git log -1 --format=%s "$GIT_COMMIT" 2>/dev/null || echo "")
 echo "$(date -Iseconds)  ${RUNNING_COMMIT:0:12}  $COMMIT_MSG" >> .deploys.log
 notify "✅" "$COMMIT_MSG"
 
-# Clean up old images. `docker image prune` doesn't work in Swarm — all `:latest` duplicates
-# are considered "in use" by service specs. Instead, compare against running container images.
-log "Cleaning up old images..."
-ssh "$VPS_HOST" bash -s << 'CLEANUP'
-docker container prune -f >/dev/null
-RUNNING=$(docker ps -q | xargs docker inspect --format '{{.Image}}' 2>/dev/null | sort -u)
-REMOVED=0
-for img_id in $(docker images 'ghcr.io/yapit-tts/*' --format '{{.ID}}'); do
-  full_id=$(docker image inspect --format '{{.Id}}' "$img_id" 2>/dev/null) || continue
-  if ! echo "$RUNNING" | grep -q "$full_id"; then
-    docker rmi "$img_id" >/dev/null 2>&1 && REMOVED=$((REMOVED + 1))
-  fi
-done
-echo "Removed $REMOVED old image(s)"
-CLEANUP
+log "Removing unused images..."
+ssh "$VPS_HOST" bash -s < scripts/prune-images.sh

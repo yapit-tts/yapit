@@ -270,7 +270,7 @@ Or remove and redeploy the entire stack.
 
 ### Swarm image pruning
 
-`docker image prune -af` doesn't work in Swarm — all pulled `:latest` digests are considered "in use" by service specs. Deploy script compares each image ID against running container image IDs and removes non-matching ones.
+`docker image prune -af` doesn't work in Swarm — all pulled `:latest` digests are considered "in use" by service specs. After each deploy, `scripts/prune-images.sh` removes every image no running container uses, third-party images included; `ssh "$VPS_HOST" bash -s -- --dry-run < scripts/prune-images.sh` lists what it would remove.
 
 ### TimescaleDB dumps restore only into their own version
 
