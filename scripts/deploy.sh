@@ -44,14 +44,14 @@ die() {
 # The deploy log's entry for this run: the commit deployed (-dirty when the
 # checkout differs from it, since the stack file is synced from the checkout),
 # the commit the running gateway image reports, the outcome, the subject, and
-# why it is not a plain `shipped`.
+# what went wrong, if anything.
 record() {
   local rc=$? outcome icon
   if [ "$VERIFIED" = 1 ]; then outcome=shipped icon="✅"
   elif [ "$SHIPPED" = 1 ]; then outcome=shipped-unverified icon="⚠️"
   else outcome=not-shipped icon="❌"
   fi
-  [ "$VERIFIED" = 1 ] || [ -n "$REASON" ] || REASON="deploy.sh exited $rc"
+  [ "$rc" = 0 ] || [ -n "$REASON" ] || REASON="deploy.sh exited $rc"
 
   local deployed="${GIT_COMMIT:0:12}"
   git diff --quiet "$GIT_COMMIT" 2>/dev/null || deployed="$deployed-dirty"

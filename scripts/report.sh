@@ -177,7 +177,9 @@ $BILLING_RECON
 
 $GIT_LOG
 
-## DEPLOYS (last 10, UTC — one line per deploy run: time, deployed commit (-dirty: the checkout differed from it), the commit the running gateway image reports, outcome, subject, and after | why it is not plain shipped. Outcomes: shipped = the stack was deployed and every check passed; shipped-unverified = the stack was deployed but a check after it failed or was skipped, so the code is probably live; not-shipped = the run stopped before deploying, prod kept what it had. The gateway commit stays behind the deployed commit when a deploy rebuilt no gateway image)
+## DEPLOYS (last 10, UTC — one line per deploy run)
+
+Fields: time, deployed= the commit deployed (-dirty: the checkout differed from it), gateway= the commit the running gateway image reports (behind deployed= when a deploy rebuilt no gateway image), outcome, subject, and after | what went wrong. Outcomes: shipped = the stack was deployed and every check passed; shipped-unverified = the stack deploy was attempted but it or a check after it failed or was skipped, so the code is probably live; not-shipped = the run stopped before deploying, prod kept what it had.
 
 $DEPLOY_LOG
 
