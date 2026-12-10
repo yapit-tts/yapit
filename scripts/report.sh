@@ -132,7 +132,7 @@ BILLING_RECON=$(uv run "$SCRIPT_DIR/billing_reconciliation.py" --days 14 2>&1 ||
 
 # Recent commits + deploys, so incidents can be checked against the fix that landed after them
 GIT_LOG=$(git log -30 --date=format-local:'%Y-%m-%d %H:%M' --format='%ad  %h  %s')
-DEPLOY_LOG=$(tail -10 "$PROJECT_DIR/.deploys.log" 2>/dev/null || echo "(no deploy log)")
+DEPLOY_LOG=$(ssh "$VPS_HOST" "tail -10 /opt/yapit/deploys.log" || echo "(could not read the deploy log)")
 
 # The task line goes last, after the data it is about
 if $AFTER_DEPLOY; then
@@ -177,7 +177,7 @@ $BILLING_RECON
 
 $GIT_LOG
 
-## DEPLOYS (last 10, local time — when a commit reached prod; FAILED = deploy aborted, code did not ship)
+## DEPLOYS (last 10, UTC — one line per deploy run: time, deployed commit (-dirty: the checkout differed from it), the commit the running gateway image reports, outcome, subject, and after | why it is not plain shipped. Outcomes: shipped = the stack was deployed and every check passed; shipped-unverified = the stack was deployed but a check after it failed or was skipped, so the code is probably live; not-shipped = the run stopped before deploying, prod kept what it had. The gateway commit stays behind the deployed commit when a deploy rebuilt no gateway image)
 
 $DEPLOY_LOG
 
@@ -251,7 +251,7 @@ Work through these in order. Every distinct error message in the window ends up 
 
 Before writing up an incident, match it against RECENT COMMITS. An incident that a deployed commit fixes is not news: leave it out of the report entirely, including the summary and the status line.
 
-Judge the match on substance. `git show <sha>` gives the full message and diff, and this checkout is the code the fix landed in: read both until you can name the failing path the commit changed. Two things break a match, and both belong in the report: the commit is not in DEPLOYS yet (the bug is still live; say the fix awaits deploy), or the failure recurs after that deploy (the fix did not take).
+Judge the match on substance. `git show <sha>` gives the full message and diff, and this checkout is the code the fix landed in: read both until you can name the failing path the commit changed. Two things break a match, and both belong in the report: no shipped or shipped-unverified DEPLOYS line deploys the commit or a later one yet (the bug is still live; say the fix awaits deploy), or the failure recurs after that deploy (the fix did not take).
 
 Recovery is not a fix. An outage that ended, a loop that came back after a restart, or a queue that drained, with no commit behind it, stays in the report as an issue.
 
