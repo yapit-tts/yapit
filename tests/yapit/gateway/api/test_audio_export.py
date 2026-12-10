@@ -395,7 +395,7 @@ async def test_an_export_whose_audio_leaves_the_cache_while_it_is_built_fails_ra
 def audio_cache_of(app, max_size_mb: int):
     base = app.dependency_overrides[get_settings]
     capped = base().model_copy(
-        update={"audio_cache_config": CacheConfig(path="test_audio_cache", max_size_mb=max_size_mb)}
+        update={"audio_cache_config": CacheConfig(path=base().audio_cache_config.path, max_size_mb=max_size_mb)}
     )
     app.dependency_overrides[get_settings] = lambda: capped
     try:

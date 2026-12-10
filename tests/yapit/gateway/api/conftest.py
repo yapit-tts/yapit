@@ -82,13 +82,15 @@ def _create_schema(postgres_container):
 
 
 @pytest.fixture(scope="session")
-def _test_settings(postgres_container, redis_container):
+def _test_settings(postgres_container, redis_container, tmp_path_factory):
+    scratch = tmp_path_factory.mktemp("gateway")
     return Settings(
         database_url=postgres_container.get_connection_url(),
         redis_url=f"redis://{redis_container.get_container_host_ip()}:{redis_container.get_exposed_port(6379)}",
-        audio_cache_config=CacheConfig(path="test_audio_cache"),
-        audio_export_dir="test_audio_exports",
-        document_cache_config=CacheConfig(path="test_document_cache"),
+        audio_cache_config=CacheConfig(path=str(scratch / "audio_cache")),
+        audio_export_dir=str(scratch / "audio_exports"),
+        document_cache_config=CacheConfig(path=str(scratch / "document_cache")),
+        extraction_cache_config=CacheConfig(path=str(scratch / "extraction_cache")),
         app_url=APP_URL,
         smtp_host="",
         tts_processors_file="tests/empty_processors.json",
@@ -97,7 +99,7 @@ def _test_settings(postgres_container, redis_container):
         billing_enabled=True,
         ratelimit_enabled=False,
         metrics_database_url=None,
-        log_dir="test_logs",
+        log_dir=str(scratch / "logs"),
         db_drop_and_recreate=False,
         db_seed=False,
     )
@@ -106,9 +108,6 @@ def _test_settings(postgres_container, redis_container):
 @pytest_asyncio.fixture(scope="session")
 async def _shared_app(_create_schema, _test_settings) -> FastAPI:
     """Session-scoped app: containers, schema, and app state created once."""
-    shutil.rmtree("test_audio_cache", ignore_errors=True)
-    shutil.rmtree("test_document_cache", ignore_errors=True)
-
     settings = _test_settings
 
     @asynccontextmanager
