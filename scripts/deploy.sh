@@ -182,7 +182,7 @@ echo "  ✓ All services OK"
 log "Verifying endpoints..."
 HEALTH_OK=0
 for i in 1 2 3 4 5; do
-  if curl -sf "$PROD_URL/api/health" > /dev/null 2>&1; then
+  if curl -sf "https://yapit.md/api/health" > /dev/null 2>&1; then
     HEALTH_OK=1
     break
   fi
