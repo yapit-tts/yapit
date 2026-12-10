@@ -23,6 +23,22 @@ curl -s https://raw.githubusercontent.com/microsoft/playwright/v<tag>/packages/p
 
 Verify all four extraction paths against the running container, not just one: static, static-bot (`github.com`), Playwright (any `text/plain` URL, e.g. an RFC or a raw GitHub file — the static path rejects the content type, Chromium renders it), and `html-direct` (POST `html` instead of `url`).
 
+## Database Images
+
+PostgreSQL, TimescaleDB (`metrics-db`) and Redis run images pinned by digest, as `image:<version tag>@sha256:…`. Docker pulls the digest; the tag beside it names the version. `docker stack deploy` resolves a floating tag (`16-alpine`, `latest-pg16`) to whatever digest it points at that day, so an upstream push would restart a database, and move its version, on a deploy that changed nothing about it.
+
+Each image is named twice, in `docker-compose.yml` (dev and selfhost) and `docker-compose.prod.yml`, and both carry the same reference. Nothing proposes updates to them: Dependabot watches defuddle alone. An upgrade is a commit that changes the reference in both files:
+
+1. Pick the version tag and take its digest from `docker pull <image>:<tag>` (the `Digest:` line, which covers every platform).
+2. Check the versions the image runs: `docker run --rm --entrypoint postgres <ref> --version` for PostgreSQL and TimescaleDB, `docker run --rm <ref> redis-server --version` for Redis. The TimescaleDB image carries its own PostgreSQL minor, which can differ from the `postgres` image's.
+3. Deploy it ([[vps-setup]] has what the deploy does to a database).
+
+What each upgrade takes beyond the new reference:
+
+- **PostgreSQL.** A minor version (16.x) starts on the existing data directory. A major version does not: it needs `pg_upgrade` or a dump and restore.
+- **TimescaleDB.** The image keeps the libraries of every earlier TimescaleDB release, so the database starts with its extension still at the old version and runs that version's code. Run `ALTER EXTENSION timescaledb UPDATE` as the first command of a `psql -X` session in each database that has a volume: prod and selfhost (dev's volume is removed on every `make dev-cpu`). Then check `SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'` names the new version. A PostgreSQL major version is a new image line (`-pg17`) and a `pg_upgrade`.
+- **Redis.** A patch or minor release within 7 reads the existing AOF.
+
 ## Worker Images
 
 Each worker image (`yapit/workers/{kokoro,yolo}/{cpu,gpu}/`) is its own uv project with a committed `uv.lock`, and its Dockerfile runs `uv sync --locked`, so a build installs exactly what was locked and a stale lock fails the build. To change a worker's dependencies, edit its `pyproject.toml` and run `uv lock` in that directory. `required-environments` lists the platforms the image is built for, so `uv lock` passes over any release without a wheel for each of them.
