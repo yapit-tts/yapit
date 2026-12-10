@@ -99,6 +99,11 @@ fi
 echo "Checking metrics freshness..."
 METRICS_FRESHNESS=$(uv run --with duckdb python "$SCRIPT_DIR/metrics_freshness.py" 2>&1 || echo "(metrics_freshness.py failed — treat metrics freshness as UNKNOWN and investigate)")
 
+# A log that starts after the window cannot show what happened before it
+echo "Checking log coverage..."
+WINDOW_START=$(date -u -d "-${WINDOW_HOURS} hours" '+%Y-%m-%d %H:%M:%S')
+LOG_COVERAGE=$("$SCRIPT_DIR/gateway_log.py" span --since "$WINDOW_START" 2>&1 || echo "(gateway_log.py span failed — treat log coverage as UNKNOWN)")
+
 # Capture disk usage (full report + appends to history on VPS)
 echo "Gathering disk usage..."
 DISK_REPORT=$("$SCRIPT_DIR/disk-usage.sh" 2>&1 || echo "(disk-usage.sh failed)")
@@ -133,6 +138,10 @@ fi
 EXTRA_CONTEXT="## METRICS FRESHNESS (newest metrics event vs the writer's heartbeat interval, pre-computed)
 
 $METRICS_FRESHNESS
+
+## LOG COVERAGE (synced gateway logs against the window start, $WINDOW_START UTC, pre-computed)
+
+$LOG_COVERAGE
 
 ## DISK_USAGE (current snapshot)
 
@@ -175,7 +184,7 @@ The window is the 7 days before the newest log entry, or the time since the depl
 ## Tools
 
 - **Metrics:** `duckdb -readonly -safe data/metrics.duckdb "<SQL>"`. This exact prefix is the only form in which Bash runs DuckDB. Start with `DESCRIBE metrics_event`.
-- **Logs:** `data/logs/*.jsonl`, searched with Grep and read with Read.
+- **Logs:** `scripts/gateway_log.py lines` prints the gateway logs one record per line (time, level, module, message, request_id, user_id), sliced with `--since`, `--until` and `--level`; `--help` says the rest. The raw `data/logs/*.jsonl` are searched with Grep and read with Read.
 - **Code and history:** Read and Grep over this checkout, `git log` and `git show`.
 
 Bash runs one plain command per call, starting with the command's name, and refuses anything else. You work from synced data, so live Redis queues and live worker state are out of reach.
@@ -213,18 +222,19 @@ Event types:
 Work through these in order. Every distinct error message in the window ends up in the report: as an issue, as a pattern, as matched to a fix, or as a known pattern.
 
 1. **Metrics freshness.** The METRICS FRESHNESS verdict is deterministic and stands as given. STALE leads the report as a P0: the metrics pipeline is down, and the time after the gap is unobserved, not quiet. Analyse that time from the logs, and label each finding metrics-based or log-based. In the logs (module `yapit.gateway.metrics`), `Metrics DB unavailable at startup` or `Metrics DB write failed` starts an outage, `Metrics DB still unavailable after Xs` repeats while it lasts, and `Metrics DB recovered after Xs; flushed N buffered events (M dropped)` ends it; the M dropped events are a permanent gap. A start with no recovery means the pipeline is down now.
-2. **Errors.** From the metrics: each `error`, `synthesis_error`, `detection_error`, `document_extraction_error`, `page_extraction_error` and `job_dlq`. From the logs: each ERROR and WARNING. For each distinct message, give what it says, its count, its first and last time, and its request context, and read the code path behind it.
+2. **Log coverage.** LOG COVERAGE is deterministic and stands as given. LOG LOSS means the synced logs begin after the window start: the time before their first record is unobserved, not quiet. Report it as an issue, say which part of the window the log-based findings cover, and do not count errors as absent for the uncovered part.
+3. **Errors.** From the metrics: each `error`, `synthesis_error`, `detection_error`, `document_extraction_error`, `page_extraction_error` and `job_dlq`. From the logs: each ERROR and WARNING. For each distinct message, give what it says, its count, its first and last time, and its request context, and read the code path behind it.
    - `Background task <name> crashed` or `Background task <name> exited unexpectedly`: that loop is gone until the gateway restarts. It is a P0; say what has stopped (billing-consumer gone means nothing is billed).
    - A stuck loop backs off from 1 s to 60 s, so it logs about one error a minute. Judge it by the span from first to last occurrence, since a low count can still be a dead loop.
    - A `page_extraction_error` with status 402 (`RESOURCE_EXHAUSTED`, "prepayment credits are depleted"): the Gemini prepay balance is empty, and every AI Transform upload fails until someone buys credits in AI Studio. A P0 while it lasts; give when it started and whether a later successful Gemini page shows it ended.
    - `Auth email to an address at <domain> failed`: someone could not sign in by email or confirm an email change. Always an issue; the exception says whether SMTP rejected the credentials, the recipient or the connection.
    - Warnings that climb toward errors are a pattern to report.
-3. **Queues and workers.** Queue depth and wait against the thresholds below. Latency, throughput and error rate per `worker_id`, and any outlier among them. Requeues that cluster on one worker or one error.
-4. **Documents and extraction.** Volume and errors per `processor_slug`, and duration outliers per processor. Gemini 429s, 5xx responses and token spikes.
-5. **Billing.** BILLING RECONCILIATION is pre-computed. A non-zero delta on a completed day is lost billing events; today's partial day may still be in flight. A liveness flag means billing fell more than an hour behind synthesis. A shift in the billed-to-synthesized character ratio with no change in model mix is a billing bug. Also check `stripe_webhook` latency and 500s, and any `billing_sync_drift`.
-6. **Edge and proxy.** In CLOUDFLARE ANALYTICS, a 504 with `originResponseStatus` 0 (origin_unreachable) is the Cloudflare-to-Hetzner path; a non-zero origin status is the origin failing. Line up 5xx hours with DEPLOYS and the gateway logs. In PROXY DIAGNOSTICS, slow and 5xx lines carry UTC times on the gateway log's clock. A 500 on an API path is a gateway bug; a 502 is Traefik failing to reach the service.
-7. **Disk.** Growth in DISK_USAGE and DISK_HISTORY, against the cache caps.
-8. **Saved audio files.** Count `audio_export_built` per day, with its bytes and its users. Normal is no `audio_export_deleted_early`, no `audio_export_refused` with reason `no_room`, and a cut-off download now and then: the bytes built in any 24 hours stay well under 5 GB. Flag every file deleted early and every `no_room` refusal, with the hours they fell in and, by `user_id`, whose builds caused them: they mean the saved files churned, and people lost files they had saved, or could not save one. They are an anomaly; they are an issue when one user's builds account for most of them (a flood pushing other people's files out), or when `no_room` refusals recur on more than one day (the bound is too small for real use). A `larger_than_bound` refusal is one user picking more than 5 GB of audio and being told so; a pattern only if it recurs. A few cut-off downloads are slow connections; a steady run of them, day after day, means the deadline is too tight for real clients.
+4. **Queues and workers.** Queue depth and wait against the thresholds below. Latency, throughput and error rate per `worker_id`, and any outlier among them. Requeues that cluster on one worker or one error.
+5. **Documents and extraction.** Volume and errors per `processor_slug`, and duration outliers per processor. Gemini 429s, 5xx responses and token spikes.
+6. **Billing.** BILLING RECONCILIATION is pre-computed. A non-zero delta on a completed day is lost billing events; today's partial day may still be in flight. A liveness flag means billing fell more than an hour behind synthesis. A shift in the billed-to-synthesized character ratio with no change in model mix is a billing bug. Also check `stripe_webhook` latency and 500s, and any `billing_sync_drift`.
+7. **Edge and proxy.** In CLOUDFLARE ANALYTICS, a 504 with `originResponseStatus` 0 (origin_unreachable) is the Cloudflare-to-Hetzner path; a non-zero origin status is the origin failing. Line up 5xx hours with DEPLOYS and the gateway logs. In PROXY DIAGNOSTICS, slow and 5xx lines carry UTC times on the gateway log's clock. A 500 on an API path is a gateway bug; a 502 is Traefik failing to reach the service.
+8. **Disk.** Growth in DISK_USAGE and DISK_HISTORY, against the cache caps.
+9. **Saved audio files.** Count `audio_export_built` per day, with its bytes and its users. Normal is no `audio_export_deleted_early`, no `audio_export_refused` with reason `no_room`, and a cut-off download now and then: the bytes built in any 24 hours stay well under 5 GB. Flag every file deleted early and every `no_room` refusal, with the hours they fell in and, by `user_id`, whose builds caused them: they mean the saved files churned, and people lost files they had saved, or could not save one. They are an anomaly; they are an issue when one user's builds account for most of them (a flood pushing other people's files out), or when `no_room` refusals recur on more than one day (the bound is too small for real use). A `larger_than_bound` refusal is one user picking more than 5 GB of audio and being told so; a pattern only if it recurs. A few cut-off downloads are slow connections; a steady run of them, day after day, means the deadline is too tight for real clients.
 
 ## Fix check
 
@@ -293,7 +303,7 @@ run_analysis() {
         --settings '{"autoMemoryEnabled": false}' --restricted \
         --tools "Read,Grep,Glob,Bash" \
         --allowedTools "Bash(duckdb -readonly -safe data/metrics.duckdb *)" \
-            "Bash(git log)" "Bash(git log *)" "Bash(git show *)" \
+            "Bash(git log)" "Bash(git log *)" "Bash(git show *)" "Bash(scripts/gateway_log.py *)" \
         --disallowedTools "Read(./.env*)" "Bash(git *--output*)" \
         --permission-mode manual --permission-prompts none \
         <<<"$EXTRA_CONTEXT" 2>>"$REPORT_DIR/claude-stderr.log"
