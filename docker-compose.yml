@@ -12,7 +12,7 @@ services:
   # -------- database
   postgres:
     init: true
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine3.25@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
     restart: unless-stopped
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, KILL]
@@ -29,7 +29,7 @@ services:
   metrics-db:
     profiles: ["metrics"]
     init: true
-    image: timescale/timescaledb:latest-pg16
+    image: timescale/timescaledb:2.32.1-pg16@sha256:5d7a2f9d9d593315368338aa6054fda37d7707b4a12a912e30dcb7523385e2b4
     restart: unless-stopped
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID, KILL]
@@ -52,9 +52,9 @@ services:
   # -------- cache / queue
   redis:
     init: true
-    # Pinned to match prod (see docker-compose.prod.yml). No volume here on purpose:
-    # dev wants a clean slate per run. Prod and selfhost add persistence in their overlays.
-    image: redis:7-alpine@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
+    # No volume here on purpose: dev wants a clean slate per run. Prod and selfhost add
+    # persistence in their overlays.
+    image: redis:7.4.10-alpine3.21@sha256:e7723ff73d963f5cc6d9c4643ea3d989527a402a319239054e9472a7fb9219a2
     user: redis
     restart: unless-stopped
     cap_drop: [ALL]
