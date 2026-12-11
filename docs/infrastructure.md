@@ -70,17 +70,15 @@ One rule: matches `https://yapit.md/api/v1/audio/*` with `cache: true`, `edge_tt
 
 **Gotcha — zone-level `browser_cache_ttl`:** Set to 14400 (4h). When a cache rule does NOT set its own `browser_ttl`, CF rewrites the origin's `max-age` to this zone default. This silently changes `max-age=0` to `max-age=14400`. Always set `browser_ttl: respect_origin` on cache rules where origin headers matter.
 
-### 504 Background Radiation
+### Early Hints subrequests
 
-As of Mar 2026, ~10-12% of daily requests show as 504 in CF analytics. All have `originResponseStatus: 0` (CF couldn't connect to origin), but Traefik logs show zero 504s — requests never reach origin. Origin is healthy (uptime, load, container health all normal). Hetzner firewall has correct CF CIDRs.
+Cloudflare analytics count its own internal subrequests beside end users' requests. The `earlyHintsCache` ones answer 504 on every Early Hints cache miss, with `originResponseStatus: 0`, and never reach the origin ([Cloudflare](https://developers.cloudflare.com/cache/advanced-configuration/early-hints/)). In the week to 2026-12-11 they were 1,054 of the 1,066 origin-unreachable 504s; end users saw 12 in 8,857 requests.
 
-**Diagnosis:** Likely transient network path issues between CF edge and Hetzner. The 504s cluster during active usage hours (more requests = more failures visible). All affected client IPs are real users, not bots. Key diagnostic: `originResponseStatus: 0` confirms CF-generated, not origin-generated.
-
-**Monitoring:** `cf_analytics.py --section 504` shows the full breakdown (origin status, by host/path, by client IP, hourly). The overview section also flags 504s. If the rate increases significantly or `originResponseStatus` shows non-zero values, it's an origin problem worth investigating.
+`cf_analytics.py` therefore filters every HTTP query to `requestSource: "eyeball"` and shows the subrequests as one labelled line. Any query of your own needs the same filter; `httpRequests1dGroups` cannot take it.
 
 ### Observability Gaps
 
-**Traefik:** JSON access logs available via `docker logs traefik`. Fields: `DownstreamStatus`, `Duration` (ns), `OriginDuration`, `ServiceName`, `RequestPath`. Not exported or aggregated — must query ad-hoc on the VPS.
+**Traefik:** JSON access logs available via `docker logs traefik`. Fields: `DownstreamStatus`, `Duration` (ns), `OriginDuration`, `ServiceName`, `RequestPath`. Not exported; `proxy_diagnostics.py` streams them over ssh and summarizes.
 
 **CF ↔ origin connectivity:** No direct probe. The Hetzner firewall blocks non-CF traffic on 80/443, so external uptime monitors (UptimeRobot etc.) only test the CF path, not origin directly. The `originResponseStatus` field in CF GraphQL is the best proxy for now.
 
@@ -90,7 +88,7 @@ As of Mar 2026, ~10-12% of daily requests show as 504 in CF analytics. All have 
 
 **Minimum TLS Version:** 1.2 (not 1.3 — non-browser clients like Stripe webhooks, curl, monitoring tools may not support 1.3).
 
-**Deliberately disabled:** Rocket Loader (breaks React SPAs — defers all JS, but the SPA *is* JS), Bot Fight Mode (can't be customized, silently challenges API/WebSocket traffic with no alerting), Early Hints (no-op without `Link: rel=preload` headers, which nginx doesn't send), Speed Brain.
+**Deliberately disabled:** Rocket Loader (breaks React SPAs — defers all JS, but the SPA *is* JS), Bot Fight Mode (can't be customized, silently challenges API/WebSocket traffic with no alerting), Speed Brain. Early Hints was listed here as disabled (a no-op without `Link: rel=preload` headers, which nginx doesn't send), yet the analytics record its subrequests through December 2026: see Early Hints subrequests above.
 
 **HSTS:** Set via nginx, not Cloudflare. CF-level HSTS is redundant since all traffic passes through nginx. See [[security]] for header details.
 
@@ -131,8 +129,10 @@ When **adding or removing** config files or Settings fields, check ALL of these:
 - `guest_users.py` — Guest user storage audit, activity, idle days. `--inactive N` for TTL candidates.
 
 **Monitoring:**
-- `cf_analytics.py` — Cloudflare analytics via GraphQL (traffic, cache, errors, DNS, hourly, 504 diagnostics)
+- `cf_analytics.py` — Cloudflare analytics via GraphQL, end-user requests only (traffic, cache, errors, DNS, hourly, 504 diagnostics, 5xx by hour and client IP)
 - `proxy_diagnostics.py` — Traefik diagnostics from VPS container logs (latency, errors, slow requests)
+- `gateway_log.py` — The synced gateway logs one record per line, and the span they cover
+- `timescale_jobs.py` — Health of the metrics DB's TimescaleDB jobs, from the CSVs `make sync-metrics` exports
 
 **Stress testing:**
 - `stress_test.py` — TTS stress testing

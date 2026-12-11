@@ -118,7 +118,7 @@ DISK_REPORT=$("$SCRIPT_DIR/disk-usage.sh" 2>&1 || echo "(disk-usage.sh failed)")
 echo "Fetching disk history..."
 DISK_HISTORY=$(ssh "$VPS_HOST" "tail -50 /var/log/yapit-disk-history.log 2>/dev/null" || echo "(no history yet)")
 
-# Capture Cloudflare analytics (edge traffic, cache, errors, 504 diagnostics)
+# Capture Cloudflare analytics (end-user traffic, cache, errors, 5xx by hour and client)
 echo "Gathering Cloudflare analytics..."
 CF_REPORT=$(uv run "$SCRIPT_DIR/cf_analytics.py" --plain --hours "$WINDOW_HOURS" 2>&1 || echo "(cf_analytics.py failed — is CLOUDFLARE_API_TOKEN set?)")
 
@@ -161,11 +161,11 @@ $DISK_REPORT
 
 $DISK_HISTORY
 
-## CLOUDFLARE ANALYTICS (edge traffic, cache, errors, 504 diagnostics)
+## CLOUDFLARE ANALYTICS (end-user requests only, UTC: traffic, cache, errors, 5xx by hour and client IP)
 
 $CF_REPORT
 
-## PROXY DIAGNOSTICS (Traefik from VPS container logs)
+## PROXY DIAGNOSTICS (Traefik from VPS container logs, UTC)
 
 $PROXY_REPORT
 
@@ -243,7 +243,7 @@ Work through these in order. Every distinct error message in the window ends up 
 4. **Queues and workers.** Queue depth and wait against the thresholds below. Latency, throughput and error rate per `worker_id`, and any outlier among them. Requeues that cluster on one worker or one error.
 5. **Documents and extraction.** Volume and errors per `processor_slug`, and duration outliers per processor. Gemini 429s, 5xx responses and token spikes.
 6. **Billing.** BILLING RECONCILIATION is pre-computed. A non-zero delta on a completed day is lost billing events; today's partial day may still be in flight. A liveness flag means billing fell more than an hour behind synthesis. A shift in the billed-to-synthesized character ratio with no change in model mix is a billing bug. Also check `stripe_webhook` latency and 500s, and any `billing_sync_drift`.
-7. **Edge and proxy.** In CLOUDFLARE ANALYTICS, a 504 with `originResponseStatus` 0 (origin_unreachable) is the Cloudflare-to-Hetzner path; a non-zero origin status is the origin failing. Line up 5xx hours with DEPLOYS and the gateway logs. In PROXY DIAGNOSTICS, slow and 5xx lines carry UTC times on the gateway log's clock. A 500 on an API path is a gateway bug; a 502 is Traefik failing to reach the service.
+7. **Edge and proxy.** Every CLOUDFLARE ANALYTICS figure counts end-user requests only. The line on Cloudflare internal subrequests (mostly `earlyHintsCache`, a 504 on every Early Hints cache miss) is Cloudflare's own bookkeeping: those never reach the origin and never reach a user, so they are no finding whatever their count. Among end-user requests, a 504 with `originResponseStatus` 0 (origin_unreachable) is the Cloudflare-to-Hetzner path; a non-zero origin status is the origin failing. Line each 5xx hour up with DEPLOYS and the gateway logs, and say from its client IPs whether it hit many users or one client. In PROXY DIAGNOSTICS, slow and 5xx lines carry UTC times on the gateway log's clock. A 500 on an API path is a gateway bug; a 502 is Traefik failing to reach the service.
 8. **Disk.** Growth in DISK_USAGE and DISK_HISTORY, against the cache caps.
 9. **Saved audio files.** Count `audio_export_built` per day, with its bytes and its users. Normal is no `audio_export_deleted_early`, no `audio_export_refused` with reason `no_room`, and a cut-off download now and then: the bytes built in any 24 hours stay well under 5 GB. Flag every file deleted early and every `no_room` refusal, with the hours they fell in and, by `user_id`, whose builds caused them: they mean the saved files churned, and people lost files they had saved, or could not save one. They are an anomaly; they are an issue when one user's builds account for most of them (a flood pushing other people's files out), or when `no_room` refusals recur on more than one day (the bound is too small for real use). A `larger_than_bound` refusal is one user picking more than 5 GB of audio and being told so; a pattern only if it recurs. A few cut-off downloads are slow connections; a steady run of them, day after day, means the deadline is too tight for real clients.
 
@@ -263,7 +263,6 @@ These are expected, and become issues only when they change shape:
 - No vacuum events: the gateway vacuums the SQLite cache only past 2.0× bloat, checked daily, so none means it is under that.
 - `Billing consumer group missing (Redis reset?), re-creating`: once per Redis restart, and self-healing. A run of them means Redis restarts in a loop.
 - Short Redis blips at deploy times. They matter when they come more often than deploys, or away from deploy times.
-- Cloudflare 504s on about 10–12% of requests, all origin_unreachable.
 - A low cache hit ratio: most requests are unique text × voice × model.
 - Slow static assets (JS, CSS) in Traefik: slow client connections.
 - Little or no traffic, unless it changed suddenly.
@@ -277,7 +276,7 @@ These are expected, and become issues only when they change shape:
 | Queue wait, TTS | <15 s | >25 s sustained |
 | Queue wait, YOLO | <5 s | >8 s sustained |
 | Requeues | rare, isolated | a pattern (same worker, same error) |
-| Cloudflare 504 rate | <15% | >20%, or any non-zero origin status |
+| Cloudflare 5xx rate, end users | <1% | >2% over a day, or any non-zero origin status |
 | Cloudflare cache hit ratio | low | <1% sustained (the cache rule is broken) |
 
 ## Report
