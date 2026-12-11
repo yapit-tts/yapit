@@ -20,7 +20,7 @@ Set in `yapit/gateway/logging_config.py`:
 
 **Refused and failed requests** (`yapit/gateway/logging_config.py`) carry who asked for what: `request_id`, `method`, `path`, and `user_id` (an `anon-` id for a guest) once authentication ran.
 - `API error: …`: an `APIError` (404, 402, 422 from the gateway's own checks…), with `status_code`. WARNING below 500, ERROR with traceback from 500.
-- `Request refused by validation: …`: a request FastAPI's validation refused (422), with `reason` (the first error's location and message). At most one WARNING per method and route each `VALIDATION_WARNING_INTERVAL_S`; `held_back` counts the refusals on that route since the last warning, so a polling loop leaves one line a minute.
+- `Request refused by validation: …`: a request FastAPI's validation refused (422), with `reason` (the first validation error's location and message). At most one WARNING per method and route each `VALIDATION_WARNING_INTERVAL_S`; `held_back` counts the refusals on that route since the last warning, so a polling loop leaves one line a minute.
 - `Unhandled exception: …`: anything else, ERROR with traceback, and an `error` metrics event.
 
 ## Structured Fields by Component

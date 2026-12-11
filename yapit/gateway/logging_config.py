@@ -138,12 +138,8 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 
 
 def _validation_reason(exc: RequestValidationError) -> str:
-    errors = exc.errors()
-    if not errors:
-        return "invalid request"
-    first = errors[0]
-    reason = f"{'.'.join(str(part) for part in first.get('loc', ()))}: {first.get('msg', '')}"
-    return f"{reason} (+{len(errors) - 1} more)" if len(errors) > 1 else reason
+    first = exc.errors()[0]
+    return f"{'.'.join(str(part) for part in first['loc'])}: {first['msg']}"
 
 
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
