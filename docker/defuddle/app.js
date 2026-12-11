@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { Defuddle } from "defuddle/node";
 import { chromium } from "playwright";
 import { inlineSvgStyles, snapshotCanvases } from "./svg-styles.js";
-import { loadsTexRenderer, parseHTML, toMarkdown } from "./markdown.js";
+import { dollarsAreTex, parseHTML, toMarkdown } from "./markdown.js";
 import {
 	SITE_UNREACHABLE,
 	USER_AGENT,
@@ -63,10 +63,10 @@ let browserSlots = MAX_CONCURRENT_BROWSER;
 
 async function extractStatic(html, url) {
 	const doc = parseHTML(html, url);
-	const texRenderer = loadsTexRenderer(doc);
+	const texInText = dollarsAreTex(doc);
 	const result = await Defuddle(doc, url);
 	return {
-		markdown: toMarkdown(result.content || "", url, { texRenderer }),
+		markdown: toMarkdown(result.content || "", url, { texInText }),
 		title: result.title || null,
 		wordCount: result.wordCount || 0,
 	};
@@ -131,12 +131,12 @@ async function extractPlaywright(call, page, timeoutMs) {
 		await tab.waitForLoadState("load", { timeout: Math.min(LOAD_WAIT_MS, timeoutMs) }).catch(() => {});
 		await tab.evaluate(snapshotCanvases);
 		await tab.evaluate(inlineSvgStyles);
-		const texRenderer = await tab.evaluate(loadsTexRenderer);
+		const texInText = await tab.evaluate(dollarsAreTex);
 		const result = await tab.evaluate(async (u) => {
 			const r = await new Defuddle(document, { url: u }).parseAsync();
 			return { content: r.content || "", title: r.title || null, wordCount: r.wordCount || 0 };
 		}, page.url);
-		return { markdown: toMarkdown(result.content, page.url, { texRenderer }), title: result.title, wordCount: result.wordCount };
+		return { markdown: toMarkdown(result.content, page.url, { texInText }), title: result.title, wordCount: result.wordCount };
 	} finally {
 		await tab.close();
 		await context.close();
