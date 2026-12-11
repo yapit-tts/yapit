@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { Defuddle } from "defuddle/node";
 import { chromium } from "playwright";
 import { inlineSvgStyles, snapshotCanvases } from "./svg-styles.js";
+import { dollarsAreTex, parseHTML, toMarkdown } from "./markdown.js";
 import {
 	SITE_UNREACHABLE,
 	USER_AGENT,
@@ -61,9 +62,11 @@ let browserSlots = MAX_CONCURRENT_BROWSER;
 // --- Static extraction (linkedom + defuddle) ---
 
 async function extractStatic(html, url) {
-	const result = await Defuddle(html, url, { markdown: true });
+	const doc = parseHTML(html, url);
+	const texInText = dollarsAreTex(doc);
+	const result = await Defuddle(doc, url);
 	return {
-		markdown: result.content || "",
+		markdown: toMarkdown(result.content || "", url, { texInText }),
 		title: result.title || null,
 		wordCount: result.wordCount || 0,
 	};
@@ -128,11 +131,12 @@ async function extractPlaywright(call, page, timeoutMs) {
 		await tab.waitForLoadState("load", { timeout: Math.min(LOAD_WAIT_MS, timeoutMs) }).catch(() => {});
 		await tab.evaluate(snapshotCanvases);
 		await tab.evaluate(inlineSvgStyles);
-		return await tab.evaluate(async (u) => {
-			const d = new Defuddle(document, { url: u, markdown: true });
-			const r = await d.parseAsync();
-			return { markdown: r.content || "", title: r.title || null, wordCount: r.wordCount || 0 };
+		const texInText = await tab.evaluate(dollarsAreTex);
+		const result = await tab.evaluate(async (u) => {
+			const r = await new Defuddle(document, { url: u }).parseAsync();
+			return { content: r.content || "", title: r.title || null, wordCount: r.wordCount || 0 };
 		}, page.url);
+		return { markdown: toMarkdown(result.content, page.url, { texInText }), title: result.title, wordCount: result.wordCount };
 	} finally {
 		await tab.close();
 		await context.close();
@@ -376,8 +380,8 @@ async function handleRequest(req, res) {
 		}
 		try {
 			const t0 = performance.now();
-			const r = await Defuddle(html, url || "", { markdown: true });
-			const result = { markdown: r.content || "", title: r.title || null, extraction_method: "html-direct" };
+			const r = await extractStatic(html, url || "");
+			const result = { markdown: r.markdown, title: r.title, extraction_method: "html-direct" };
 			console.log(`html-direct: ${url || "(uploaded)"} ${Math.round(performance.now() - t0)}ms (${result.markdown.length} chars)`);
 			respond(res, 200, result);
 		} catch (e) {
