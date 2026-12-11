@@ -21,14 +21,18 @@ Why this exists: Swarm deploys race the gateway (`update_config: start-first`) a
 - `synthesis_queued` — Job pushed to queue (queue_depth, queue_type)
 - `synthesis_complete` — Worker finished (queue_wait_ms, worker_id, queue_type)
 - `synthesis_error` — Synthesis failed
-- `synthesis_evicted` — A queued job taken off the queue on purpose before a worker pulled it, so it has no `synthesis_complete` (user_id, document_id, block_idx, variant_hash, `data.job_id`, `data.reason`: `cursor_moved`, playback jumped away from the blocks it had asked for; `audio_job_cancelled`, the audio job awaiting it was cancelled or replaced)
+- `synthesis_evicted` — A queued job taken off the queue on purpose before a worker pulled it, so it has no `synthesis_complete` (user_id, document_id, block_idx, variant_hash, `data.job_id`, `data.reason`)
+  - `data.reason` `cursor_moved`: playback jumped away from the blocks it had asked for
+  - `data.reason` `audio_job_cancelled`: the audio job awaiting it was cancelled or replaced
 
 ### Reliability
 - `job_requeued` — Visibility timeout fired, job re-queued (`worker_id` that held it, retry_count, `data.stuck_seconds`)
 - `job_dlq` — Job exceeded max retries, moved to dead letter queue (`worker_id` that held it last)
 
 ### Liveness
-- `gateway_started` — Once per gateway process, at startup: `data.commit` (the `GIT_COMMIT` the image was built from, `unknown` for a local build; CI tags each gateway image `ghcr.io/yapit-tts/gateway:<commit>`), `data.container` (the hostname, which in Docker is the container id; `docker inspect` on it names the image). Matches a restart to a line in the VPS deploy log.
+- `gateway_started` — Once per gateway process, at startup, to match a restart to a line in the VPS deploy log (`data.commit`, `data.container`)
+  - `data.commit`: the `GIT_COMMIT` the image was built from, `unknown` for a local build. CI tags each gateway image `ghcr.io/yapit-tts/gateway:<commit>`, so it names the image too.
+  - `data.container`: the hostname, which in Docker is the container id
 - `heartbeat` — Written by the metrics writer after `HEARTBEAT_INTERVAL_S` without any other write (and on its first idle tick). No other fields; the freshness check's only input.
 
 ### Detection (YOLO)

@@ -93,3 +93,12 @@ async def test_refusals_on_different_routes_are_held_back_apart(client, clock):
         await client.post("/v1/documents/text", json={})
 
     assert sorted(r["path"] for r in refusals(records)) == ["/v1/documents/extraction/status", "/v1/documents/text"]
+
+
+async def test_refusals_on_one_route_are_held_back_together_whatever_ids_its_path_carries(client, clock):
+    with captured_warnings() as records:
+        await client.patch("/v1/documents/not-a-uuid", json={})
+        await client.patch("/v1/documents/also-not-a-uuid", json={})
+
+    [refusal] = refusals(records)
+    assert refusal["path"] == "/v1/documents/not-a-uuid"
