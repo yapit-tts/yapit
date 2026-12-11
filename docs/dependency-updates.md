@@ -25,19 +25,9 @@ Verify all four extraction paths against the running container, not just one: st
 
 ## Database Images
 
-PostgreSQL, TimescaleDB (`metrics-db`) and Redis run images pinned by digest, as `image:<version tag>@sha256:…`. Docker pulls the digest; the tag beside it names the version. Upstream rebuilds a tag on a new base image without a new version, so a pinned digest can be one its tag no longer points at: the tag still names what the digest runs. `docker stack deploy` resolves a floating tag (`16-alpine`, `latest-pg16`) to whatever digest it points at that day, so an upstream push would restart a database, and move its version, on a deploy that changed nothing about it.
+PostgreSQL, TimescaleDB and Redis are pinned by digest in `docker-compose.yml` and `docker-compose.prod.yml`, and bumped by hand in both.
 
-Each image is named twice, in `docker-compose.yml` (dev and selfhost) and `docker-compose.prod.yml`, and both carry the same reference. Nothing proposes updates to them: Dependabot watches defuddle alone. An upgrade is a commit that changes the reference in both files:
-
-1. Pick the version tag and take its digest from `docker pull <image>:<tag>` (the `Digest:` line, which covers every platform).
-2. Check the versions the image runs: `docker run --rm --entrypoint postgres <ref> --version` for PostgreSQL and TimescaleDB, `docker run --rm <ref> redis-server --version` for Redis. The TimescaleDB image carries its own PostgreSQL minor, which can differ from the `postgres` image's.
-3. Deploy it ([[vps-setup]] has what the deploy does to a database).
-
-What each upgrade takes beyond the new reference:
-
-- **PostgreSQL.** A minor version (16.x) starts on the existing data directory. A major version does not: it needs `pg_upgrade` or a dump and restore.
-- **TimescaleDB.** The image keeps the libraries of every earlier TimescaleDB release, so the database starts with its extension still at the old version and runs that version's code. Run `ALTER EXTENSION timescaledb UPDATE` as the first command of a `psql -X` session in each database that has a volume: prod and selfhost (dev's volume is removed on every `make dev-cpu`). Then check `SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'` names the new version. A pin never goes below the extension version a database has installed: an image carries the libraries of its own and earlier releases only, so metrics-db fails to load the extension on an older one. A PostgreSQL major version is a new image line (`-pg17`) and a `pg_upgrade`.
-- **Redis.** A patch or minor release within 7 reads the existing AOF.
+A TimescaleDB pin never goes below the extension version a database has installed: an image loads only its own release and earlier ones. After a bump, run `ALTER EXTENSION timescaledb UPDATE` as the first command of a `psql -X` session in every metrics database that has a volume ([[vps-setup]] has the prod command).
 
 ## Worker Images
 
