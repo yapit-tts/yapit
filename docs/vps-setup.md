@@ -135,7 +135,29 @@ chown root:65532 /opt/yapit/traefik/certs/origin.key && chmod 640 /opt/yapit/tra
 
 The `default` TLS option name is special in Traefik: it applies to all routers, with no per-router labels. Its `clientAuth` block is Authenticated Origin Pulls (mTLS): only connections presenting a client cert signed by our CA are accepted. See [[security]] for why.
 
-The file provider hot-reloads `dynamic/` (`watch: true`). A change to `traefik.yml` needs the container recreated.
+The file provider hot-reloads `dynamic/` (`watch: true`). A change to `traefik.yml` needs the container recreated, since `up -d` alone leaves a running container on the old file:
+
+```bash
+scp docker/traefik/traefik.yml yapit-prod:/opt/yapit/traefik/
+ssh yapit-prod 'cd /opt/yapit/traefik && docker compose -p edge -f compose.yml up -d --force-recreate traefik'
+```
+
+Recreating drops the open connections and refuses new ones for the few seconds Traefik takes to start.
+
+### Upload timeouts
+
+An upload may take up to 15 minutes to arrive: the `readTimeout` of the `websecure` entrypoint. That is a 100 MB PDF (nginx's `client_max_body_size`) at about 1 Mbit/s. Traefik's `readTimeout` bounds the whole request, body included, and its default of 60 s cut slow uploads off with a 502 before they reached nginx. Traefik offers no timeout on a silent body alone, so every hop on the path is set up so that 15 minutes is the only total bound:
+
+| Hop | What bounds an upload |
+|-----|-----------------------|
+| Cloudflare | Streams the body to Traefik, buffering only a prefix (Request Body Buffering "Standard"); its [connection limits](https://developers.cloudflare.com/fundamentals/reference/connection-limits/) name no total time for a request body, and the 125 s Proxy Read Timeout (a 524) waits on the origin's response |
+| Traefik | `readTimeout: 15m`, the whole request |
+| nginx | `client_body_timeout` 60 s (default) between two reads of the body; buffers the whole body before passing it on |
+| uvicorn | Receives the body from nginx at local speed |
+
+An upload that stops sending is given up by nginx after 60 s, but Traefik holds the client's connection until its `readTimeout`, so a silent connection costs Traefik 15 minutes at most. Only Cloudflare can open one: port 443 takes Cloudflare's IPs and Authenticated Origin Pulls alone.
+
+`scripts/slow_upload_check.py` runs Traefik and nginx with these configs in Docker and sends a throttled or stalled upload through them.
 
 ### Start Traefik
 
