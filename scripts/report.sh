@@ -216,7 +216,7 @@ Bash runs `duckdb`, `jq`, `grep`, `scripts/gateway_log.py`, `git log` and `git s
 
 Event types:
 - `synthesis_queued` (`queue_depth`), `synthesis_complete` (`queue_wait_ms`, `worker_latency_ms`, `worker_id`), `synthesis_error`
-- `detection_queued`, `detection_complete`, `detection_error`
+- `detection_queued` (`queue_depth`), `detection_complete` and `detection_error` (`queue_wait_ms`, `worker_latency_ms`, `worker_id`)
 - `job_requeued` (a visibility timeout fired; `worker_id` is the worker that held the job), `job_dlq` (`worker_id` held it last)
 - `heartbeat`: written by the metrics writer whenever its interval passes with no other write. Leave it out of activity counts.
 - `document_extraction_complete` (`processor_slug`: pymupdf, epub, passthrough, defuddle:static, defuddle:static-bot, defuddle:playwright, defuddle:playwright-styled, gemini; `duration_ms`; `data.chars`, `data.images`, `data.pages`) and `document_extraction_error` (`processor_slug`, `data.error`, `data.content_type`)

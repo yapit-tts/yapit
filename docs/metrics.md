@@ -31,7 +31,7 @@ Why this exists: Swarm deploys race the gateway (`update_config: start-first`) a
 
 ### Detection (YOLO)
 - `detection_queued` — Detection job pushed (queue_depth)
-- `detection_complete` / `detection_error` — Worker results (worker_id, processing_time)
+- `detection_complete` / `detection_error` — Worker results (worker_id, `worker_latency_ms` its processing time, `queue_wait_ms` from push or requeue to the worker taking it)
 
 ### Document Extraction
 - `document_extraction_complete` — Emitted for every document extraction (all paths). `processor_slug` identifies the method: `pymupdf`, `epub`, `passthrough`, `defuddle:static`, `defuddle:static-bot`, `defuddle:playwright`, `defuddle:playwright-styled`, `gemini`. Has `duration_ms` (top-level column), `data.chars`, `data.images`, `data.pages`.

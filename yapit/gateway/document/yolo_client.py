@@ -82,6 +82,7 @@ async def wait_for_result(redis: Redis, job_id: str, timeout: float = YOLO_RESUL
             queue_type="detection",
             worker_id=yolo_result.worker_id,
             worker_latency_ms=yolo_result.processing_time_ms,
+            queue_wait_ms=yolo_result.queue_wait_ms,
             data={"job_id": job_id, "error": yolo_result.error},
         )
     else:
@@ -90,6 +91,7 @@ async def wait_for_result(redis: Redis, job_id: str, timeout: float = YOLO_RESUL
             queue_type="detection",
             worker_id=yolo_result.worker_id,
             worker_latency_ms=yolo_result.processing_time_ms,
+            queue_wait_ms=yolo_result.queue_wait_ms,
             data={"job_id": job_id, "figures_count": len(yolo_result.figures)},
         )
 
