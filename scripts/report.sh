@@ -99,6 +99,10 @@ fi
 echo "Checking metrics freshness..."
 METRICS_FRESHNESS=$(uv run --with duckdb python "$SCRIPT_DIR/metrics_freshness.py" 2>&1 || echo "(metrics_freshness.py failed — treat metrics freshness as UNKNOWN and investigate)")
 
+# TimescaleDB background jobs (aggregate refreshes, retention), from the CSVs sync-metrics exported
+echo "Checking TimescaleDB jobs..."
+TIMESCALE_JOBS=$("$SCRIPT_DIR/timescale_jobs.py" --hours "$WINDOW_HOURS" 2>&1 || echo "(timescale_jobs.py failed — treat the metrics DB's jobs as UNKNOWN and investigate)")
+
 # A log that starts after the window cannot show what happened before it
 echo "Checking log coverage..."
 WINDOW_START=$(date -u -d "-${WINDOW_HOURS} hours" '+%Y-%m-%d %H:%M:%S')
@@ -138,6 +142,10 @@ fi
 EXTRA_CONTEXT="## METRICS FRESHNESS (newest metrics event vs the writer's heartbeat interval, pre-computed)
 
 $METRICS_FRESHNESS
+
+## TIMESCALEDB JOBS (the metrics DB's background jobs, UTC, pre-computed)
+
+$TIMESCALE_JOBS
 
 ## LOG COVERAGE (synced gateway logs against the window start, $WINDOW_START UTC, pre-computed)
 
@@ -222,6 +230,7 @@ Event types:
 Work through these in order. Every distinct error message in the window ends up in the report: as an issue, as a pattern, as matched to a fix, or as a known pattern.
 
 1. **Metrics freshness.** The METRICS FRESHNESS verdict is deterministic and stands as given. STALE leads the report as a P0: the metrics pipeline is down, and the time after the gap is unobserved, not quiet. Analyse that time from the logs, and label each finding metrics-based or log-based. In the logs (module `yapit.gateway.metrics`), `Metrics DB unavailable at startup` or `Metrics DB write failed` starts an outage, `Metrics DB still unavailable after Xs` repeats while it lasts, and `Metrics DB recovered after Xs; flushed N buffered events (M dropped)` ends it; the M dropped events are a permanent gap. A start with no recovery means the pipeline is down now.
+   TIMESCALEDB JOBS is deterministic too. A FAILING job is an issue: a failing continuous aggregate refresh leaves `metrics_hourly` and `metrics_daily` behind `metrics_event`, a failing retention policy lets the metrics DB grow without bound. Name the job, since when it fails, and its error; `data/timescale_jobs.csv` and `data/timescale_job_errors.csv` hold the full export. Runs cut off without an error line up with metrics-db restarts, which deploys cause.
 2. **Log coverage.** LOG COVERAGE is deterministic and stands as given. LOG LOSS means the synced logs begin after the window start: the time before their first record is unobserved, not quiet. Report it as an issue, say which part of the window the log-based findings cover, and do not count errors as absent for the uncovered part.
 3. **Errors.** From the metrics: each `error`, `synthesis_error`, `detection_error`, `document_extraction_error`, `page_extraction_error` and `job_dlq`. From the logs: each ERROR and WARNING. For each distinct message, give what it says, its count, its first and last time, and its request context, and read the code path behind it.
    - `Background task <name> crashed` or `Background task <name> exited unexpectedly`: that loop is gone until the gateway restarts. It is a P0; say what has stopped (billing-consumer gone means nothing is billed).

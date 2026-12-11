@@ -256,6 +256,13 @@ sync-metrics:
 	@ssh $(VPS_HOST) 'docker exec $$(docker ps -qf name=metrics-db) \
 		psql -U metrics -d metrics -c "COPY (SELECT * FROM metrics_daily ORDER BY bucket DESC) TO STDOUT WITH CSV HEADER"' \
 		> data/metrics_daily.csv
+	@echo "Exporting TimescaleDB job stats and errors..."
+	@ssh $(VPS_HOST) 'docker exec $$(docker ps -qf name=metrics-db) \
+		psql -U metrics -d metrics -c "COPY (SELECT j.job_id, j.application_name, j.proc_name, j.hypertable_name, j.schedule_interval, j.scheduled, s.job_status, s.last_run_status, s.last_run_started_at, s.last_successful_finish, s.last_run_duration, s.next_start, s.total_runs, s.total_successes, s.total_failures FROM timescaledb_information.jobs j LEFT JOIN timescaledb_information.job_stats s USING (job_id) ORDER BY j.job_id) TO STDOUT WITH CSV HEADER"' \
+		> data/timescale_jobs.csv
+	@ssh $(VPS_HOST) 'docker exec $$(docker ps -qf name=metrics-db) \
+		psql -U metrics -d metrics -c "COPY (SELECT job_id, proc_name, start_time, finish_time, sqlerrcode, err_message FROM timescaledb_information.job_errors ORDER BY finish_time DESC LIMIT 500) TO STDOUT WITH CSV HEADER"' \
+		> data/timescale_job_errors.csv
 	@echo "Converting to DuckDB..."
 	@uv run --with duckdb python scripts/csv_to_duckdb.py
 	@rm -f data/metrics_raw.csv data/metrics_hourly.csv data/metrics_daily.csv
