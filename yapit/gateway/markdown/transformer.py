@@ -1123,9 +1123,9 @@ class DocumentTransformer:
         inline = node.children[0] if node.children else None
         children = inline.children if inline else []
 
-        # Check for standalone image
-        if self._is_standalone_image(children):
-            return [self._create_image_block(children)]
+        unlinked = _unwrap_first_linked_image(children)
+        if self._is_standalone_image(unlinked):
+            return [self._create_image_block(unlinked)]
 
         svg = inline_svg(inline.content) if inline else None
         if svg:
@@ -1662,3 +1662,13 @@ def _strip_audio_recursive(blocks: Sequence[ContentBlock]) -> None:
                 for item in block.items:
                     item.audio_chunks.clear()
                     _strip_audio_recursive(item.blocks)
+
+
+def _unwrap_first_linked_image(children: list[SyntaxTreeNode]) -> list[SyntaxTreeNode]:
+    i = next((i for i, c in enumerate(children) if c.type in ("link", "image")), None)
+    if i is None or children[i].type != "link":
+        return children
+    link = children[i]
+    if len(link.children) != 1 or link.children[0].type != "image":
+        return children
+    return [*children[:i], link.children[0], *children[i + 1 :]]

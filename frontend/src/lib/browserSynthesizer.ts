@@ -1,10 +1,9 @@
-import type { Synthesizer } from "./synthesizer";
-import type { AudioBufferData } from "./playbackEngine";
+import type { SynthesisOutcome, Synthesizer } from "./synthesizer";
 import type { WorkerMessage, TTSDevice, TTSDtype } from "./browserTTS/types";
 import { encodeWavPcm16 } from "./wav";
 
 interface PendingRequest {
-  resolve: (data: AudioBufferData | null) => void;
+  resolve: (outcome: SynthesisOutcome) => void;
 }
 
 /**
@@ -18,7 +17,8 @@ export function createBrowserSynthesizer(): Synthesizer & {
 } {
   const pending = new Map<string, PendingRequest>();
   let generation = 0;
-  let lastError: string | null = null;
+  /** Set when the worker itself failed; no request it was given will be answered. */
+  let workerError: string | null = null;
   let device: TTSDevice | null = null;
   let dtype: TTSDtype | null = null;
 
@@ -40,14 +40,12 @@ export function createBrowserSynthesizer(): Synthesizer & {
         const req = pending.get(msg.requestId);
         if (!req) break;
         pending.delete(msg.requestId);
-        lastError = null;
 
         const audio = new Float32Array(msg.audioData);
         const durationMs = Math.round((audio.length / msg.sampleRate) * 1000);
         req.resolve({
-          rawAudio: encodeWavPcm16(audio, msg.sampleRate),
-          mimeType: "audio/wav",
-          duration_ms: durationMs,
+          kind: "audio",
+          audio: { rawAudio: encodeWavPcm16(audio, msg.sampleRate), mimeType: "audio/wav", duration_ms: durationMs },
         });
         break;
       }
@@ -56,9 +54,7 @@ export function createBrowserSynthesizer(): Synthesizer & {
         const req = pending.get(msg.requestId);
         if (!req) break;
         pending.delete(msg.requestId);
-        // A skip is a good outcome for the block: an earlier error must not be read into it
-        lastError = null;
-        req.resolve(null);
+        req.resolve({ kind: "skipped" });
         break;
       }
 
@@ -67,18 +63,23 @@ export function createBrowserSynthesizer(): Synthesizer & {
         if (!req) break;
         pending.delete(msg.requestId);
 
-        if (msg.error !== "cancelled") {
-          lastError = msg.error;
+        if (msg.error === "cancelled") {
+          req.resolve({ kind: "cancelled" });
+        } else {
           console.error(`[BrowserSynth] Worker error:`, msg.error);
+          req.resolve({ kind: "failed", error: msg.error, recoverable: true });
         }
-        req.resolve(null);
         break;
       }
     }
   };
 
   worker.onerror = (e) => {
-    lastError = e.message || "Worker failed to load";
+    workerError = e.message || "Worker failed to load";
+    for (const [id, req] of pending) {
+      req.resolve({ kind: "failed", error: workerError, recoverable: true });
+      pending.delete(id);
+    }
   };
 
   function synthesize(
@@ -87,7 +88,8 @@ export function createBrowserSynthesizer(): Synthesizer & {
     _documentId: string,
     _model: string,
     voice: string,
-  ): Promise<AudioBufferData | null> {
+  ): Promise<SynthesisOutcome> {
+    if (workerError) return Promise.resolve({ kind: "failed", error: workerError, recoverable: true });
     const requestId = crypto.randomUUID();
 
     return new Promise((resolve) => {
@@ -109,7 +111,7 @@ export function createBrowserSynthesizer(): Synthesizer & {
     worker.postMessage({ type: "cancel", generation });
 
     for (const [id, req] of pending) {
-      req.resolve(null);
+      req.resolve({ kind: "cancelled" });
       pending.delete(id);
     }
   }
@@ -122,9 +124,6 @@ export function createBrowserSynthesizer(): Synthesizer & {
   return {
     synthesize,
     cancelAll,
-    getError: () => lastError,
-    isRecoverable: () => true,
-    clearError: () => { lastError = null; },
     destroy,
     getDevice: () => device,
     getDtype: () => dtype,

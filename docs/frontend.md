@@ -11,7 +11,7 @@ Standalone state machine that owns all playback logic. Extracted from PlaybackPa
 - `frontend/src/hooks/usePlaybackEngine.ts` — React bridge: creates engine, synthesizers, WS. Does NOT subscribe to snapshots.
 - `frontend/src/components/playbackOverlay.tsx` — sole snapshot subscriber via `useSyncExternalStore`. Owns DOM highlighting, scroll tracking, position save, progress bar, SoundControl, DocumentOutliner.
 - `frontend/src/pages/PlaybackPage.tsx` — static shell: doc fetching, settings, keyboard handler, StructuredDocumentView. Never re-renders on cursor changes.
-- `frontend/src/lib/synthesizer.ts` — `Synthesizer` interface (browser vs server)
+- `frontend/src/lib/synthesizer.ts` — `Synthesizer` interface (browser vs server) and its `SynthesisOutcome`
 - `frontend/src/lib/browserSynthesizer.ts` — Kokoro.js Web Worker path
 - `frontend/src/lib/serverSynthesizer.ts` — WebSocket path
 - `frontend/src/lib/playbackEngine.test.ts` — unit tests (vitest)
@@ -20,9 +20,9 @@ Standalone state machine that owns all playback logic. Extracted from PlaybackPa
 
 **Variant-keyed cache:** Audio is cached by `{blockIdx}:{model}:{voice}`. Changing voice invalidates entries. Changing document clears the entire cache (document identity is implicit).
 
-**Cancellation pattern:** Pending synthesis promises resolve to `null` on voice change, stop, or document change. Cursor jumps evict all pending synthesis — both frontend promises and server-side queue. See [[tts-flow]] for the server-side pipeline.
+**Synthesis outcomes:** `Synthesizer.synthesize` resolves to a `SynthesisOutcome` (`synthesizer.ts`): `audio`, `skipped` (nothing to voice), `failed` (with its own error and `recoverable` flag), or `cancelled`. The engine advances past a `skipped` or recoverably `failed` block, stops on an unrecoverable failure (usage limit) or after repeated failures in a row, and puts the failure that stopped it in the snapshot's `synthesisError`, which drives the banners. A `cancelled` outcome never moves playback and never marks a block as done.
 
-**Error recovery:** Playback engine distinguishes per-block failures (advance past) from session-level errors like usage limit (stop). The `recoverable` flag on WS status messages drives this — see [[tts-flow]].
+**Cancellation pattern:** Voice change, stop, document change and every cursor move (seek, skip) cancel all pending synthesis, then re-request what the new position needs; the cursor move also tells the server to drop its queued jobs (see [[tts-flow]]). A request is settled only by its own outcome: the engine removes a `synthesisPromises` entry only when that entry is the promise settling, so a cancelled request cannot remove the re-request that replaced it.
 
 **Audio output:** `AudioPlayer` (`frontend/src/lib/audio.ts`) plays through `HTMLAudioElement` directly (no Web Audio routing). Speed control via `audioElement.playbackRate` + `preservesPitch`. Volume via `audioElement.volume` (read-only on iOS — hardware buttons only). An `AudioContext` exists separately for `decodeAudioData`/`createBuffer` in synthesizers but is NOT on the audio output path.
 

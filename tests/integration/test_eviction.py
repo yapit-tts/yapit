@@ -1,9 +1,25 @@
-"""Integration tests for TTS eviction (cursor_moved) behavior."""
+"""Integration tests for TTS eviction (cursor_moved) behavior.
 
-import asyncio
+The server does not answer cursor_moved, so each test observes it through Redis. The socket handles
+messages in order: once a synthesize sent after cursor_moved is answered, the eviction has run.
+"""
+
+import json
 import uuid
 
 import pytest
+import redis.asyncio as aioredis
+
+from yapit.contracts import TTS_JOBS, SynthesisJob, get_queue_name
+
+BARRIER_BLOCK = 29
+
+
+@pytest.fixture
+async def redis_client():
+    client = aioredis.from_url("redis://localhost:6379")
+    yield client
+    await client.aclose()
 
 
 @pytest.fixture
@@ -25,90 +41,62 @@ async def multi_block_document(subscribed_client):
     assert blocks_response.status_code == 200
     doc["blocks"] = blocks_response.json()
 
-    assert len(doc["blocks"]) >= 28, f"Expected at least 28 blocks, got {len(doc['blocks'])}"
+    assert len(doc["blocks"]) >= 30, f"Expected at least 30 blocks, got {len(doc['blocks'])}"
     return doc
 
 
-@pytest.mark.asyncio
-async def test_cursor_moved_evicts_all_pending(subscribed_ws_client, multi_block_document):
-    """Test that cursor_moved evicts all pending blocks and sends WSEvicted."""
-    document_id = multi_block_document["id"]
-    blocks = multi_block_document["blocks"]
-
-    # Request blocks 0-7
-    block_indices = [b["idx"] for b in blocks[:8]]
-    await subscribed_ws_client.synthesize(
-        document_id=document_id,
-        block_indices=block_indices,
-    )
-
-    # Wait briefly for queued status
-    await asyncio.sleep(0.5)
-
-    # Move cursor to block 25 — all pending blocks should be evicted
-    await subscribed_ws_client.cursor_moved(document_id, cursor=25)
-
-    evicted_msg = await subscribed_ws_client.wait_for_evicted(timeout=5.0)
-
-    assert evicted_msg is not None, "Expected WSEvicted message"
-    assert evicted_msg["document_id"] == document_id
-    assert len(evicted_msg["block_indices"]) > 0, "Expected some blocks to be evicted"
+async def queued_blocks(redis, document_id: str) -> list[int]:
+    """The document's blocks waiting in the kokoro queue, in the order workers pull them."""
+    job_ids = await redis.zrange(get_queue_name("kokoro"), 0, -1)
+    blocks = []
+    for job_id in job_ids:
+        wrapper = await redis.hget(TTS_JOBS, job_id)
+        if wrapper is None:
+            continue
+        job = SynthesisJob.model_validate_json(json.loads(wrapper)["job"])
+        if str(job.document_id) == document_id:
+            blocks.append(job.block_idx)
+    return blocks
 
 
-@pytest.mark.asyncio
-async def test_evicted_blocks_not_synthesized(subscribed_ws_client, subscribed_client, multi_block_document):
-    """Test that evicted blocks are skipped by the worker (don't become cached)."""
-    document_id = multi_block_document["id"]
-    blocks = multi_block_document["blocks"]
+async def request_blocks_0_to_7(ws_client, document_id: str) -> None:
+    await ws_client.synthesize(document_id=document_id, block_indices=list(range(8)))
+    assert await ws_client.wait_for_any_status(7, timeout=10.0), "the request for blocks 0-7 was not answered"
 
-    # Request blocks 0-7
-    block_indices = [b["idx"] for b in blocks[:8]]
-    await subscribed_ws_client.synthesize(
-        document_id=document_id,
-        block_indices=block_indices,
-    )
 
-    # Immediately move cursor far away before worker can process
-    await subscribed_ws_client.cursor_moved(document_id, cursor=25)
-
-    # Wait for evicted message
-    evicted_msg = await subscribed_ws_client.wait_for_evicted(timeout=5.0)
-    evicted_indices = set(evicted_msg["block_indices"]) if evicted_msg else set()
-
-    # Wait some time for any synthesis to complete
-    await asyncio.sleep(3.0)
-
-    # Check which blocks got cached status
-    cached_indices = set()
-    for msg in subscribed_ws_client.get_status_messages():
-        if msg.get("status") == "cached":
-            cached_indices.add(msg["block_idx"])
-
-    # Evicted blocks should NOT be in cached set
-    wrongly_cached = evicted_indices & cached_indices
-    assert len(wrongly_cached) == 0, f"Evicted blocks {wrongly_cached} were still synthesized"
+async def move_cursor(ws_client, document_id: str, cursor: int) -> None:
+    """Move the cursor and return once the server has evicted."""
+    await ws_client.cursor_moved(document_id, cursor=cursor)
+    await ws_client.synthesize(document_id=document_id, block_indices=[BARRIER_BLOCK])
+    assert await ws_client.wait_for_any_status(BARRIER_BLOCK, timeout=10.0), "the barrier request was not answered"
 
 
 @pytest.mark.asyncio
-async def test_cursor_moved_evicts_even_nearby_blocks(subscribed_ws_client, multi_block_document):
-    """Test that cursor_moved evicts all pending blocks, even those near the cursor."""
+async def test_cursor_moved_takes_every_pending_block_off_the_queue(
+    subscribed_ws_client, multi_block_document, redis_client
+):
+    """Even blocks at and past the cursor leave: the frontend re-requests what it needs."""
     document_id = multi_block_document["id"]
-    blocks = multi_block_document["blocks"]
+    await request_blocks_0_to_7(subscribed_ws_client, document_id)
+    assert await queued_blocks(redis_client, document_id), "every block was pulled before the cursor moved"
 
-    # Request blocks 0-7
-    block_indices = [b["idx"] for b in blocks[:8]]
-    await subscribed_ws_client.synthesize(
-        document_id=document_id,
-        block_indices=block_indices,
-    )
+    await move_cursor(subscribed_ws_client, document_id, cursor=5)
 
-    # Wait for blocks to be queued
-    await asyncio.sleep(0.5)
+    assert set(await queued_blocks(redis_client, document_id)) <= {BARRIER_BLOCK}
 
-    # Move cursor to 5 — even though blocks 5-7 are "nearby", all pending get evicted.
-    # The frontend re-requests what it needs after eviction.
-    await subscribed_ws_client.cursor_moved(document_id, cursor=5)
 
-    evicted_msg = await subscribed_ws_client.wait_for_evicted(timeout=5.0)
-    assert evicted_msg is not None, "cursor_moved should evict all pending blocks"
-    assert len(evicted_msg["block_indices"]) > 0
+@pytest.mark.asyncio
+async def test_evicted_blocks_never_become_cached(subscribed_ws_client, multi_block_document, redis_client):
+    document_id = multi_block_document["id"]
+    await request_blocks_0_to_7(subscribed_ws_client, document_id)
+
+    # A worker may pull the head of the queue before the eviction runs; the jobs behind it cannot be reached
+    queued = await queued_blocks(redis_client, document_id)
+    evicted = set(queued[1:])
+    assert evicted, "every block was pulled before the cursor moved; nothing left to evict"
+    await move_cursor(subscribed_ws_client, document_id, cursor=25)
+
+    # Workers pull in queue order, so the barrier block's audio comes after any job left in the queue
+    assert await subscribed_ws_client.wait_for_status(BARRIER_BLOCK, "cached", timeout=60.0)
+    cached = {msg["block_idx"] for msg in subscribed_ws_client.get_status_messages() if msg["status"] == "cached"}
+    assert not evicted & cached, f"Evicted blocks {evicted & cached} were still synthesized"

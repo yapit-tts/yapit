@@ -15,7 +15,8 @@ import { buildSectionIndex, findSectionForBlock, type Section } from '@/lib/sect
 import { buildSlugMap } from '@/components/structuredDocument';
 import { type VoiceSelection, getVoiceSelection, getPlaybackSpeed, setPlaybackSpeed as savePlaybackSpeed, getVolume, setVolume as saveVolume } from '@/lib/voiceSelection';
 import { useSettings } from '@/hooks/useSettings';
-import { KEYBOARD_SHORTCUTS, isPageShortcut } from '@/lib/keyboardShortcuts';
+import { SHORTCUTS, isPageShortcut } from '@/lib/keyboardShortcuts';
+import { keyClass } from '@/components/hint';
 import { useUserPreferences } from '@/hooks/useUserPreferences';
 
 const OUTLINER_STATE_KEY_PREFIX = "yapit_outliner_state_";
@@ -99,7 +100,7 @@ const PlaybackPage = () => {
   }, [receiveAudioJob, receiveAudioExport]);
 
   // --- Playback engine (no snapshot subscription — that lives in PlaybackOverlay) ---
-  const { engine, ws, getServerTTSStatus, getBrowserTTSStatus } = usePlaybackEngine(
+  const { engine, ws, getBrowserTTSDevice } = usePlaybackEngine(
     documentId,
     documentBlocks,
     voiceSelection,
@@ -526,8 +527,7 @@ const PlaybackPage = () => {
           onVoiceChange={setVoiceSelection}
           liveScrollTracking={settings.liveScrollTracking}
           ws={ws}
-          getServerTTSStatus={getServerTTSStatus}
-          getBrowserTTSStatus={getBrowserTTSStatus}
+          getBrowserTTSDevice={getBrowserTTSDevice}
           onSectionToggle={handleSectionToggle}
           onExpandAll={handleExpandAllSections}
           onCollapseAll={handleCollapseAllSections}
@@ -565,9 +565,9 @@ const PlaybackPage = () => {
               <button onClick={() => setShowKeybindings(false)} className="p-1 text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
             </div>
             <div className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-              {KEYBOARD_SHORTCUTS.map(([keys, action]) => (
-                <div key={keys} className="contents">
-                  <kbd className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded text-center">{keys}</kbd>
+              {Object.values(SHORTCUTS).map(({ keys, action }) => (
+                <div key={action} className="contents">
+                  <kbd className={`${keyClass} text-center`}>{keys.join(" ")}</kbd>
                   <span className="text-muted-foreground">{action}</span>
                 </div>
               ))}

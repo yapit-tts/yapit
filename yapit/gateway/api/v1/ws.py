@@ -78,12 +78,6 @@ class WSBlockStatus(BaseModel):
     duration_ms: int | None = None
 
 
-class WSEvicted(BaseModel):
-    type: Literal["evicted"] = "evicted"
-    document_id: uuid.UUID
-    block_indices: list[int]
-
-
 @router.websocket("/v1/ws/tts")
 async def tts_websocket(
     ws: WebSocket,
@@ -132,7 +126,7 @@ async def tts_websocket(
                     await publish_job_state(redis, cache, user.id, msg.document_id)
                 elif msg_type == "cursor_moved":
                     msg = WSCursorMoved.model_validate(data)
-                    await _handle_cursor_moved(ws, msg, user, redis)
+                    await _handle_cursor_moved(msg, user, redis)
                 else:
                     await ws.send_json({"type": "error", "error": f"Unknown message type: {msg_type}"})
 
@@ -280,14 +274,13 @@ async def _handle_synthesize(
 
 
 async def _handle_cursor_moved(
-    ws: WebSocket,
     msg: WSCursorMoved,
     user: User,
     redis: Redis,
 ):
-    """Handle cursor_moved - evict all pending blocks.
+    """Handle cursor_moved - evict all pending blocks, unanswered.
 
-    The frontend cancels its own promises before sending cursor_moved,
+    The frontend cancels its own requests before sending cursor_moved,
     then re-requests exactly what it needs via the next synthesize message.
     """
     pending_key = TTS_PENDING.format(user_id=user.id, document_id=msg.document_id)
@@ -313,7 +306,6 @@ async def _handle_cursor_moved(
             active.append((job_id.decode(), index_key))
 
     if not active:
-        await ws.send_json(WSEvicted(document_id=msg.document_id, block_indices=to_evict).model_dump(mode="json"))
         return
 
     # Pipeline 2: fetch job data
@@ -368,13 +360,6 @@ async def _handle_cursor_moved(
                 if owner and owner.decode() == job_id_str:
                     pipe.delete(TTS_INFLIGHT.format(hash=job.variant_hash))
             await pipe.execute()
-
-    await ws.send_json(
-        WSEvicted(
-            document_id=msg.document_id,
-            block_indices=to_evict,
-        ).model_dump(mode="json")
-    )
 
 
 async def _pubsub_listener(ws: WebSocket, pubsub):

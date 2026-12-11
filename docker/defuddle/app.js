@@ -1,20 +1,30 @@
 /**
- * Defuddle extraction service.
+ * Defuddle extraction service, and yapit's one fetcher of a reader's link.
  *
- * Cascade: static fetch + linkedom → bot UA retry → Playwright browser fallback.
- * Static extraction handles the vast majority of content sites. Playwright is
- * reserved for JS-rendered SPAs where the HTML is an empty shell, and for pages whose
- * static extraction holds an inline SVG: only a browser sees the stylesheet that styles it.
- * A Refusal (robots.txt, a site's bot protection) ends the cascade: no other path may fetch the page either.
+ * `POST /fetch` requests the link once and streams its body back to the gateway as it arrives. `POST
+ * /extract-fetched` extracts a web page from those bytes, sent back: static linkedom first, then Chromium, its
+ * document served from the same bytes, for JS-rendered SPAs where the HTML is an empty shell and for pages whose
+ * static extraction holds an inline SVG, since only a browser sees the stylesheet that styles it.
  */
 
 import http from "node:http";
 import { readFileSync } from "node:fs";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { Defuddle } from "defuddle/node";
 import { chromium } from "playwright";
 import { inlineSvgStyles, snapshotCanvases } from "./svg-styles.js";
-import { MAX_REDIRECTS, USER_AGENT, Refusal, assertNotChallenged, createFetcher, readCapped } from "./fetcher.js";
+import {
+	SITE_UNREACHABLE,
+	USER_AGENT,
+	Refusal,
+	TooLarge,
+	assertNotChallenged,
+	createFetcher,
+	httpErrorMessage,
+	readCapped,
+} from "./fetcher.js";
 
 const PROXY_URL = process.env.PROXY_URL;
 if (!PROXY_URL) throw new Error("PROXY_URL is required (e.g. http://smokescreen:4750)");
@@ -24,8 +34,11 @@ if (!SIGNER_URL) throw new Error("SIGNER_URL is required (e.g. http://gateway:80
 
 const PORT = 8001;
 const MAX_CONCURRENT_BROWSER = 50;
-const STATIC_FETCH_TIMEOUT_MS = 5_000;
+const EXTRACTION_TIMEOUT_MS = 30_000;
+// A page is held whole, as a string and a DOM, so it has a cap of its own below the download's.
 const MAX_PAGE_SIZE = 20 * 1024 * 1024;
+const PAGE_TYPES = ["text/html", "application/xhtml+xml"];
+const PDF_MAGIC = Buffer.from("%PDF");
 const BOT_UA = USER_AGENT + " bot";
 const BOT_UA_DOMAINS = ["github.com"];
 const LOAD_WAIT_MS = 5_000;
@@ -45,43 +58,9 @@ let browser = null;
 let browserLaunchPromise = null;
 let browserSlots = MAX_CONCURRENT_BROWSER;
 
-// --- Static extraction (fetch + linkedom + defuddle) ---
+// --- Static extraction (linkedom + defuddle) ---
 
-async function fetchPage(call, url, userAgent, timeoutMs) {
-	const fetchTimeout = Math.min(timeoutMs, STATIC_FETCH_TIMEOUT_MS);
-	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), fetchTimeout);
-
-	try {
-		const { response } = await call.send(url, {
-			userAgent,
-			accept: "text/html,application/xhtml+xml",
-			signal: controller.signal,
-		});
-
-		assertNotChallenged(response.headers.get("cf-mitigated"));
-		if (!response.ok) throw new Error(`HTTP ${response.status}`);
-
-		const contentType = response.headers.get("content-type") || "";
-		if (
-			!contentType.includes("text/html") &&
-			!contentType.includes("application/xhtml+xml")
-		) {
-			throw new Error(`Not HTML (${contentType})`);
-		}
-
-		return new TextDecoder().decode(await readCapped(response.body, MAX_PAGE_SIZE));
-	} catch (err) {
-		if (err.name === "AbortError")
-			throw new Error(`Timed out after ${fetchTimeout / 1000}s`);
-		throw err;
-	} finally {
-		clearTimeout(timer);
-	}
-}
-
-async function extractStatic(call, url, userAgent, timeoutMs) {
-	const html = await fetchPage(call, url, userAgent, timeoutMs);
+async function extractStatic(html, url) {
 	const result = await Defuddle(html, url, { markdown: true });
 	return {
 		markdown: result.content || "",
@@ -115,77 +94,58 @@ async function getBrowser() {
 	return browserLaunchPromise;
 }
 
-async function extractPlaywright(call, url, timeoutMs) {
+/** `page` is the fetched document: Chromium is served its bytes, and requests only what they lead to. */
+async function extractPlaywright(call, page, timeoutMs) {
 	const b = await getBrowser();
 	// Reduced motion: pages that honour it draw their figures in their final state.
 	const context = await b.newContext({ proxy: { server: PROXY_URL }, userAgent: USER_AGENT, reducedMotion: "reduce" });
 	await context.addInitScript(bundle);
 
-	// Chromium follows a redirect without asking the route again, so a navigation is fetched
-	// here hop by hop: a redirect of the top document is aborted and navigated to anew,
-	// which brings its next hop back through this check.
-	let refusal = null;
-	let redirect = null;
+	// Chromium follows a redirect without asking the route again, so each navigation it makes past the
+	// fetched document (a frame, a script's) is fetched here, checked, and refused where it redirects.
 	await context.route("**", async (route) => {
 		const request = route.request();
 		if (!request.isNavigationRequest()) return route.continue();
-		const isTopDocument = request.frame().parentFrame() === null;
+		if (request.frame().parentFrame() === null && sameDocument(request.url(), page.url)) {
+			return route.fulfill({ contentType: page.contentType, body: page.body });
+		}
 		try {
 			await call.assertAllowed(request.url());
-		} catch (err) {
-			if (isTopDocument) refusal = err;
+		} catch {
 			return route.abort("blockedbyclient");
 		}
 		const response = await route.fetch({
 			headers: { ...request.headers(), ...(await fetcher.signatureHeaders(request.url())) },
 			maxRedirects: 0,
 		});
-		const location = response.headers().location;
-		if (response.status() >= 300 && response.status() < 400 && location) {
-			if (isTopDocument) redirect = new URL(location, request.url()).href;
-			return route.abort("aborted");
-		}
+		if (response.status() >= 300 && response.status() < 400 && response.headers().location) return route.abort("aborted");
 		return route.fulfill({ response });
 	});
-	const page = await context.newPage();
+	const tab = await context.newPage();
 
 	try {
-		let target = url;
-		let resp = null;
-		for (let hop = 0; ; hop++) {
-			refusal = redirect = null;
-			resp = await page
-				.goto(target, { waitUntil: "domcontentloaded", timeout: timeoutMs })
-				.catch((e) => {
-					if (refusal || redirect) return null;
-					throw e;
-				});
-			if (refusal) throw refusal;
-			if (!redirect) break;
-			if (hop === MAX_REDIRECTS) throw new Error("Too many redirects");
-			target = redirect;
-		}
-		if (resp) assertNotChallenged(resp.headers()["cf-mitigated"]);
-		if (resp && resp.status() >= 400) {
-			console.log(`Playwright got HTTP ${resp.status()} for ${url}`);
-			return { markdown: "", title: null, wordCount: 0 };
-		}
-
-		await page.waitForLoadState("load", { timeout: Math.min(LOAD_WAIT_MS, timeoutMs) }).catch(() => {});
-		await page.evaluate(snapshotCanvases);
-		await page.evaluate(inlineSvgStyles);
-		return await page.evaluate(async (u) => {
+		await tab.goto(page.url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
+		await tab.waitForLoadState("load", { timeout: Math.min(LOAD_WAIT_MS, timeoutMs) }).catch(() => {});
+		await tab.evaluate(snapshotCanvases);
+		await tab.evaluate(inlineSvgStyles);
+		return await tab.evaluate(async (u) => {
 			const d = new Defuddle(document, { url: u, markdown: true });
 			const r = await d.parseAsync();
 			return { markdown: r.content || "", title: r.title || null, wordCount: r.wordCount || 0 };
-		}, url);
+		}, page.url);
 	} finally {
-		await page.close();
+		await tab.close();
 		await context.close();
 	}
 }
 
-// --- Cascade: static → bot UA → Playwright ---
+function sameDocument(a, b) {
+	const [x, y] = [new URL(a), new URL(b)];
+	x.hash = y.hash = "";
+	return x.href === y.href;
+}
+
+// --- Cascade: static → Playwright ---
 
 function getInitialUA(url) {
 	try {
@@ -196,57 +156,42 @@ function getInitialUA(url) {
 	return USER_AGENT;
 }
 
-async function extract(url, timeoutMs) {
+/** null where a `shellOnly` page's static pass finds text: it was no app shell. */
+async function extract(call, page) {
 	const t0 = performance.now();
-	const remaining = () => Math.max(0, timeoutMs - (performance.now() - t0));
-	const call = fetcher.forCall();
+	const remaining = () => Math.max(0, EXTRACTION_TIMEOUT_MS - (performance.now() - t0));
 
-	const initialUA = getInitialUA(url);
 	try {
-		const result = await extractStatic(call, url, initialUA, remaining());
+		const result = await extractStatic(new TextDecoder().decode(page.body), page.url);
 		if (result.wordCount > 0) {
-			const method = initialUA === BOT_UA ? "static-bot" : "static";
+			if (page.shellOnly) return null;
+			const method = page.userAgent === BOT_UA ? "static-bot" : "static";
 			if (hasInlineSvg(result.markdown)) {
-				const styled = await extractStyled(call, url, result, remaining());
+				const styled = await extractStyled(call, page, result, remaining());
 				if (styled) {
-					log("playwright-styled", url, t0, styled);
+					log("playwright-styled", page.url, t0, styled);
 					return { markdown: styled.markdown, title: styled.title, extraction_method: "playwright-styled" };
 				}
 			}
-			log(method, url, t0, result);
+			log(method, page.url, t0, result);
 			return { markdown: result.markdown, title: result.title, extraction_method: method };
 		}
 	} catch (e) {
-		if (e instanceof Refusal) throw e;
-		console.log(`Static failed for ${url}: ${e.message}`);
-	}
-
-	if (initialUA !== BOT_UA && remaining() > 1000) {
-		try {
-			const result = await extractStatic(call, url, BOT_UA, remaining());
-			if (result.wordCount > 0) {
-				log("static-bot", url, t0, result);
-				return { markdown: result.markdown, title: result.title, extraction_method: "static-bot" };
-			}
-		} catch (e) {
-			if (e instanceof Refusal) throw e;
-			console.log(`Static-bot failed for ${url}: ${e.message}`);
-		}
+		console.log(`Static failed for ${page.url}: ${e.message}`);
 	}
 
 	if (browserSlots <= 0) {
-		console.warn(`Playwright at capacity (${MAX_CONCURRENT_BROWSER}), rejecting ${url}`);
+		console.warn(`Playwright at capacity (${MAX_CONCURRENT_BROWSER}), rejecting ${page.url}`);
 		throw new CapacityError();
 	}
 
 	browserSlots--;
 	try {
-		const result = await extractPlaywright(call, url, remaining());
-		log("playwright", url, t0, result);
+		const result = await extractPlaywright(call, page, remaining());
+		log("playwright", page.url, t0, result);
 		return { ...result, extraction_method: "playwright" };
 	} catch (e) {
-		if (e instanceof Refusal) throw e;
-		console.error(`Playwright failed for ${url}: ${e.message}`);
+		console.error(`Playwright failed for ${page.url}: ${e.message}`);
 		return { markdown: "", title: null, extraction_method: "playwright-error" };
 	} finally {
 		browserSlots++;
@@ -254,15 +199,14 @@ async function extract(url, timeoutMs) {
 }
 
 /** The page as a browser draws it, where that keeps the static extraction's text; else null. */
-async function extractStyled(call, url, staticResult, timeoutMs) {
+async function extractStyled(call, page, staticResult, timeoutMs) {
 	if (browserSlots <= 0 || timeoutMs < 1000) return null;
 	browserSlots--;
 	try {
-		const result = await extractPlaywright(call, url, timeoutMs);
+		const result = await extractPlaywright(call, page, timeoutMs);
 		return result.wordCount >= staticResult.wordCount * STYLED_MIN_WORD_SHARE ? result : null;
 	} catch (e) {
-		if (e instanceof Refusal) throw e;
-		console.log(`Styled extraction failed for ${url}: ${e.message}`);
+		console.log(`Styled extraction failed for ${page.url}: ${e.message}`);
 		return null;
 	} finally {
 		browserSlots++;
@@ -274,10 +218,115 @@ function log(method, url, t0, result) {
 	console.log(`${method}: ${url} ${ms}ms (${result.markdown.length} chars)`);
 }
 
+// --- The gateway's fetch of a reader's link, and its extraction ---
+
+/**
+ * Answers the site's body as it arrives, under the site's content type, with the URL after redirects in
+ * `Yapit-Url` and the site's status in `Yapit-Status`. Where it cannot, answers 422 (413 for a body over
+ * `maxBytes`) with `error` for the reader, and `fetch_error` with the site's `status` (0 for none) where the site
+ * failed rather than yapit refusing.
+ */
+async function fetchLink(res, url, maxBytes) {
+	const call = fetcher.forCall();
+	const unreachable = (e) => {
+		console.log(`Fetch failed for ${url}: ${e.cause?.message ?? e.message}`);
+		respond(res, 422, { error: SITE_UNREACHABLE, fetch_error: "request_error", status: 0, detail: e.cause?.message ?? e.message });
+	};
+	let response;
+	try {
+		({ response, url } = await call.send(url, { userAgent: getInitialUA(url), accept: "*/*" }));
+	} catch (e) {
+		if (e instanceof Refusal) return respond(res, 422, { error: e.message });
+		return unreachable(e);
+	}
+	try {
+		assertNotChallenged(response.headers.get("cf-mitigated"));
+	} catch (e) {
+		await response.body?.cancel();
+		return respond(res, 422, { error: e.message });
+	}
+	const contentType = response.headers.get("content-type");
+	let body = response.body;
+	// An app shell's server can answer 404 on a route its script then draws, so a web page that answers 404 is
+	// passed on, for its extraction to tell a shell from the 404 it says. A PDF labelled as a web page is no page.
+	let notFoundPage = false;
+	if (response.status === 404 && PAGE_TYPES.some((type) => contentType?.includes(type)) && body) {
+		let first;
+		try {
+			({ first, body } = await peek(body));
+		} catch (e) {
+			return unreachable(e);
+		}
+		notFoundPage = !Buffer.from(first).subarray(0, 4).equals(PDF_MAGIC);
+	}
+	if (!response.ok && !notFoundPage) {
+		await body?.cancel();
+		return respond(res, 422, { error: httpErrorMessage(response.status), fetch_error: "http_status", status: response.status });
+	}
+	const length = Number(response.headers.get("content-length"));
+	if (length > maxBytes) {
+		await body?.cancel();
+		return respond(res, 413, { error: `File too large: ${length} bytes exceeds maximum of ${maxBytes} bytes` });
+	}
+
+	res.writeHead(200, { ...(contentType && { "Content-Type": contentType }), "Yapit-Url": url, "Yapit-Status": response.status });
+	if (!body) return res.end();
+	// A gateway that stops reading, at its cap or by failing, cancels the download; a site that stops sending
+	// cuts the response short, which the gateway reads as a link it could not reach.
+	await pipeline(Readable.fromWeb(body), res).catch((e) => console.log(`Fetch of ${url} cut short: ${e.message}`));
+}
+
+/**
+ * Extracts a web page `/fetch` answered, its body sent back under the headers it came with. Answers JSON, or 413
+ * for a page over its cap, 422 with `error` for the reader where a page that answered 404 is no app shell, and 503
+ * with Chromium at capacity.
+ */
+async function extractFetched(req, res) {
+	const url = req.headers["yapit-url"];
+	const shellOnly = req.headers["yapit-status"] === "404";
+	let body;
+	try {
+		body = await readCapped(req, MAX_PAGE_SIZE);
+	} catch (e) {
+		// The rest of the body is left unread, so the connection cannot carry another request.
+		if (e instanceof TooLarge)
+			return respond(res, 413, { error: `File too large: downloaded ${e.size} bytes exceeds maximum of ${MAX_PAGE_SIZE} bytes` }, { Connection: "close" });
+		throw e;
+	}
+	let result;
+	try {
+		result = await extract(fetcher.forCall(), { url, userAgent: getInitialUA(url), contentType: req.headers["content-type"], body, shellOnly });
+	} catch (e) {
+		if (e instanceof CapacityError) return respond(res, 503, { error: "Service at capacity, try again shortly" });
+		throw e;
+	}
+	if (shellOnly && !result?.markdown.trim()) return respond(res, 422, { error: httpErrorMessage(404) });
+	respond(res, 200, result);
+}
+
+/** The body's first chunk, and the body whole again, that chunk included. */
+async function peek(body) {
+	const reader = body.getReader();
+	const { value: first = new Uint8Array(), done } = await reader.read();
+	const whole = new ReadableStream({
+		start(controller) {
+			if (first.length) controller.enqueue(first);
+			if (done) controller.close();
+		},
+		async pull(controller) {
+			const { value, done } = await reader.read();
+			if (done) controller.close();
+			else controller.enqueue(value);
+		},
+		cancel: (reason) => reader.cancel(reason),
+	});
+	return { first, body: whole };
+}
+
 // --- HTTP server ---
 
-function respond(res, status, body) {
-	res.writeHead(status, { "Content-Type": "application/json" });
+function respond(res, status, body, headers = {}) {
+	res.writeHead(status, { "Content-Type": "application/json", ...headers });
 	res.end(JSON.stringify(body));
 }
 
@@ -304,52 +353,36 @@ async function handleRequest(req, res) {
 		return;
 	}
 
-	// For the gateway's own download: answers 200 where robots.txt lets yapit fetch the URL, 422 with the reason where not.
-	if (req.method === "POST" && req.url === "/robots") {
+	if (req.method === "POST" && req.url === "/fetch") {
 		const parsed = await readJson(req, res);
 		if (!parsed) return;
-		try {
-			await fetcher.forCall().assertAllowed(parsed.url);
-			respond(res, 200, {});
-		} catch (e) {
-			if (e instanceof Refusal) respond(res, 422, { error: e.message });
-			else respond(res, 400, { error: e.message });
-		}
+		await fetchLink(res, parsed.url, parsed.max_bytes);
 		return;
 	}
 
+	if (req.method === "POST" && req.url === "/extract-fetched") {
+		await extractFetched(req, res);
+		return;
+	}
+
+	// Uploaded HTML: `url`, where given, is where it came from, and nothing is fetched.
 	if (req.method === "POST" && req.url === "/extract") {
 		const parsed = await readJson(req, res);
 		if (!parsed) return;
-
-		const { url, html, timeout_ms = 30_000 } = parsed;
-		if (!url && !html) {
-			respond(res, 400, { error: "url or html required" });
+		const { url, html } = parsed;
+		if (!html) {
+			respond(res, 400, { error: "html required" });
 			return;
 		}
-
 		try {
-			let result;
-			if (html) {
-				const t0 = performance.now();
-				const r = await Defuddle(html, url || "", { markdown: true });
-				const ms = Math.round(performance.now() - t0);
-				result = { markdown: r.content || "", title: r.title || null, extraction_method: "html-direct" };
-				console.log(`html-direct: ${url || "(uploaded)"} ${ms}ms (${result.markdown.length} chars)`);
-			} else {
-				result = await extract(url, timeout_ms);
-			}
+			const t0 = performance.now();
+			const r = await Defuddle(html, url || "", { markdown: true });
+			const result = { markdown: r.content || "", title: r.title || null, extraction_method: "html-direct" };
+			console.log(`html-direct: ${url || "(uploaded)"} ${Math.round(performance.now() - t0)}ms (${result.markdown.length} chars)`);
 			respond(res, 200, result);
 		} catch (e) {
-			if (e instanceof CapacityError) {
-				respond(res, 503, { error: "Service at capacity, try again shortly" });
-			} else if (e instanceof Refusal) {
-				console.log(`Refused ${url}: ${e.message}`);
-				respond(res, 422, { error: e.message });
-			} else {
-				console.error(`Unhandled error for ${url}: ${e.message}`);
-				respond(res, 500, { error: e.message });
-			}
+			console.error(`Unhandled error for ${url || "(uploaded)"}: ${e.message}`);
+			respond(res, 500, { error: e.message });
 		}
 		return;
 	}
