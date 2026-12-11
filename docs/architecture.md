@@ -122,8 +122,9 @@ this to the user, then calls the create endpoint with the cache key.
 
 ```mermaid
 flowchart TD
-    URL["URL"] --> F["Fetch, once<br/>(POST /fetch)"]
-    F --> S1["Static<br/>linkedom + defuddle"]
+    URL["URL"] --> F["POST /prepare: fetch, once (POST /fetch)<br/>bytes cached with the URL after redirects"]
+    F --> W["POST /website: the cached bytes<br/>(POST /extract-fetched)"]
+    W --> S1["Static<br/>linkedom + defuddle"]
     S1 --> C1{"wordCount > 0?"}
     C1 -->|Yes| SVG{"inline SVG?"}
     SVG -->|No| RESOLVE["Resolve relative URLs"]
@@ -133,7 +134,7 @@ flowchart TD
     PW --> RESOLVE
 ```
 
-All fetches go through Smokescreen SSRF proxy, under one user agent, after a `robots.txt` check, and signed where a key is set ([[web-bot-auth]]). The page is requested once: a refusal there ends it, and Chromium renders the bytes already fetched. Static path handles most content sites.
+All fetches go through Smokescreen SSRF proxy, under one user agent, after a `robots.txt` check, and signed where a key is set ([[web-bot-auth]]). The page is requested once, at `/prepare`: a refusal there ends it, and `/website` extracts the bytes the gateway cached, Chromium rendering them where it is needed. Static path handles most content sites.
 Playwright fallback for JS-rendered SPAs where HTML is an empty shell, and for pages with inline SVG figures, whose look only a browser that loads the stylesheet sees.
 
 ### AI extraction

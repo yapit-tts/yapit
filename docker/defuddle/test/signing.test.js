@@ -2,7 +2,7 @@
 // Here: every request the extraction service sends carries the headers the signer gave for that request's authority.
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { ARTICLE, FETCH, SHELL, html, redirect, signedFor, stubWeb, text } from "./stub-web.js";
+import { ARTICLE, SHELL, html, redirect, signedFor, stubWeb, text } from "./stub-web.js";
 
 const web = await stubWeb(
 	(req, res) => {
@@ -16,7 +16,7 @@ const web = await stubWeb(
 const service = await web.start();
 after(() => service.close());
 
-const extract = (url) => service.post("/fetch", FETCH(url));
+const extract = (url) => service.extractLink(url);
 
 function assertSignedFor(seen, authority) {
 	assert.ok(seen, `the site saw the request to ${authority}`);

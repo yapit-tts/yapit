@@ -1,5 +1,4 @@
 import asyncio
-import dataclasses
 import datetime as dt
 import hashlib
 import json
@@ -54,7 +53,7 @@ from yapit.gateway.deps import (
 )
 from yapit.gateway.document.batch import BatchJobInfo, BatchJobStatus, get_batch_job, save_batch_job, submit_batch_job
 from yapit.gateway.document.batch_poller import create_document_from_batch
-from yapit.gateway.document.defuddle_client import FetchedPage, extract_html, fetch_link
+from yapit.gateway.document.defuddle_client import extract_html, extract_page, fetch_link
 from yapit.gateway.document.http import resolve_relative_urls, sniff_content_type
 from yapit.gateway.document.orchestration import (
     check_extraction_cache,
@@ -131,17 +130,21 @@ async def _fetch_arxiv_title(arxiv_id: str, retries: int = 2) -> str | None:
     return None
 
 
-async def _fetch_arxiv_html(arxiv_id: str, max_size: int) -> FetchedPage | None:
-    """The paper's HTML version, its relative URLs resolved; None where arXiv has none to give."""
-    url = f"https://arxiv.org/html/{arxiv_id}"
+async def _fetch_arxiv_html(arxiv_id: str, max_size: int) -> tuple[str, str] | None:
+    """The paper's HTML version, its relative URLs resolved, and its extraction method; None where arXiv has none
+    to give.
+    """
     try:
-        fetched = await fetch_link(url, max_size)
+        fetched = await fetch_link(f"https://arxiv.org/html/{arxiv_id}", max_size)
+        if _get_endpoint_type_from_content_type(fetched.content_type) != "website":
+            return None
+        markdown, _, method = await extract_page(fetched.content, fetched.site)
     except HTTPException as e:
-        logger.info(f"arXiv HTML for {arxiv_id} not fetched: {e.detail}")
+        logger.info(f"arXiv HTML for {arxiv_id} not extracted: {e.detail}")
         return None
-    if not isinstance(fetched, FetchedPage) or not fetched.markdown.strip():
+    if not markdown.strip():
         return None
-    return dataclasses.replace(fetched, markdown=resolve_relative_urls(fetched.markdown, url))
+    return resolve_relative_urls(markdown, fetched.site.url), method
 
 
 _background_tasks: set[asyncio.Task] = set()
@@ -506,48 +509,26 @@ async def prepare_document(
             uncached_pages=uncached_pages,
         )
 
-    file_name = Path(HttpUrl(url).path or "/").name or None
-    t0 = time.monotonic()
     fetched = await fetch_link(url, settings.document_max_download_size)
-    if isinstance(fetched, FetchedPage):
-        content_type = fetched.content_type
-        markdown = readable_markdown(fetched.markdown, url)
-        extraction_ms = int((time.monotonic() - t0) * 1000) - fetched.fetch_ms
-        await _log_website_extraction(fetched.extraction_method, markdown, extraction_ms, user_id=None)
-        metadata = DocumentMetadata(
-            content_type=content_type,
-            total_pages=1,
-            title=fetched.title,
-            url=url,
-            file_name=file_name,
-            file_size=fetched.size_bytes,
-        )
-        cached_doc = CachedDocument(
-            metadata=metadata,
-            extraction=DocumentExtractionResult(
-                pages={0: ExtractedPage(markdown=markdown, images=[])}, extraction_method="defuddle"
-            ),
-        )
-        content_hash = url_hash
-    else:
-        content, content_type = fetched.content, fetched.content_type
-        page_count, title = await asyncio.to_thread(_extract_document_info, content, content_type)
-        if arxiv_id:
-            title = await _fetch_arxiv_title(arxiv_id) or title
-        metadata = DocumentMetadata(
-            content_type=content_type,
-            total_pages=page_count,
-            title=title,
-            url=url,
-            file_name=file_name,
-            file_size=len(content),
-        )
-        cached_doc = CachedDocument(content=content, metadata=metadata)
-        content_hash = hashlib.sha256(content).hexdigest()
+    content, content_type = fetched.content, fetched.content_type
+
+    page_count, title = await asyncio.to_thread(_extract_document_info, content, content_type)
+    if arxiv_id:
+        title = await _fetch_arxiv_title(arxiv_id) or title
+    metadata = DocumentMetadata(
+        content_type=content_type,
+        total_pages=page_count,
+        title=title,
+        url=url,
+        file_name=Path(HttpUrl(url).path or "/").name or None,
+        file_size=len(content),
+    )
 
     endpoint = _get_endpoint_type_from_content_type(content_type)
+    cached_doc = CachedDocument(content=content, metadata=metadata, site_response=fetched.site)
     await file_cache.store(url_hash, cached_doc.model_dump_json().encode())
 
+    content_hash = hashlib.sha256(content).hexdigest()
     uncached_pages = await _get_uncached_pages(
         content_hash, metadata.total_pages, content_type, extraction_cache, ai_extractor_config, prompt_hash
     )
@@ -699,21 +680,35 @@ async def create_website_document(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="This endpoint is for websites only. Use /document for files.",
         )
-    if cached_doc.extraction:
-        markdown, defuddle_title = cached_doc.extraction.pages[0].markdown, None
-    elif cached_doc.content:
-        markdown, defuddle_title = await _extract_held_html(cached_doc.content, cached_doc.metadata.url, user.id)
-    else:
+    if not cached_doc.content:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Cached document has no content. This should not happen.",
         )
+
+    t0 = time.monotonic()
+    if site := cached_doc.site_response:
+        url = site.url
+        markdown, defuddle_title, method = await extract_page(cached_doc.content, site)
+    else:
+        url = cached_doc.metadata.url
+        markdown, defuddle_title, method = await extract_html(cached_doc.content.decode("utf-8", errors="ignore"), url)
+    markdown = readable_markdown(markdown, url)
 
     processed = await asyncio.get_running_loop().run_in_executor(
         cpu_executor,
         process_pages_to_document,
         {0: ExtractedPage(markdown=markdown, images=[])},
         transformer,
+    )
+
+    duration_ms = int((time.monotonic() - t0) * 1000)
+    await log_event(
+        "document_extraction_complete",
+        processor_slug=f"defuddle:{method}",
+        duration_ms=duration_ms,
+        user_id=user.id,
+        data={"content_type": "text/html", "chars": len(markdown), "images": 0, "pages": 1},
     )
 
     doc = Document.from_content(
@@ -731,25 +726,6 @@ async def create_website_document(
     db.add(doc)
     await db.commit()
     return DocumentCreateResponse(id=doc.id, title=doc.title)
-
-
-async def _extract_held_html(content: bytes, url: str | None, user_id: str) -> tuple[str, str | None]:
-    """Markdown and title of HTML the gateway holds: uploaded, or fetched but not labelled as a web page."""
-    t0 = time.monotonic()
-    markdown, title, method = await extract_html(content.decode("utf-8", errors="ignore"), url)
-    markdown = readable_markdown(markdown, url)
-    await _log_website_extraction(method, markdown, int((time.monotonic() - t0) * 1000), user_id)
-    return markdown, title
-
-
-async def _log_website_extraction(method: str, markdown: str, duration_ms: int, user_id: str | None) -> None:
-    await log_event(
-        "document_extraction_complete",
-        processor_slug=f"defuddle:{method}",
-        duration_ms=duration_ms,
-        user_id=user_id,
-        data={"content_type": "text/html", "chars": len(markdown), "images": 0, "pages": 1},
-    )
 
 
 async def _billing_precheck(
@@ -1042,11 +1018,12 @@ async def _run_extraction(
         if arxiv_id and not ai_transform:
             arxiv_html = await _fetch_arxiv_html(arxiv_id, max_download_size)
             if arxiv_html:
+                markdown, defuddle_method = arxiv_html
                 extraction_result = DocumentExtractionResult(
-                    pages={0: ExtractedPage(markdown=arxiv_html.markdown, images=[])},
+                    pages={0: ExtractedPage(markdown=markdown, images=[])},
                     extraction_method="defuddle",
                 )
-                processor_slug = f"defuddle:{arxiv_html.extraction_method}"
+                processor_slug = f"defuddle:{defuddle_method}"
             else:
                 ext_log.info(f"No HTML version for {arxiv_id}, falling back to pymupdf")
                 extraction_result = await process_with_billing(

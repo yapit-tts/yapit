@@ -24,8 +24,8 @@ from yapit.gateway.api.v1.documents import (
 )
 from yapit.gateway.auth import authenticate_optional
 from yapit.gateway.document import defuddle_client
-from yapit.gateway.document.defuddle_client import FetchedDocument, FetchedPage
-from yapit.gateway.document.types import CachedDocument, ProcessorConfig
+from yapit.gateway.document.defuddle_client import FetchedDocument
+from yapit.gateway.document.types import CachedDocument, ProcessorConfig, SiteResponse
 from yapit.gateway.domain_models import DocumentMetadata
 
 FIXTURES_DIR = Path("tests/fixtures/documents")
@@ -81,7 +81,7 @@ async def test_prepare_and_create_document_from_url(client, as_test_user, sessio
     mock_content_type = "application/pdf"
 
     with patch("yapit.gateway.api.v1.documents.fetch_link") as mock_download:
-        mock_download.return_value = FetchedDocument(mock_content, mock_content_type)
+        mock_download.return_value = _fetched(mock_content, mock_content_type)
 
         # Step 1: Prepare document from URL
         prepare_response = await client.post("/v1/documents/prepare", json={"url": "https://example.com/test.pdf"})
@@ -119,7 +119,7 @@ async def test_prepare_caching(client, as_test_user):
     mock_content = b"Test content"
 
     with patch("yapit.gateway.api.v1.documents.fetch_link") as mock_download:
-        mock_download.return_value = FetchedDocument(mock_content, "text/plain")
+        mock_download.return_value = _fetched(mock_content, "text/plain")
 
         # First call - should download
         response1 = await client.post("/v1/documents/prepare", json={"url": "https://example.com/cached.txt"})
@@ -155,49 +155,62 @@ async def test_upload_and_create_document(client, as_test_user):
     assert upload_data.endpoint == "document"
 
 
-@pytest.mark.asyncio
-async def test_a_linked_web_page_is_fetched_once_and_made_from_its_extraction(client, as_test_user, monkeypatch):
-    page = {
-        "markdown": "We walked to the [Prater](/prater) and back.",
-        "title": "A walk in Vienna",
-        "extraction_method": "static",
-        "content_type": "text/html; charset=utf-8",
-        "size_bytes": 2048,
-        "fetch_ms": 120,
-    }
+def stub_extraction_service(monkeypatch, markdown: str) -> list[httpx.Request]:
+    """The extraction service, fetching a page that redirected to /2024/walk, and extracting markdown from it;
+    answers the requests it was asked.
+    """
     asked = []
 
     def extraction_service(request: httpx.Request) -> httpx.Response:
-        asked.append(request.url.path)
-        return httpx.Response(200, headers={"yapit-fetched": "page"}, json=page)
+        asked.append(request)
+        if request.url.path == "/fetch":
+            site = {"yapit-url": "https://example.com/2024/walk", "yapit-status": "200"}
+            return httpx.Response(200, headers=site | {"content-type": "text/html; charset=utf-8"}, content=WALK)
+        return httpx.Response(
+            200, json={"markdown": markdown, "title": "A walk in Vienna", "extraction_method": "static"}
+        )
 
     service = httpx.AsyncClient(base_url="http://defuddle", transport=httpx.MockTransport(extraction_service))
     monkeypatch.setattr(defuddle_client, "_client", service)
+    return asked
 
-    prepared = await client.post("/v1/documents/prepare", json={"url": "https://example.com/walk"})
-    data = DocumentPrepareResponse.model_validate(prepared.json())
-    created = await client.post("/v1/documents/website", json={"hash": data.hash})
 
-    assert data.endpoint == "website"
-    assert (data.metadata.title, data.metadata.file_size) == ("A walk in Vienna", 2048)
-    assert created.status_code == 201
-    assert asked == ["/fetch"]
-    doc = await client.get(f"/v1/documents/{DocumentCreateResponse.model_validate(created.json()).id}")
-    assert doc.json()["title"] == "A walk in Vienna"
-    assert "https://example.com/prater" in doc.json()["original_text"]
+WALK = b"<!DOCTYPE html><title>A walk in Vienna</title><p>We walked to the <a href=prater>Prater</a> and back.</p>"
 
 
 @pytest.mark.asyncio
-async def test_a_linked_web_page_with_nothing_to_read_is_refused_at_prepare(client, as_test_user):
-    page = FetchedPage(
-        markdown=" ", title=None, extraction_method="playwright", content_type="text/html", size_bytes=90, fetch_ms=80
-    )
+async def test_a_linked_web_page_is_fetched_at_prepare_and_extracted_from_those_bytes_at_website(
+    client, as_test_user, monkeypatch
+):
+    asked = stub_extraction_service(monkeypatch, "We walked to the [Prater](prater) and back.")
 
-    with patch("yapit.gateway.api.v1.documents.fetch_link", return_value=page):
-        prepared = await client.post("/v1/documents/prepare", json={"url": "https://example.com/app"})
+    prepared = await client.post("/v1/documents/prepare", json={"url": "https://example.com/walk"})
+    data = DocumentPrepareResponse.model_validate(prepared.json())
+    assert data.endpoint == "website"
+    assert [r.url.path for r in asked] == ["/fetch"]
 
-    assert prepared.status_code == 422
-    assert prepared.json()["detail"] == "Could not extract readable content from this page"
+    created = await client.post("/v1/documents/website", json={"hash": data.hash})
+
+    assert created.status_code == 201
+    extraction = asked[1]
+    assert (extraction.url.path, extraction.content) == ("/extract-fetched", WALK)
+    assert extraction.headers["yapit-url"] == "https://example.com/2024/walk"
+    assert len(asked) == 2
+    doc = await client.get(f"/v1/documents/{DocumentCreateResponse.model_validate(created.json()).id}")
+    assert doc.json()["title"] == "A walk in Vienna"
+    assert "https://example.com/2024/prater" in doc.json()["original_text"]
+
+
+@pytest.mark.asyncio
+async def test_a_linked_web_page_with_nothing_to_read_is_refused_at_website(client, as_test_user, monkeypatch):
+    stub_extraction_service(monkeypatch, " ")
+
+    prepared = await client.post("/v1/documents/prepare", json={"url": "https://example.com/walk"})
+    created = await client.post("/v1/documents/website", json={"hash": prepared.json()["hash"]})
+
+    assert prepared.status_code == 200
+    assert created.status_code == 422
+    assert created.json()["detail"] == "Could not extract readable content from this page"
 
 
 @pytest.mark.asyncio
@@ -314,7 +327,7 @@ async def test_document_create_invalid_page_numbers(client, as_test_user):
         patch("yapit.gateway.api.v1.documents.fetch_link") as mock_download,
         patch("yapit.gateway.api.v1.documents._extract_document_info") as mock_extract,
     ):
-        mock_download.return_value = FetchedDocument(mock_content, "application/pdf")
+        mock_download.return_value = _fetched(mock_content, "application/pdf")
         mock_extract.return_value = (3, "Test PDF")  # 3 pages
 
         # First prepare the document
@@ -388,7 +401,7 @@ async def test_document_create_extraction_prompt_requires_ai(client, as_test_use
         patch("yapit.gateway.api.v1.documents.fetch_link") as mock_download,
         patch("yapit.gateway.api.v1.documents._extract_document_info") as mock_extract,
     ):
-        mock_download.return_value = FetchedDocument(mock_content, "application/pdf")
+        mock_download.return_value = _fetched(mock_content, "application/pdf")
         mock_extract.return_value = (1, "Test PDF")
 
         prepare_response = await client.post(
@@ -482,10 +495,13 @@ async def test_prepare_website_returns_empty_uncached_pages(client, as_test_user
         assert data.uncached_pages == set()
 
 
-def _page(content_type: str) -> FetchedPage:
-    return FetchedPage(
-        markdown="Test", title=None, extraction_method="static", content_type=content_type, size_bytes=45, fetch_ms=10
-    )
+def _page(content_type: str) -> FetchedDocument:
+    return _fetched(b"<p>Test</p>", content_type)
+
+
+def _fetched(content: bytes, content_type: str) -> FetchedDocument:
+    site = SiteResponse(url="https://example.com/fetched", status=200, content_type=content_type)
+    return FetchedDocument(content, content_type, site)
 
 
 # Position update tests

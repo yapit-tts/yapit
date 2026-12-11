@@ -74,6 +74,15 @@ export async function stubWeb(handler, { signs = false } = {}) {
 					const r = await fetch(base + path, { method: "POST", body: JSON.stringify(body) });
 					return { status: r.status, body: await r.json() };
 				},
+				/** A link fetched and, where the fetch answers, its page extracted, as the gateway asks for both. */
+				extractLink: async (url) => {
+					const fetched = await fetch(base + "/fetch", { method: "POST", body: JSON.stringify(FETCH(url)) });
+					if (!fetched.ok) return { status: fetched.status, body: await fetched.json() };
+					const headers = { "Yapit-Url": fetched.headers.get("yapit-url"), "Yapit-Status": fetched.headers.get("yapit-status") };
+					if (fetched.headers.has("content-type")) headers["Content-Type"] = fetched.headers.get("content-type");
+					const r = await fetch(base + "/extract-fetched", { method: "POST", headers, body: await fetched.arrayBuffer() });
+					return { status: r.status, body: await r.json() };
+				},
 				/** The service's response itself, its body unread. */
 				send: (path, body) => fetch(base + path, { method: "POST", body: JSON.stringify(body) }),
 				close: async () => {

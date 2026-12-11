@@ -32,12 +32,23 @@ class DocumentExtractionResult(BaseModel):
     provider_out_of_credit: bool = False
 
 
+class SiteResponse(BaseModel):
+    """What a site answered for a link yapit fetched, besides the bytes: what a web page's extraction needs."""
+
+    url: str
+    """The URL after redirects."""
+    status: int
+    content_type: str | None
+    """As the site labelled the bytes, their charset included."""
+
+
 class CachedDocument(BaseModel):
     """Structure stored in cache for documents."""
 
     metadata: DocumentMetadata
     content: bytes | None = None
     content_from_client: bool = False
+    site_response: SiteResponse | None = None
     extraction: DocumentExtractionResult | None = None
 
     model_config = ConfigDict(

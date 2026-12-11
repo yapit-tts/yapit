@@ -1,7 +1,8 @@
 """The defuddle service: yapit's one fetcher of a reader's link, and its website extraction.
 
-A link it fetches comes back extracted where it is a web page, as its bytes where it is anything else.
-A link it will not or cannot fetch comes back as a 422 whose message is for the reader.
+A link it fetches comes back as its bytes, with what the site answered; a web page among them goes back to it to be
+extracted. A link it will not fetch, or a page it will not extract, comes back as a 413 or 422 whose message is
+for the reader.
 """
 
 import re
@@ -15,33 +16,24 @@ from loguru import logger
 from markdown_it.tree import SyntaxTreeNode
 
 from yapit.gateway.document.http import sniff_content_type
+from yapit.gateway.document.types import SiteResponse
 from yapit.gateway.markdown import parse_markdown
 from yapit.gateway.metrics import log_event
 
-# The service bounds each wait on a site and on Chromium; this bounds a service that stops answering.
-FETCH_TIMEOUT = httpx.Timeout(10, read=90)
+# The service bounds each wait on a site and on Chromium; these bound a service that stops answering.
+FETCH_TIMEOUT = httpx.Timeout(10, read=60)
 EXTRACT_TIMEOUT = 30
+EXTRACT_PAGE_TIMEOUT = 60
 # The service words this itself (SITE_UNREACHABLE in docker/defuddle/fetcher.js); a stream it cuts short has no body.
 UNREACHABLE = "Unable to reach URL - check it's correct and accessible"
 BUSY = "Content extraction service is busy — please try again in a moment"
 
 
 @dataclass(frozen=True)
-class FetchedPage:
-    """A web page, extracted from the bytes the service fetched."""
-
-    markdown: str
-    title: str | None
-    extraction_method: str
-    content_type: str
-    size_bytes: int
-    fetch_ms: int
-
-
-@dataclass(frozen=True)
 class FetchedDocument:
     content: bytes
     content_type: str
+    site: SiteResponse
 
 
 _client: httpx.AsyncClient | None = None
@@ -59,18 +51,16 @@ async def close_defuddle_client() -> None:
         _client = None
 
 
-async def fetch_link(url: str, max_size: int) -> FetchedPage | FetchedDocument:
-    """What is at url, fetched once by the service: a web page extracted, anything else as its bytes, their
-    content type sniffed where the bytes say more.
+async def fetch_link(url: str, max_size: int) -> FetchedDocument:
+    """What is at url, fetched once by the service, its content type sniffed where the bytes say more.
 
     Raises HTTPException with the reader's message where the link cannot be fetched or is over max_size bytes.
     """
     assert _client is not None, "Call init_defuddle_client() during app startup"
     start = time.monotonic()
 
-    async def log_fetch(duration_ms: int | None = None, **fields) -> None:
-        elapsed = int((time.monotonic() - start) * 1000)
-        await log_event("url_fetch", duration_ms=elapsed if duration_ms is None else duration_ms, **fields)
+    async def log_fetch(**fields) -> None:
+        await log_event("url_fetch", duration_ms=int((time.monotonic() - start) * 1000), **fields)
 
     async with _client.stream(
         "POST", "/fetch", json={"url": url, "max_bytes": max_size}, timeout=FETCH_TIMEOUT
@@ -82,16 +72,7 @@ async def fetch_link(url: str, max_size: int) -> FetchedPage | FetchedDocument:
                 data = {"error": failure["fetch_error"], "detail": failure.get("detail")}
                 await log_fetch(status_code=failure["status"], data={k: v for k, v in data.items() if v})
             raise HTTPException(status_code=resp.status_code, detail=failure["error"])
-        if resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
-            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=BUSY)
         resp.raise_for_status()
-        if resp.headers.get("yapit-fetched") == "page":
-            await resp.aread()
-            fetched = resp.json()
-            page = FetchedPage(**fetched | {"markdown": drop_alt_text_repeats(fetched["markdown"])})
-            await log_fetch(page.fetch_ms, data={"content_type": page.content_type, "size_bytes": page.size_bytes})
-            logger.info(f"Extracted {url} via {page.extraction_method} ({len(page.markdown)} chars)")
-            return page
         content = bytearray()
         try:
             async for chunk in resp.aiter_bytes():
@@ -105,9 +86,34 @@ async def fetch_link(url: str, max_size: int) -> FetchedPage | FetchedDocument:
             await log_fetch(status_code=0, data={"error": "request_error", "detail": str(e)})
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=UNREACHABLE)
 
-    content_type = sniff_content_type(bytes(content)) or resp.headers.get("content-type", "application/octet-stream")
+    site = SiteResponse(
+        url=resp.headers["yapit-url"],
+        status=int(resp.headers["yapit-status"]),
+        content_type=resp.headers.get("content-type"),
+    )
+    content_type = sniff_content_type(bytes(content)) or site.content_type or "application/octet-stream"
     await log_fetch(data={"content_type": content_type, "size_bytes": len(content)})
-    return FetchedDocument(bytes(content), content_type)
+    return FetchedDocument(bytes(content), content_type, site)
+
+
+async def extract_page(content: bytes, site: SiteResponse) -> tuple[str, str | None, str]:
+    """Markdown, title and extraction method of a web page the service fetched, from its bytes.
+
+    Raises HTTPException with the reader's message where the service will not extract it.
+    """
+    assert _client is not None, "Call init_defuddle_client() during app startup"
+    headers = {"Yapit-Url": site.url, "Yapit-Status": str(site.status)}
+    if site.content_type:
+        headers["Content-Type"] = site.content_type
+    resp = await _client.post("/extract-fetched", content=content, headers=headers, timeout=EXTRACT_PAGE_TIMEOUT)
+    if resp.status_code in (status.HTTP_413_CONTENT_TOO_LARGE, status.HTTP_422_UNPROCESSABLE_CONTENT):
+        raise HTTPException(status_code=resp.status_code, detail=resp.json()["error"])
+    if resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=BUSY)
+    resp.raise_for_status()
+    data = resp.json()
+    logger.info(f"Extracted {site.url} via {data['extraction_method']} ({len(data['markdown'])} chars)")
+    return drop_alt_text_repeats(data["markdown"]), data["title"], data["extraction_method"]
 
 
 async def extract_html(html: str, url: str | None) -> tuple[str, str | None, str]:

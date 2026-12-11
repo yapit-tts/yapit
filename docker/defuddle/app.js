@@ -1,10 +1,10 @@
 /**
  * Defuddle extraction service, and yapit's one fetcher of a reader's link.
  *
- * `POST /fetch` requests the link once. A web page is extracted from those bytes: static linkedom first, then
- * Chromium, its document served from the same bytes, for JS-rendered SPAs where the HTML is an empty shell and for
- * pages whose static extraction holds an inline SVG, since only a browser sees the stylesheet that styles it.
- * Anything else streams back to the gateway as it arrives.
+ * `POST /fetch` requests the link once and streams its body back to the gateway as it arrives. `POST
+ * /extract-fetched` extracts a web page from those bytes, sent back: static linkedom first, then Chromium, its
+ * document served from the same bytes, for JS-rendered SPAs where the HTML is an empty shell and for pages whose
+ * static extraction holds an inline SVG, since only a browser sees the stylesheet that styles it.
  */
 
 import http from "node:http";
@@ -218,25 +218,23 @@ function log(method, url, t0, result) {
 	console.log(`${method}: ${url} ${ms}ms (${result.markdown.length} chars)`);
 }
 
-// --- The gateway's fetch of a reader's link ---
+// --- The gateway's fetch of a reader's link, and its extraction ---
 
 /**
- * Answers a web page's extraction, as JSON under `Yapit-Fetched: page`, and anything else as its bytes, as they
- * arrive, under the site's content type. Where it cannot, answers 422 (413 for a body over `maxBytes`, 503 with
- * Chromium at capacity) with `error` for the reader, and `fetch_error` with the site's `status` (0 for none) where
- * the site failed rather than yapit refusing. A page's `fetch_ms` is the time its bytes took to arrive.
+ * Answers the site's body as it arrives, under the site's content type, with the URL after redirects in
+ * `Yapit-Url` and the site's status in `Yapit-Status`. Where it cannot, answers 422 (413 for a body over
+ * `maxBytes`) with `error` for the reader, and `fetch_error` with the site's `status` (0 for none) where the site
+ * failed rather than yapit refusing.
  */
 async function fetchLink(res, url, maxBytes) {
-	const t0 = performance.now();
 	const call = fetcher.forCall();
-	const userAgent = getInitialUA(url);
 	const unreachable = (e) => {
 		console.log(`Fetch failed for ${url}: ${e.cause?.message ?? e.message}`);
 		respond(res, 422, { error: SITE_UNREACHABLE, fetch_error: "request_error", status: 0, detail: e.cause?.message ?? e.message });
 	};
 	let response;
 	try {
-		({ response, url } = await call.send(url, { userAgent, accept: "*/*" }));
+		({ response, url } = await call.send(url, { userAgent: getInitialUA(url), accept: "*/*" }));
 	} catch (e) {
 		if (e instanceof Refusal) return respond(res, 422, { error: e.message });
 		return unreachable(e);
@@ -247,28 +245,23 @@ async function fetchLink(res, url, maxBytes) {
 		await response.body?.cancel();
 		return respond(res, 422, { error: e.message });
 	}
-	const httpError = () =>
-		respond(res, 422, { error: httpErrorMessage(response.status), fetch_error: "http_status", status: response.status });
-
 	const contentType = response.headers.get("content-type");
 	let body = response.body;
-	let isPage = PAGE_TYPES.some((type) => contentType?.includes(type));
-	if (isPage && body) {
+	// An app shell's server can answer 404 on a route its script then draws, so a web page that answers 404 is
+	// passed on, for its extraction to tell a shell from the 404 it says. A PDF labelled as a web page is no page.
+	let notFoundPage = false;
+	if (response.status === 404 && PAGE_TYPES.some((type) => contentType?.includes(type)) && body) {
 		let first;
 		try {
 			({ first, body } = await peek(body));
 		} catch (e) {
 			return unreachable(e);
 		}
-		// A PDF a site labels as a web page is still a PDF.
-		isPage = !Buffer.from(first).subarray(0, 4).equals(PDF_MAGIC);
+		notFoundPage = !Buffer.from(first).subarray(0, 4).equals(PDF_MAGIC);
 	}
-	// An app shell's server can answer 404 on a route its script then draws, so a 404 page with no text of its
-	// own is drawn in Chromium; one whose server wrote the text is the 404 it says.
-	const notFoundPage = isPage && response.status === 404;
 	if (!response.ok && !notFoundPage) {
 		await body?.cancel();
-		return httpError();
+		return respond(res, 422, { error: httpErrorMessage(response.status), fetch_error: "http_status", status: response.status });
 	}
 	const length = Number(response.headers.get("content-length"));
 	if (length > maxBytes) {
@@ -276,33 +269,39 @@ async function fetchLink(res, url, maxBytes) {
 		return respond(res, 413, { error: `File too large: ${length} bytes exceeds maximum of ${maxBytes} bytes` });
 	}
 
-	if (isPage) {
-		const pageCap = Math.min(maxBytes, MAX_PAGE_SIZE);
-		let page;
-		try {
-			page = await readCapped(body, pageCap);
-		} catch (e) {
-			if (e instanceof TooLarge)
-				return respond(res, 413, { error: `File too large: downloaded ${e.size} bytes exceeds maximum of ${pageCap} bytes` });
-			return unreachable(e);
-		}
-		const fetchMs = Math.round(performance.now() - t0);
-		let result;
-		try {
-			result = await extract(call, { url, userAgent, contentType, body: page, shellOnly: notFoundPage });
-		} catch (e) {
-			if (e instanceof CapacityError) return respond(res, 503, { error: "Service at capacity, try again shortly" });
-			throw e;
-		}
-		if (notFoundPage && !result?.markdown.trim()) return httpError();
-		return respond(res, 200, { ...result, content_type: contentType, size_bytes: page.length, fetch_ms: fetchMs }, { "Yapit-Fetched": "page" });
-	}
-
-	res.writeHead(200, contentType ? { "Content-Type": contentType } : {});
+	res.writeHead(200, { ...(contentType && { "Content-Type": contentType }), "Yapit-Url": url, "Yapit-Status": response.status });
 	if (!body) return res.end();
 	// A gateway that stops reading, at its cap or by failing, cancels the download; a site that stops sending
 	// cuts the response short, which the gateway reads as a link it could not reach.
 	await pipeline(Readable.fromWeb(body), res).catch((e) => console.log(`Fetch of ${url} cut short: ${e.message}`));
+}
+
+/**
+ * Extracts a web page `/fetch` answered, its body sent back under the headers it came with. Answers JSON, or 413
+ * for a page over its cap, 422 with `error` for the reader where a page that answered 404 is no app shell, and 503
+ * with Chromium at capacity.
+ */
+async function extractFetched(req, res) {
+	const url = req.headers["yapit-url"];
+	const shellOnly = req.headers["yapit-status"] === "404";
+	let body;
+	try {
+		body = await readCapped(req, MAX_PAGE_SIZE);
+	} catch (e) {
+		// The rest of the body is left unread, so the connection cannot carry another request.
+		if (e instanceof TooLarge)
+			return respond(res, 413, { error: `File too large: downloaded ${e.size} bytes exceeds maximum of ${MAX_PAGE_SIZE} bytes` }, { Connection: "close" });
+		throw e;
+	}
+	let result;
+	try {
+		result = await extract(fetcher.forCall(), { url, userAgent: getInitialUA(url), contentType: req.headers["content-type"], body, shellOnly });
+	} catch (e) {
+		if (e instanceof CapacityError) return respond(res, 503, { error: "Service at capacity, try again shortly" });
+		throw e;
+	}
+	if (shellOnly && !result?.markdown.trim()) return respond(res, 422, { error: httpErrorMessage(404) });
+	respond(res, 200, result);
 }
 
 /** The body's first chunk, and the body whole again, that chunk included. */
@@ -358,6 +357,11 @@ async function handleRequest(req, res) {
 		const parsed = await readJson(req, res);
 		if (!parsed) return;
 		await fetchLink(res, parsed.url, parsed.max_bytes);
+		return;
+	}
+
+	if (req.method === "POST" && req.url === "/extract-fetched") {
+		await extractFetched(req, res);
 		return;
 	}
 

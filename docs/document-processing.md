@@ -12,7 +12,7 @@ Three ways content enters the system:
 | `POST /v1/documents/website` | URL | See below* |
 | `POST /v1/documents/document` | File upload | See format routing table |
 
-*Website flow branches: arXiv URLs (abs, pdf, alphaxiv, ar5iv) → rewritten to PDF URL in `prepare` so they flow through the document path (surfacing the free vs AI toggle). The gateway makes no request to a link itself: `prepare` asks the defuddle service's `POST /fetch`, yapit's one fetcher ([[web-bot-auth]]), which requests the link once. A web page comes back extracted from those bytes (static linkedom, Playwright fallback for JS-rendered SPAs) and is cached with its extraction, which `/website` makes the document from; anything else streams back as its bytes. Where the link cannot be fetched, the service answers why, in the words the reader is shown.
+*Website flow branches: arXiv URLs (abs, pdf, alphaxiv, ar5iv) → rewritten to PDF URL in `prepare` so they flow through the document path (surfacing the free vs AI toggle). The gateway makes no request to a link itself: `prepare` asks the defuddle service's `POST /fetch`, yapit's one fetcher ([[web-bot-auth]]), which requests the link once. Its bytes stream back and are cached, a web page's with the URL after redirects; `/website` sends a web page's back to the service to be extracted (static linkedom, Playwright fallback for JS-rendered SPAs). Where the link cannot be fetched, the service answers why, in the words the reader is shown.
 
 ### Format Routing
 
@@ -23,7 +23,7 @@ Three ways content enters the system:
 | Images | — (AI only) | Gemini or OpenAI-compatible |
 | Text/Markdown | Passthrough (parse directly) | — |
 | HTML (file upload) | Defuddle on the uploaded bytes (`extract_html()`), no fetch | — (future: AI on top of defuddle output) |
-| HTML (URL) | Defuddle in `POST /fetch` (static+linkedom, Playwright fallback), at prepare | — (future: AI on top of defuddle output) |
+| HTML (URL) | Defuddle in `POST /extract-fetched` (static+linkedom, Playwright fallback), from the bytes `/prepare` cached | — (future: AI on top of defuddle output) |
 
 `GET /v1/documents/supported-formats` (public, no auth) returns format capabilities (free/ai/has_pages/batch per MIME type). Frontend fetches once per session via `useSupportedFormats` hook and derives UI from it (toggle visibility, metadata banner, accepted file types).
 
@@ -49,13 +49,15 @@ For large documents (auto-toggled at >100 pages), extraction uses the Gemini Bat
 
 ### arXiv URLs
 
-arXiv URLs (arxiv.org, alphaxiv.org, ar5iv) are detected in `documents.py` via `_detect_arxiv_id()`. In `prepare`, the URL is rewritten to `arxiv.org/pdf/{id}` so it downloads as a PDF (surfacing the free vs AI toggle). On the free path, `_run_extraction` fetches `arxiv.org/html/{id}` through `POST /fetch` first. Where that gives no readable page (no HTML version, any refusal), it falls back to pymupdf on the downloaded PDF.
+arXiv URLs (arxiv.org, alphaxiv.org, ar5iv) are detected in `documents.py` via `_detect_arxiv_id()`. In `prepare`, the URL is rewritten to `arxiv.org/pdf/{id}` so it downloads as a PDF (surfacing the free vs AI toggle). On the free path, `_run_extraction` fetches and extracts `arxiv.org/html/{id}` first. Where that gives no readable page (no HTML version, any refusal), it falls back to pymupdf on the downloaded PDF.
 
 ## Website Extraction
 
 `yapit/gateway/document/defuddle_client.py`
 
-**`fetch_link(url, max_size) → FetchedPage | FetchedDocument`** — the gateway's one way to a link, the container's `POST /fetch` (`docker/defuddle/app.js`). A web page (`text/html`, `application/xhtml+xml`, unless its body starts with `%PDF`) comes back as its extraction under `Yapit-Fetched: page`; anything else as a stream. A web page answering 404 is drawn in Chromium where its static pass finds no text, since an app shell's server can answer 404 on a route its script draws; a 404 page with text of its own, or one Chromium draws nothing on, is reported as the 404. The service checks `Content-Length` against the cap; the gateway counts a stream against it, sniffs its content type, records `url_fetch`, and reads a stream cut short as a link it could not reach. 413, 422 and 503 come back as HTTPException with the reader's message.
+**`fetch_link(url, max_size) → FetchedDocument`** — the gateway's one way to a link, the container's `POST /fetch` (`docker/defuddle/app.js`). The body streams back with the site's `SiteResponse`: its content type, its status and the URL after redirects. The service checks `Content-Length` against the cap; the gateway counts the stream against it, sniffs its content type (a PDF labelled as a web page is read as a PDF), records `url_fetch`, and reads a stream cut short as a link it could not reach. An HTTP error is refused, except a web page (`text/html`, `application/xhtml+xml`, its body not starting with `%PDF`) that answers 404, which is passed on with its status for its extraction to judge. 413 and 422 come back as HTTPException with the reader's message. `prepare` caches the bytes with the `SiteResponse`.
+
+**`extract_page(content, site) → (markdown, title, method)`** — a fetched web page through the container's `POST /extract-fetched`, from the bytes `/website` reads from the cache, under the headers the site sent them with. A page that answered 404 is drawn in Chromium where its static pass finds no text, since an app shell's server can answer 404 on a route its script draws; a 404 page with text of its own, or one Chromium draws nothing on, is answered as the 404. 413, 422 and 503 come back as HTTPException with the reader's message.
 
 **`extract_html(html, url) → (markdown, title, method)`** — uploaded HTML through the container's `POST /extract`, which parses it and fetches nothing; `url` is its source, for relative links.
 
@@ -67,14 +69,14 @@ Both drop a paragraph that repeats, word for word, the alt text of the image jus
 
 Every request goes through `fetcher.js`: one user agent, `robots.txt` checked before each page request and redirect hop, Web Bot Auth signatures where a key is set ([[web-bot-auth]]), and every refusal and HTTP error worded for the reader. A `cf-mitigated: challenge` response is reported as the site's bot protection.
 
-A fetched web page is extracted from the bytes fetched:
+A fetched web page is extracted from the bytes fetched, which the gateway sends back:
 1. **Static** → linkedom → defuddle Node API → return if wordCount > 0, unless the markdown holds an inline `<svg>`: then the page is extracted again in Playwright, styled (below), and that result is returned if it keeps 90% of the static words (`playwright-styled`); otherwise, or if Chromium fails or is at capacity, the static result
 2. **Playwright fallback** → Chromium is served the fetched document and navigates to it via Smokescreen with reduced motion, waits for `load` (5s cap), styles the page's figures (`svg-styles.js`: each canvas becomes a PNG of what it shows, each inline SVG gets its computed styles written inline, since defuddle drops classes and never sees the stylesheet), injects defuddle browser bundle, extracts from rendered DOM. Every other navigation request (a frame, a script's) is fetched by the route handler (`route.fetch`, through the context's proxy), so it is checked and signed; Chromium follows a redirect without passing the route again, so such a redirect is aborted
 
 - Static path handles most content sites; Playwright for JS-rendered SPAs and for pages with inline SVG figures
 - All fetches go through Smokescreen SSRF proxy
-- Extraction budget: 30s after the fetch
-- A page is held whole (bytes, string, DOM), so it is capped at 20 MB, below the 100 MB download cap a streamed file has
+- Extraction budget: 30s
+- A page is held whole (bytes, string, DOM), so its extraction is capped at 20 MB, below the 100 MB download cap
 - Playwright: single Chromium instance, new context+page per request, 50 concurrent cap
 - `extraction_method` logged in metrics (`static`, `static-bot` for the domains fetched with the bot UA, `playwright`, `playwright-styled`, `html-direct`)
 - `resolve_relative_urls` converts `<img>` tags to `![alt](url)` syntax

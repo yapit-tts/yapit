@@ -1,7 +1,7 @@
 // A page whose static extraction holds an inline SVG is drawn in Chromium, so the SVG keeps the look its stylesheet gives it.
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { FETCH, html, stubWeb, text } from "./stub-web.js";
+import { html, stubWeb, text } from "./stub-web.js";
 
 const PROSE = `<p>We walked from the Ringstrasse to the Prater and back again, stopping at every bakery on the way.</p>
 <p>The coffee was strong, the cake was stronger, and the city was quiet in the early morning light.</p>`;
@@ -40,7 +40,7 @@ const web = await stubWeb((req, res) => {
 const service = await web.start();
 after(() => service.close());
 
-const extract = (url) => service.post("/fetch", FETCH(url));
+const extract = (url) => service.extractLink(url);
 
 test("an inline SVG keeps the stroke, dashes, colours and font size its stylesheet gives it", async () => {
 	const { body } = await extract("http://site.test/chart");
