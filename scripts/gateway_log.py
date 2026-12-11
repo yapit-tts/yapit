@@ -9,22 +9,24 @@ Reads every gateway log file in the directory, rotated ones included, oldest
 first. Times are UTC.
 
 `lines` prints each record as: time, level, module, message (newlines folded,
-cut to 200 characters), then request_id, user_id and the exception type where the record
-has them, tab-separated.
+cut to 200 characters), then request_id, user_id and the exception type where
+the record has them, tab-separated.
 
-`span` prints the first and last record the files hold; with --since, a first
-record newer than that time is reported as LOG LOSS, since the logs cannot show
-what happened before it.
+`span` prints the first and last record the files hold. With --since, it
+reports LOG LOSS when the first record is newer than that time, and a LOG GAP
+for every stretch after it longer than --gap-hours with no record at all: the
+logs cannot show what happened in either.
 
 JSON (--json): `lines` prints one object per line,
 {"time": "YYYY-MM-DD HH:MM:SS", "level": str, "module": str, "message": str,
 "request_id": str|null, "user_id": str|null, "exception": str|null};
-`span` prints {"first": str|null, "last": str|null, "files": int, "since": str|null, "log_loss": bool}.
+`span` prints {"first": str|null, "last": str|null, "files": int, "since": str|null,
+"log_loss": bool, "gaps": [{"from": str, "to": str, "hours": float}]}.
 
 Examples:
     scripts/gateway_log.py lines --since "2026-12-10 14:00" --until "2026-12-10 15:00"
     scripts/gateway_log.py lines --level WARNING --since "2026-12-04"
-    scripts/gateway_log.py lines --level ERROR --json | jq -r .message | sort | uniq -c
+    scripts/gateway_log.py lines --level ERROR --json | jq -r .message
     scripts/gateway_log.py span --since "2026-12-04 00:00"
 """
 
@@ -36,23 +38,25 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 import tyro
 
 MESSAGE_CHARS = 200
-LEVELS = ["TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"]
+Level = Literal["TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"]
+LEVELS: list[str] = list(get_args(Level))
+Time = Annotated[str | None, tyro.conf.arg(metavar="TIME")]
 
 
 @dataclass
 class Lines:
     """Print records one per line."""
 
-    since: Annotated[str | None, tyro.conf.arg(metavar="TIME")] = None
+    since: Time = None
     """Only records at or after this UTC time ("YYYY-MM-DD" or "YYYY-MM-DD HH:MM[:SS]")."""
-    until: Annotated[str | None, tyro.conf.arg(metavar="TIME")] = None
+    until: Time = None
     """Only records before this UTC time, same forms as --since."""
-    level: Literal["TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"] = "TRACE"
+    level: Level = "TRACE"
     """Only records at this level or above."""
     json: bool = False
     """One JSON object per record instead of tab-separated text."""
@@ -62,10 +66,12 @@ class Lines:
 
 @dataclass
 class Span:
-    """Print the first and last record the logs hold."""
+    """Print the first and last record the logs hold, and where they are missing."""
 
-    since: Annotated[str | None, tyro.conf.arg(metavar="TIME")] = None
+    since: Time = None
     """UTC time the logs should reach back to; a first record after it is LOG LOSS."""
+    gap_hours: float = 6.0
+    """A stretch after --since this long with no record is a LOG GAP."""
     json: bool = False
     """Print one JSON object instead of text."""
     logs: Path = Path("data/logs")
@@ -74,7 +80,7 @@ class Span:
 
 def log_files(logs: Path) -> list[Path]:
     """Oldest first: rotated files carry their start time in the name, gateway.jsonl is the live one."""
-    rotated = sorted(p for p in logs.glob("gateway.*.jsonl"))
+    rotated = sorted(logs.glob("gateway.*.jsonl"))
     live = logs / "gateway.jsonl"
     return rotated + ([live] if live.exists() else [])
 
@@ -100,22 +106,8 @@ def first_time(path: Path) -> datetime | None:
     return next((record_time(r) for r in records(path)), None)
 
 
-def last_time(path: Path) -> datetime | None:
-    last = None
-    for r in records(path):
-        last = r
-    return record_time(last) if last else None
-
-
-def show(t: datetime) -> str:
-    return t.strftime("%Y-%m-%d %H:%M:%S")
-
-
-def run_lines(args: Lines) -> None:
-    since = parse_time(args.since) if args.since else None
-    until = parse_time(args.until) if args.until else None
-    min_level = LEVELS.index(args.level)
-    files = log_files(args.logs)
+def records_between(files: list[Path], since: datetime | None, until: datetime | None) -> Iterator[dict]:
+    """Records in [since, until), skipping whole files that end before since or start after until."""
     starts = [first_time(p) for p in files]
     for i, path in enumerate(files):
         next_start = starts[i + 1] if i + 1 < len(starts) else None
@@ -127,33 +119,55 @@ def run_lines(args: Lines) -> None:
             t = record_time(r)
             if (since and t < since) or (until and t >= until):
                 continue
-            level = r["level"]["name"]
-            if level in LEVELS and LEVELS.index(level) < min_level:
-                continue
-            extra = r.get("extra") or {}
-            exc = r.get("exception")
-            row = {
-                "time": show(t),
-                "level": level,
-                "module": r.get("name") or "",
-                "message": " ⏎ ".join(str(r.get("message", "")).splitlines())[:MESSAGE_CHARS],
-                "request_id": extra.get("request_id"),
-                "user_id": extra.get("user_id"),
-                "exception": exc.get("type") if isinstance(exc, dict) else None,
-            }
-            if args.json:
-                print(json.dumps(row))
-            else:
-                tail = [f"{k}={row[k]}" for k in ("request_id", "user_id", "exception") if row[k]]
-                print("\t".join([row["time"], row["level"], row["module"], row["message"], *tail]))
+            yield r
+
+
+def show(t: datetime) -> str:
+    return t.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def run_lines(args: Lines) -> None:
+    since = parse_time(args.since) if args.since else None
+    until = parse_time(args.until) if args.until else None
+    min_level = LEVELS.index(args.level)
+    for r in records_between(log_files(args.logs), since, until):
+        level = r["level"]["name"]
+        if level in LEVELS and LEVELS.index(level) < min_level:
+            continue
+        extra = r.get("extra") or {}
+        exc = r.get("exception")
+        row = {
+            "time": show(record_time(r)),
+            "level": level,
+            "module": r.get("name") or "",
+            "message": " ⏎ ".join(str(r.get("message", "")).splitlines())[:MESSAGE_CHARS],
+            "request_id": extra.get("request_id"),
+            "user_id": extra.get("user_id"),
+            "exception": exc.get("type") if isinstance(exc, dict) else None,
+        }
+        if args.json:
+            print(json.dumps(row))
+        else:
+            tail = [f"{k}={row[k]}" for k in ("request_id", "user_id", "exception") if row[k]]
+            print("\t".join([row["time"], row["level"], row["module"], row["message"], *tail]))
 
 
 def run_span(args: Span) -> None:
     files = log_files(args.logs)
     first = next((t for t in (first_time(p) for p in files) if t), None)
-    last = next((t for t in (last_time(p) for p in reversed(files)) if t), None)
     since = parse_time(args.since) if args.since else None
+    last = None
+    gaps: list[tuple[datetime, datetime]] = []
+    previous = since
+    for r in records_between(files, since, None):
+        last = record_time(r)
+        if previous and (last - previous).total_seconds() > args.gap_hours * 3600:
+            gaps.append((previous, last))
+        previous = last
     loss = bool(since and (first is None or first > since))
+    if since and last is None:
+        gaps.append((since, datetime.now(UTC)))
+
     if args.json:
         print(
             json.dumps(
@@ -163,12 +177,16 @@ def run_span(args: Span) -> None:
                     "files": len(files),
                     "since": show(since) if since else None,
                     "log_loss": loss,
+                    "gaps": [
+                        {"from": show(a), "to": show(b), "hours": round((b - a).total_seconds() / 3600, 1)}
+                        for a, b in gaps
+                    ],
                 }
             )
         )
         return
     if first is None or last is None:
-        print(f"No gateway log records in {args.logs}/gateway*.jsonl.")
+        print(f"No gateway log records in {args.logs}/gateway*.jsonl{' since ' + show(since) if since else ''}.")
     else:
         print(f"Gateway logs: {len(files)} files, first record {show(first)} UTC, last record {show(last)} UTC.")
     if loss and since:
@@ -176,6 +194,8 @@ def run_span(args: Span) -> None:
             f"LOG LOSS: the logs start after the window start ({show(since)} UTC); "
             "nothing before their first record can be seen, which is not the same as nothing happening."
         )
+    for a, b in gaps:
+        print(f"LOG GAP: no record from {show(a)} to {show(b)} UTC ({(b - a).total_seconds() / 3600:.1f}h).")
 
 
 def main() -> None:
