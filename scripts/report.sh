@@ -71,8 +71,10 @@ done
 # A run that dies anywhere below says so in the run log, so a report that stopped
 # happening is visible as itself rather than as a gap.
 fail_reason=""
+RUN_DIR=""
 finish() {
     local rc=$?
+    [[ -n "$RUN_DIR" ]] && rm -rf "$RUN_DIR"
     [[ "$rc" -eq 0 ]] && return 0
     log_run fail "${fail_reason:-report.sh exited $rc before finishing — journalctl --user -u $UNIT}"
 }
@@ -191,11 +193,11 @@ The window is the 7 days before the newest log entry, or the time since the depl
 
 ## Tools
 
-- **Metrics:** `duckdb -readonly -safe data/metrics.duckdb "<SQL>"`. This exact prefix is the only form in which Bash runs DuckDB. Start with `DESCRIBE metrics_event`.
-- **Logs:** `scripts/gateway_log.py lines` prints the gateway logs one record per line (time, level, module, message, request_id, user_id), sliced with `--since`, `--until` and `--level`; `--help` says the rest. The raw `data/logs/*.jsonl` are searched with Grep and read with Read.
+- **Metrics:** `duckdb -readonly -safe data/metrics.duckdb "<SQL>"`, or with `-csv` or `-json` in front of `-readonly` for output to slice further. These exact prefixes are the only forms in which Bash runs DuckDB. Start with `DESCRIBE metrics_event`.
+- **Logs:** `scripts/gateway_log.py lines` prints the gateway logs one record per line (time, level, module, message, request_id, user_id), sliced with `--since`, `--until` and `--level`; `--help` says the rest. `jq` and `grep`, with any flags, slice `data/logs/*.jsonl` and each other's output; Grep and Read work on them too.
 - **Code and history:** Read and Grep over this checkout, `git log` and `git show`.
 
-Bash runs one plain command per call, starting with the command's name, and refuses anything else. You work from synced data, so live Redis queues and live worker state are out of reach.
+Bash runs `duckdb`, `jq`, `grep`, `scripts/gateway_log.py`, `git log` and `git show`, and pipes between them, inside this directory; it refuses any other command and any path outside it. Counting and grouping is `jq -s` (`group_by`, `length`) or SQL. You work from synced data, so live Redis queues and live worker state are out of reach.
 
 ## System
 
@@ -300,20 +302,32 @@ EOF
 
 echo "Running Claude analysis..."
 
-# The agent runs on this machine, so its reach is set here. --restricted keeps
-# Read, Grep and Glob inside this checkout and refuses every write; .env holds
-# prod secrets and is denied. Bash runs only the commands allowed below, and
-# DuckDB's -safe mode shuts it out of every file but the database, of the
-# environment and of extensions. Every run is logged by model-runs.
+# The agent runs on this machine, so its reach is set here. It works in a clone
+# of this checkout with the synced data hard-linked in and no .env, which holds
+# prod secrets: --restricted keeps Read, Grep and Glob inside that directory and
+# refuses every write, and Claude Code refuses a Bash command whose paths leave
+# it, so a recursive grep or jq has no .env to find. Commands naming one are
+# denied besides. Bash runs only the commands allowed below; jq is kept from the
+# environment, and DuckDB's -safe mode shuts it out of every file but the
+# database, of the environment and of extensions. Every run is logged by model-runs.
+RUN_DIR=$(mktemp -d "$PROJECT_DIR/.report-run.XXXXXX")
+git clone -q --shared "$PROJECT_DIR" "$RUN_DIR"
+cp -al "$PROJECT_DIR/data" "$RUN_DIR/data"
+
 run_analysis() {
+    cd "$RUN_DIR"
     CLAUDECODE= model-runs run --site yapit-health-report --timeout 1800 --json -- \
         claude -p --model opus --effort high --system-prompt "$PROMPT" \
         --setting-sources "" --strict-mcp-config --disable-slash-commands \
         --settings '{"autoMemoryEnabled": false}' --restricted \
         --tools "Read,Grep,Glob,Bash" \
         --allowedTools "Bash(duckdb -readonly -safe data/metrics.duckdb *)" \
-            "Bash(git log)" "Bash(git log *)" "Bash(git show *)" "Bash(scripts/gateway_log.py *)" \
-        --disallowedTools "Read(./.env*)" "Bash(git *--output*)" \
+            "Bash(duckdb -csv -readonly -safe data/metrics.duckdb *)" \
+            "Bash(duckdb -json -readonly -safe data/metrics.duckdb *)" \
+            "Bash(jq *)" "Bash(grep *)" "Bash(scripts/gateway_log.py *)" \
+            "Bash(git log)" "Bash(git log *)" "Bash(git show *)" \
+        --disallowedTools "Read(./.env*)" "Bash(*.env*)" "Bash(jq *env*)" "Bash(jq *ENV*)" \
+            "Bash(git *--output*)" \
         --permission-mode manual --permission-prompts none \
         <<<"$EXTRA_CONTEXT" 2>>"$REPORT_DIR/claude-stderr.log"
 }

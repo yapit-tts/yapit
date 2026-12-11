@@ -218,3 +218,6 @@ scripts/stress_test_results
 test_logs
 TODO
 docker/defuddle/experiments
+
+# report.sh: the analysis agent's run directory
+.report-run.*/
