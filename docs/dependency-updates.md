@@ -25,7 +25,7 @@ Verify all four extraction paths against the running container, not just one: st
 
 ## Database Images
 
-PostgreSQL, TimescaleDB (`metrics-db`) and Redis run images pinned by digest, as `image:<version tag>@sha256:…`. Docker pulls the digest; the tag beside it names the version. `docker stack deploy` resolves a floating tag (`16-alpine`, `latest-pg16`) to whatever digest it points at that day, so an upstream push would restart a database, and move its version, on a deploy that changed nothing about it.
+PostgreSQL, TimescaleDB (`metrics-db`) and Redis run images pinned by digest, as `image:<version tag>@sha256:…`. Docker pulls the digest; the tag beside it names the version. Upstream rebuilds a tag on a new base image without a new version, so a pinned digest can be one its tag no longer points at: the tag still names what the digest runs. `docker stack deploy` resolves a floating tag (`16-alpine`, `latest-pg16`) to whatever digest it points at that day, so an upstream push would restart a database, and move its version, on a deploy that changed nothing about it.
 
 Each image is named twice, in `docker-compose.yml` (dev and selfhost) and `docker-compose.prod.yml`, and both carry the same reference. Nothing proposes updates to them: Dependabot watches defuddle alone. An upgrade is a commit that changes the reference in both files:
 
