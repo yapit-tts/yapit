@@ -13,7 +13,6 @@ as one line of their own. Times are UTC.
 Reads CLOUDFLARE_API_TOKEN from .env (run `make prod-env` first).
 
 Examples:
-
     uv run scripts/cf_analytics.py
     uv run scripts/cf_analytics.py --hours 168
     uv run scripts/cf_analytics.py --section cache
