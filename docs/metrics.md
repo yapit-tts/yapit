@@ -23,8 +23,8 @@ Why this exists: Swarm deploys race the gateway (`update_config: start-first`) a
 - `synthesis_error` — Synthesis failed
 
 ### Reliability
-- `job_requeued` — Visibility timeout fired, job re-queued
-- `job_dlq` — Job exceeded max retries, moved to dead letter queue
+- `job_requeued` — Visibility timeout fired, job re-queued (`worker_id` that held it, retry_count, `data.stuck_seconds`)
+- `job_dlq` — Job exceeded max retries, moved to dead letter queue (`worker_id` that held it last)
 
 ### Liveness
 - `heartbeat` — Written by the metrics writer after `HEARTBEAT_INTERVAL_S` without any other write (and on its first idle tick). No other fields; the freshness check's only input.
