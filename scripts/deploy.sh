@@ -9,9 +9,11 @@
 #   3. Deploy stack
 #   4. Wait for Docker Swarm rolling update to complete
 #   5. Verify endpoints and check for rollbacks
-#   6. Send a deploy notification (email, via dotfiles bin/alert-send) —
-#      failure and success both: deploys are rare and run by hand, so the
-#      completion mail is wanted, unlike the failure-only unattended alerts
+#   6. Remove images no running container uses
+#   7. On any exit: append one entry to the deploy log on the VPS and send a
+#      deploy notification (email, via dotfiles bin/alert-send) — failure and
+#      success both: deploys are rare and run by hand, so the completion mail
+#      is wanted, unlike the failure-only unattended alerts
 #
 # Config via .env (from sops):
 #   VPS_HOST          - SSH host (e.g. yapit-prod)
@@ -34,18 +36,51 @@ notify() {
 }
 
 die() {
+  REASON="$*"
   echo "ERROR: $*" >&2
-  local msg=$(git log -1 --format=%s "$GIT_COMMIT" 2>/dev/null || echo "")
-  echo "$(date -Iseconds)  ${GIT_COMMIT:0:12}  FAILED: $msg" >> .deploys.log
-  notify "❌" "$*"
   exit 1
 }
 
+# The deploy log's entry for this run: the commit deployed (-dirty when the
+# checkout differs from it, since the stack file is synced from the checkout),
+# the commit the running gateway image reports, the outcome, the subject, and
+# what went wrong, if anything.
+record() {
+  local rc=$? outcome icon
+  if [ "$VERIFIED" = 1 ]; then outcome=shipped icon="✅"
+  elif [ "$SHIPPED" = 1 ]; then outcome=shipped-unverified icon="⚠️"
+  else outcome=not-shipped icon="❌"
+  fi
+  [ "$rc" = 0 ] || [ -n "$REASON" ] || REASON="deploy.sh exited $rc"
+
+  local deployed="${GIT_COMMIT:0:12}"
+  git diff --quiet "$GIT_COMMIT" 2>/dev/null || deployed="$deployed-dirty"
+  local gateway subject entry
+  gateway=$(curl -sf --max-time 10 "$PROD_URL/api/version" | grep -oP '"commit":\s*"\K[^"]{0,12}' || echo unknown)
+  subject=$(git log -1 --format=%s "$GIT_COMMIT" 2>/dev/null || echo "")
+  entry="$(date -u +%Y-%m-%dT%H:%M:%SZ)  deployed=$deployed  gateway=$gateway  $outcome  $subject${REASON:+  | $REASON}"
+
+  echo "==> $entry"
+  if [ -z "${VPS_HOST:-}" ]; then
+    echo "VPS_HOST unknown — this run is not in the deploy log" >&2
+  elif ! printf '%s\n' "$entry" | ssh -o ConnectTimeout=10 "$VPS_HOST" "cat >> $DEPLOY_LOG"; then
+    echo "Could not append to $VPS_HOST:$DEPLOY_LOG — append the line above by hand" >&2
+  fi
+  notify "$icon" "$outcome: $subject${REASON:+
+$REASON}"
+}
+
 GIT_COMMIT="${GIT_COMMIT:-$(git rev-parse HEAD)}"
+DEPLOY_LOG="/opt/yapit/deploys.log"
 DEPLOY_DIR="/opt/yapit/deploy"
 STACK_NAME="yapit"
 PROD_URL="https://yapit.md"
 TIMEOUT="${TIMEOUT:-120}"
+
+SHIPPED=0   # docker stack deploy was reached
+VERIFIED=0  # and every check after it passed
+REASON=""
+trap record EXIT
 
 # --- Load .env ---
 [ -f .env ] || die ".env not found — run 'make prod-env' first"
@@ -71,12 +106,14 @@ GW_PRE_DEPLOY=$(ssh "$VPS_HOST" "docker service inspect ${STACK_NAME}_gateway --
 # --prune removes the stack's services that docker-compose.prod.yml no longer defines;
 # without it they keep running.
 log "Deploying stack for commit: ${GIT_COMMIT:0:12}"
-ssh "$VPS_HOST" "cd $DEPLOY_DIR && set -a && source .env && source .env.prod && set +a && GIT_COMMIT=${GIT_COMMIT} docker stack deploy -c docker-compose.prod.yml $STACK_NAME --with-registry-auth --prune"
+SHIPPED=1
+ssh "$VPS_HOST" "cd $DEPLOY_DIR && set -a && source .env && source .env.prod && set +a && GIT_COMMIT=${GIT_COMMIT} docker stack deploy -c docker-compose.prod.yml $STACK_NAME --with-registry-auth --prune" \
+  || die "docker stack deploy failed"
 
 # --- Verify ---
 if [ "${SKIP_VERIFY:-0}" = "1" ]; then
   log "Skipping verification"
-  notify "✅" "deployed (unverified)"
+  REASON="verification skipped (SKIP_VERIFY=1)"
   exit 0
 fi
 
@@ -159,9 +196,7 @@ if ! curl -sf "$PROD_URL" > /dev/null; then
   die "Frontend not responding"
 fi
 echo "  ✓ Frontend OK"
-
-RUNNING_COMMIT=$(curl -sf "https://yapit.md/api/version" 2>/dev/null | grep -oP '"commit":\s*"\K[^"]+' || echo "unknown")
-echo "  Gateway image: ${RUNNING_COMMIT:0:12}"
+VERIFIED=1
 
 # --- Update external workers (Tailscale-connected GPU/CPU boxes) ---
 # Pull-based: workers fetch jobs from Redis. Failure to update one host
@@ -192,23 +227,5 @@ EOF
   done
 fi
 
-log "Deploy complete"
-COMMIT_MSG=$(git log -1 --format=%s "$GIT_COMMIT" 2>/dev/null || echo "")
-echo "$(date -Iseconds)  ${RUNNING_COMMIT:0:12}  $COMMIT_MSG" >> .deploys.log
-notify "✅" "$COMMIT_MSG"
-
-# Clean up old images. `docker image prune` doesn't work in Swarm — all `:latest` duplicates
-# are considered "in use" by service specs. Instead, compare against running container images.
-log "Cleaning up old images..."
-ssh "$VPS_HOST" bash -s << 'CLEANUP'
-docker container prune -f >/dev/null
-RUNNING=$(docker ps -q | xargs docker inspect --format '{{.Image}}' 2>/dev/null | sort -u)
-REMOVED=0
-for img_id in $(docker images 'ghcr.io/yapit-tts/*' --format '{{.ID}}'); do
-  full_id=$(docker image inspect --format '{{.Id}}' "$img_id" 2>/dev/null) || continue
-  if ! echo "$RUNNING" | grep -q "$full_id"; then
-    docker rmi "$img_id" >/dev/null 2>&1 && REMOVED=$((REMOVED + 1))
-  fi
-done
-echo "Removed $REMOVED old image(s)"
-CLEANUP
+log "Removing unused images..."
+ssh "$VPS_HOST" bash -s < scripts/prune-images.sh

@@ -32,6 +32,8 @@ VPS (Hetzner)
 - **Docker log rotation:** `/etc/docker/daemon.json` — 50MB x 3 files per container
 - **`no-new-privileges: true`** in daemon.json — prevents privilege escalation via setuid binaries in all containers. Required because Swarm ignores per-service `security_opt`.
 
+**Deploy log:** `/opt/yapit/deploys.log` on the VPS. Every `deploy.sh` run appends one line to it, from whichever checkout or machine ran it; `report.sh` reads it under DEPLOYS, whose heading in that script says what a line holds.
+
 **Backups:** no Hetzner backups. max's laptop backs the VPS up daily to rsync.net with restic (`yapit-rsyncnet` timer in the dotfiles: `backup/sshfs_backup.sh`, which first runs `backup/yapit_stage.sh` on the VPS to dump both databases and the SQLite caches into `/opt/yapit/backup/current`). The audio cache is left out; it refills from synthesis.
 
 ## Initial Setup
@@ -270,7 +272,7 @@ Or remove and redeploy the entire stack.
 
 ### Swarm image pruning
 
-`docker image prune -af` doesn't work in Swarm — all pulled `:latest` digests are considered "in use" by service specs. Deploy script compares each image ID against running container image IDs and removes non-matching ones.
+`docker image prune -af` doesn't work in Swarm — all pulled `:latest` digests are considered "in use" by service specs. After each deploy, `scripts/prune-images.sh` removes every image no running container uses, third-party images included; `ssh "$VPS_HOST" bash -s -- --dry-run < scripts/prune-images.sh` lists what it would remove.
 
 ### Upgrading a database image
 
