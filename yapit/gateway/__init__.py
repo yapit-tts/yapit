@@ -7,6 +7,7 @@ from pathlib import Path
 import redis.asyncio as redis
 import uvicorn
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from loguru import logger
@@ -42,8 +43,10 @@ from yapit.gateway.domain_models import Document, UsageLog, UserPreferences
 from yapit.gateway.exceptions import APIError
 from yapit.gateway.logging_config import (
     RequestContextMiddleware,
+    api_error_handler,
     configure_logging,
     unhandled_exception_handler,
+    validation_error_handler,
 )
 from yapit.gateway.markdown.transformer import DocumentTransformer
 from yapit.gateway.metrics import init_metrics_db, start_metrics_writer, stop_metrics_writer
@@ -404,14 +407,8 @@ def create_app(
             status_code=429, content={"detail": "Too many requests. Please wait a moment and try again."}
         )
 
-    @app.exception_handler(APIError)
-    async def api_error_handler(request: Request, exc: APIError):
-        if exc.status_code >= 500:
-            logger.exception(f"API error: {exc}")
-        else:
-            logger.warning(f"API error: {exc}")
-        return JSONResponse(status_code=exc.status_code, content=exc.to_dict())
-
+    app.exception_handler(APIError)(api_error_handler)
+    app.exception_handler(RequestValidationError)(validation_error_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
     for r in v1_routers:

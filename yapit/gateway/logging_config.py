@@ -1,16 +1,25 @@
 """Logging configuration: loguru setup, standard logging interception, request context."""
 
 import logging
+import math
 import sys
+import time
 import uuid
+from collections.abc import Callable, Hashable
 from pathlib import Path
+from typing import Any
 
 from fastapi import Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from loguru import logger
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from yapit.gateway.exceptions import APIError
 from yapit.gateway.metrics import log_error
+
+VALIDATION_WARNING_INTERVAL_S = 60.0
 
 
 class InterceptHandler(logging.Handler):
@@ -75,24 +84,71 @@ class RequestContextMiddleware:
             await self.app(scope, receive, send)
 
 
+def request_context(request: Request) -> dict[str, Any]:
+    """Who asked for what, for a log line about a request: user_id is set once authentication ran."""
+    return {
+        "request_id": getattr(request.state, "request_id", None),
+        "user_id": getattr(request.state, "user_id", None),
+        "method": request.method,
+        "path": request.url.path,
+    }
+
+
+async def api_error_handler(request: Request, exc: APIError) -> JSONResponse:
+    log = logger.bind(**request_context(request), status_code=exc.status_code)
+    if exc.status_code >= 500:
+        log.exception(f"API error: {exc}")
+    else:
+        log.warning(f"API error: {exc}")
+    return JSONResponse(status_code=exc.status_code, content=exc.to_dict())
+
+
+class Throttle:
+    """Lets one event per key through each interval, and counts the ones it held back in between."""
+
+    def __init__(self, interval_s: float, clock: Callable[[], float] = time.monotonic):
+        self.interval_s = interval_s
+        self.clock = clock
+        self._windows: dict[Hashable, tuple[float, int]] = {}
+
+    def admit(self, key: Hashable) -> int | None:
+        """None when the event is held back; otherwise how many were held back since the last one let through."""
+        now = self.clock()
+        opened, held_back = self._windows.get(key, (-math.inf, 0))
+        if now - opened < self.interval_s:
+            self._windows[key] = (opened, held_back + 1)
+            return None
+        self._windows[key] = (now, 0)
+        return held_back
+
+
+validation_refusals = Throttle(VALIDATION_WARNING_INTERVAL_S)
+
+
+async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Warn of a request refused by validation, at most once per route each interval."""
+    route = request.scope.get("route")
+    held_back = validation_refusals.admit((request.method, getattr(route, "path", request.url.path)))
+    if held_back is not None:
+        reason = _validation_reason(exc)
+        logger.bind(**request_context(request), status_code=422, reason=reason, held_back=held_back).warning(
+            f"Request refused by validation: {reason}"
+        )
+    return await request_validation_exception_handler(request, exc)
+
+
+def _validation_reason(exc: RequestValidationError) -> str:
+    errors = exc.errors()
+    if not errors:
+        return "invalid request"
+    first = errors[0]
+    reason = f"{'.'.join(str(part) for part in first.get('loc', ()))}: {first.get('msg', '')}"
+    return f"{reason} (+{len(errors) - 1} more)" if len(errors) > 1 else reason
+
+
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Log unhandled exceptions with request context."""
-    request_id = getattr(request.state, "request_id", None)
-    user_id = getattr(request.state, "user_id", None)
-
-    logger.bind(
-        request_id=request_id,
-        user_id=user_id,
-        method=request.method,
-        path=request.url.path,
-    ).exception(f"Unhandled exception: {exc}")
-
-    await log_error(
-        f"Unhandled 500: {exc}",
-        method=request.method,
-        path=request.url.path,
-        request_id=request_id,
-        user_id=user_id,
-    )
-
+    context = request_context(request)
+    logger.bind(**context).exception(f"Unhandled exception: {exc}")
+    await log_error(f"Unhandled 500: {exc}", **context)
     return JSONResponse(status_code=500, content={"detail": "Internal server error"})

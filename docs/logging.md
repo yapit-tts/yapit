@@ -18,14 +18,18 @@ Set in `yapit/gateway/logging_config.py`:
 
 **Structured context via `logger.bind()`**: Background tasks and long-lived connections (WebSocket, TTS workers, extraction, scanners) use `logger.bind()` to attach structured fields (user_id, job_id, variant_hash, etc.) to `.record.extra`. These fields are queryable with jq in the JSON logs.
 
-**Unhandled exceptions**: Caught by FastAPI exception handler, logged with structured fields (request_id, user_id, method, path).
+**Refused and failed requests** (`yapit/gateway/logging_config.py`) carry who asked for what: `request_id`, `method`, `path`, and `user_id` (an `anon-` id for a guest) once authentication ran.
+- `API error: …`: an `APIError` (404, 402, 422 from the gateway's own checks…), with `status_code`. WARNING below 500, ERROR with traceback from 500.
+- `Request refused by validation: …`: a request FastAPI's validation refused (422), with `reason` (the first error's location and message). At most one WARNING per method and route each `VALIDATION_WARNING_INTERVAL_S`; `held_back` counts the refusals on that route since the last warning, so a polling loop leaves one line a minute.
+- `Unhandled exception: …`: anything else, ERROR with traceback, and an `error` metrics event.
 
 ## Structured Fields by Component
 
 | Component | Fields in `.record.extra` |
 |-----------|--------------------------|
 | HTTP requests | `request_id` (auto via middleware) |
-| Unhandled exceptions | `request_id`, `user_id`, `method`, `path` |
+| API errors, unhandled exceptions | `request_id`, `user_id`, `method`, `path`, `status_code` (API errors) |
+| Validation refusals (422) | `request_id`, `user_id`, `method`, `path`, `status_code`, `reason`, `held_back` |
 | TTS worker (`tts_loop`) | `job_id`, `user_id`, `model_slug`, `voice_slug`, `variant_hash`, `worker_id` |
 | Result consumer | `variant_hash`, `user_id`, `model_slug`, `voice_slug`, `job_id`, `worker_id` |
 | WebSocket (`ws.py`) | `user_id`, `document_id` |
