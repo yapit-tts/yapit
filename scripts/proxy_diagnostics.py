@@ -5,8 +5,8 @@
 """Proxy diagnostics — Traefik summary from prod container logs.
 
 SSHes into the VPS, streams the Traefik container's log for the window, and
-outputs a compact diagnostic summary. Times are UTC. Designed for the daily report agent (--plain by default)
-but also useful for ad-hoc debugging.
+outputs a compact diagnostic summary. Times are UTC. Designed for the health
+report (--plain by default) but also useful for ad-hoc debugging.
 
 Requires VPS_HOST in .env and SSH access (Tailscale).
 
@@ -21,7 +21,6 @@ import json
 import os
 import subprocess
 import sys
-import threading
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
@@ -30,44 +29,35 @@ from pathlib import Path
 import tyro
 from dotenv import load_dotenv
 
+FETCH_DEADLINE_S = 600
+
 
 @dataclass
 class Args:
     hours: int = 24
     """Time window (hours back from now)."""
-    timeout: int = 600
-    """Seconds the log fetch may take before it is abandoned."""
     plain: bool = True
     """Plain output for LLM consumption (default). Use --no-plain for human-friendly."""
 
 
-def traefik_log(host: str, hours: int, timeout_s: int) -> Iterator[str]:
-    """Stream Traefik's log over compressed ssh; a week of access logs is too big to wait for whole."""
-    proc = subprocess.Popen(
-        ["ssh", "-C", host, f"docker logs traefik --since {hours}h 2>&1"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
-    timed_out = threading.Event()
-
-    def expire() -> None:
-        timed_out.set()
-        proc.kill()
-
-    deadline = threading.Timer(timeout_s, expire)
-    deadline.start()
+def stream_lines(cmd: list[str]) -> Iterator[str]:
+    """Yield the command's output as it arrives; raise when it timed out (timeout(1)'s 124) or failed."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         assert proc.stdout is not None
         yield from proc.stdout
     finally:
-        deadline.cancel()
-        proc.kill()
-        proc.wait()
-    if timed_out.is_set():
-        raise TimeoutError(f"fetching {hours}h of Traefik log passed its {timeout_s}s deadline")
-    if proc.returncode != 0 and proc.stderr is not None:
-        print(f"SSH error: {proc.stderr.read().strip()}", file=sys.stderr)
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+    if proc.returncode == 124:
+        raise TimeoutError(f"passed its deadline: {' '.join(cmd)}")
+    if proc.returncode != 0:
+        err = proc.stderr.read().strip() if proc.stderr else ""
+        raise RuntimeError(f"exited {proc.returncode}, so the log is incomplete: {err}")
 
 
 def _when(iso: str) -> str:
@@ -180,10 +170,12 @@ def main(args: Args) -> None:
         print(f"\nProxy Diagnostics — last {window}")
     print()
 
+    # A week of access logs is too big to wait for whole, so it streams compressed.
+    fetch = ["timeout", str(FETCH_DEADLINE_S), "ssh", "-C", host, f"docker logs traefik --since {args.hours}h 2>&1"]
     try:
-        print_traefik(parse_traefik(traefik_log(host, args.hours, args.timeout)), args.plain)
-    except TimeoutError as e:
-        print(f"  Traefik: {e}")
+        print_traefik(parse_traefik(stream_lines(fetch)), args.plain)
+    except (TimeoutError, RuntimeError) as e:
+        print(f"  Traefik log fetch failed, nothing above covers the window: {e}")
         sys.exit(1)
 
 
