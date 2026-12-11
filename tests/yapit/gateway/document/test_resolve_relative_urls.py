@@ -54,7 +54,7 @@ def test_same_page_anchor_keeps_title():
         "$J[k](T) + ![a](b)$",
         "$$\nf[x](y)\n$$",
         "$$\nJ[k](T)\n\n= g[x](y)\n$$",
-        "$$f[x](y)$$",
+        "$a\\$[x](y)$",
     ],
 )
 def test_tex_holding_link_syntax_comes_through_unchanged(tex):
@@ -68,5 +68,15 @@ def test_link_holding_tex_resolves():
     assert resolve_relative_urls("[$x$](/l)", BASE) == "[$x$](https://x.com/l)"
 
 
-def test_escaped_dollar_opens_no_tex():
-    assert resolve_relative_urls(r"\$5 [a](/l) \$6", BASE) == r"\$5 [a](https://x.com/l) \$6"
+@pytest.mark.parametrize(
+    "around",
+    [
+        r"\$5 {link} \$6",
+        "costs $5\n\n{link}\n\nand $6",
+        "Set `$HOME` per {link}, then `$PATH`.",
+        "```\n$ cd a\n\n$ ls\n```\n{link} $x",
+    ],
+)
+def test_dollar_outside_tex_opens_none(around):
+    out = resolve_relative_urls(around.format(link="[a](/l)"), BASE)
+    assert out == around.format(link="[a](https://x.com/l)")

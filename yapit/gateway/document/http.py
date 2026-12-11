@@ -26,11 +26,20 @@ def sniff_content_type(content: bytes) -> str | None:
 
 
 # [text](destination "title"), the title in any CommonMark form: "…", '…' or (…)
-_LINK = r"""\[([^\]]*)\]\(((?:\\.|[^()\\]|\([^()]*\))+?)(\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)"""
+_LINK = (
+    r"""\[(?P<text>[^\]]*)\]\((?P<url>(?:\\.|[^()\\]|\([^()]*\))+?)(?P<title>\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)"""
+)
 
-# What the parser's dollarmath reads as TeX: $$display$$, or $inline$ within one paragraph.
-# An escape is consumed whole, so \$ opens nothing.
-_TEX = r"""\\.|\$\$(?s:.+?)\$\$|\$(?:\\.|[^$\\\n]|\n(?![ \t]*\n))+?\$"""
+# What the markdown parser keeps verbatim, so a link inside it is no link: an escape (so \$ opens
+# nothing), fenced code, a code span, and TeX as dollarmath reads it, $$display$$ or $inline$ within
+# one paragraph.
+_VERBATIM = (
+    r"""\\."""
+    r"""|(?ms:^ {0,3}(?P<fence>`{3,}|~{3,}).*?^ {0,3}(?P=fence))"""
+    r"""|(?P<ticks>`+)(?:[^\n]|\n(?![ \t]*\n))+?(?<!`)(?P=ticks)(?!`)"""
+    r"""|\$\$(?s:.+?)\$\$"""
+    r"""|\$(?:\\.|[^$\\\n]|\n(?![ \t]*\n))+?\$"""
+)
 
 
 def resolve_relative_urls(markdown: str, base_url: str) -> str:
@@ -49,10 +58,10 @@ def resolve_relative_urls(markdown: str, base_url: str) -> str:
     base_normalized = base_without_fragment.rstrip("/")
 
     def resolve(match: re.Match) -> str:
-        if match.group("tex"):
-            return match.group("tex")
+        if match.group("verbatim"):
+            return match.group("verbatim")
         is_image = bool(match.group("bang"))
-        text, url, title = match.group(3), match.group(4).strip(), match.group(5) or ""
+        text, url, title = match.group("text"), match.group("url").strip(), match.group("title") or ""
         url_encoded = url.replace(" ", "%20")
 
         if url.startswith(("#", "data:")):
@@ -82,7 +91,7 @@ def resolve_relative_urls(markdown: str, base_url: str) -> str:
         prefix = "!" if is_image else ""
         return f"{prefix}[{text}]({resolved}{title})"
 
-    markdown = re.sub(f"(?P<tex>{_TEX})|(?P<bang>!)?{_LINK}", resolve, markdown)
+    markdown = re.sub(f"(?P<verbatim>{_VERBATIM})|(?P<bang>!)?{_LINK}", resolve, markdown)
 
     # HTML <img> tags → markdown image syntax (our parser handles ![alt](url) but not <img>)
     def img_to_markdown(match: re.Match) -> str:
