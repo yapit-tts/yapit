@@ -11,7 +11,7 @@ Dependabot (`.github/dependabot.yml`) keeps one PR open for the newest defuddle 
 
 What the check can't decide is whether each changed page is better or worse. Read the diffs against the upstream changes the comment links, then merge. To bump by hand, change the version in `package.json`, run `npm install --package-lock-only` in `docker/defuddle`, and run the script locally (`node scripts/defuddle-bump-check.mjs <old> <new>`) or push the branch as a PR.
 
-The A/B covers the static path only. The Playwright path calls `new Defuddle(document, { url, markdown: true }).parseAsync()` on the browser bundle (`dist/index.full.js`), so a release that changes that API needs `app.js` checked by hand.
+The A/B covers the static path only. The Playwright path calls `new Defuddle(document, { url }).parseAsync()` on the browser bundle (`dist/index.full.js`), and `markdown.js` loads three modules from inside the package (its turndown, `dist/markdown.js`, `dist/utils/linkedom-compat.js`), so a release that changes either needs `app.js` and `markdown.js` checked by hand: `make test-extraction` fails where one of them moved.
 
 Playwright pins the Chromium build that ships in the production image (`npx playwright install`), so its version *is* our browser-security posture — bump it whenever Chromium majors move, not just when a Playwright feature is wanted. `browsers.json` in the Playwright tag says which Chromium a release carries:
 

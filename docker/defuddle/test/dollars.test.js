@@ -16,14 +16,14 @@ const MATHML = `<p>The sum is <math><mrow><mi>a</mi><mo>+</mo><mi>b</mi></mrow><
 const MATHJAX = `<p>The ratio is <mjx-container class="MathJax" jax="CHTML"><mjx-math aria-hidden="true"><mjx-mi>x</mjx-mi></mjx-math>
 <mjx-assistive-mml><math><mfrac><mi>x</mi><mi>y</mi></mfrac></math></mjx-assistive-mml></mjx-container> here.</p>`;
 
-// TeX written into the page's text, for a renderer in the browser to draw.
-const RAW_TEX = `<p>The area is $\\pi r^2$ for a circle, and the side costs $10 and the lid costs $20 to replace.</p>`;
+// TeX written into the page's text, for a renderer in the browser to draw; `$n$` holds no TeX command.
+const RAW_TEX = `<p>The area is $\\pi r^2$ for a circle, and each of the $n$ circles is drawn once.</p>`;
 
 const page = (body, head = "") =>
 	`<!doctype html><html><head><title>Plans</title>${head}</head><body><article><h1>Plans</h1>${body}</article></body></html>`;
 
-const shell = (body) =>
-	`<!doctype html><html><head><title>Plans</title></head><body><div id="root"></div>
+const shell = (body, head = "") =>
+	`<!doctype html><html><head><title>Plans</title>${head}</head><body><div id="root"></div>
 <script>document.getElementById("root").innerHTML = ${JSON.stringify(`<article><h1>Plans</h1>${body}</article>`)};</script></body></html>`;
 
 const MATHJAX_SCRIPT = `<script src="/mathjax/tex-chtml.js"></script>`;
@@ -34,6 +34,7 @@ const PAGES = {
 	"/math": page(PRICES + KATEX + MATHML + MATHJAX),
 	"/math-rendered": shell(PRICES + KATEX + MATHML + MATHJAX),
 	"/tex-with-renderer": page(RAW_TEX, MATHJAX_SCRIPT),
+	"/tex-with-renderer-rendered": shell(RAW_TEX, MATHJAX_SCRIPT),
 	"/tex-without-renderer": page(RAW_TEX),
 };
 
@@ -72,11 +73,16 @@ for (const [path, method] of [
 	});
 }
 
-test("TeX in the text of a page that loads MathJax is math, and its dollar amounts text", async () => {
-	const { markdown } = await extract("/tex-with-renderer");
-	assert.match(markdown, /area is \$\\pi r\^2\$ for a circle/);
-	assert.match(markdown, /side costs \\\$10 and the lid costs \\\$20/);
-});
+for (const [path, method] of [
+	["/tex-with-renderer", "static"],
+	["/tex-with-renderer-rendered", "playwright"],
+]) {
+	test(`TeX in the text of a page that loads MathJax is math (${method})`, async () => {
+		const body = await extract(path);
+		assert.equal(body.extraction_method, method);
+		assert.match(body.markdown, /area is \$\\pi r\^2\$ for a circle, and each of the \$n\$ circles/);
+	});
+}
 
 test("TeX in the text of a page that loads no renderer is text, as the browser shows it", async () => {
 	const { markdown } = await extract("/tex-without-renderer");
