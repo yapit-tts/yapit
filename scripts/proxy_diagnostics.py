@@ -4,8 +4,8 @@
 # ///
 """Proxy diagnostics — Traefik summary from prod container logs.
 
-SSHes into the VPS, pulls recent container logs, and outputs a compact
-diagnostic summary. Designed for the daily report agent (--plain by default)
+SSHes into the VPS, streams the Traefik container's log for the window, and
+outputs a compact diagnostic summary. Times are UTC. Designed for the daily report agent (--plain by default)
 but also useful for ad-hoc debugging.
 
 Requires VPS_HOST in .env and SSH access (Tailscale).
@@ -21,7 +21,9 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from collections import defaultdict
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,40 +35,54 @@ from dotenv import load_dotenv
 class Args:
     hours: int = 24
     """Time window (hours back from now)."""
+    timeout: int = 600
+    """Seconds the log fetch may take before it is abandoned."""
     plain: bool = True
     """Plain output for LLM consumption (default). Use --no-plain for human-friendly."""
 
 
-def ssh_cmd(host: str, cmd: str) -> str:
-    result = subprocess.run(
-        ["ssh", host, cmd],
-        capture_output=True,
+def traefik_log(host: str, hours: int, timeout_s: int) -> Iterator[str]:
+    """Stream Traefik's log over compressed ssh; a week of access logs is too big to wait for whole."""
+    proc = subprocess.Popen(
+        ["ssh", "-C", host, f"docker logs traefik --since {hours}h 2>&1"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        timeout=30,
-        check=False,
     )
-    if result.returncode != 0:
-        print(f"SSH error: {result.stderr.strip()}", file=sys.stderr)
-    return result.stdout
+    timed_out = threading.Event()
+
+    def expire() -> None:
+        timed_out.set()
+        proc.kill()
+
+    deadline = threading.Timer(timeout_s, expire)
+    deadline.start()
+    try:
+        assert proc.stdout is not None
+        yield from proc.stdout
+    finally:
+        deadline.cancel()
+        proc.kill()
+        proc.wait()
+    if timed_out.is_set():
+        raise TimeoutError(f"fetching {hours}h of Traefik log passed its {timeout_s}s deadline")
+    if proc.returncode != 0 and proc.stderr is not None:
+        print(f"SSH error: {proc.stderr.read().strip()}", file=sys.stderr)
 
 
 def _when(iso: str) -> str:
-    """RFC3339 timestamp → 'MM-DD HH:MM' UTC, enough to line an entry up with gateway.jsonl."""
-    return iso[5:16].replace("T", " ")
+    """RFC3339 timestamp → 'YYYY-MM-DD HH:MM UTC', enough to line an entry up with gateway.jsonl."""
+    return f"{iso[:10]} {iso[11:16]} UTC"
 
 
-def parse_traefik(host: str, hours: int) -> dict:
-    raw = ssh_cmd(host, f"docker logs traefik --since {hours}h 2>&1")
-    if not raw.strip():
-        return {"error": "no output from Traefik container"}
-
+def parse_traefik(lines: Iterable[str]) -> dict:
     total = 0
     status_counts: dict[int, int] = defaultdict(int)
     by_service: dict[str, list[float]] = defaultdict(list)
     slow: list[tuple[float, int, str, str, str, str]] = []
     errors_5xx: list[tuple[int, str, str, float, str]] = []
 
-    for line in raw.splitlines():
+    for line in lines:
         try:
             r = json.loads(line)
         except (json.JSONDecodeError, ValueError):
@@ -140,10 +156,10 @@ def print_traefik(data: dict, plain: bool) -> None:
         )
 
     for status, method, path, ms, when in data["errors_5xx"]:
-        print(f"  5xx: {when}Z {status} {method} {path} ({ms:.0f}ms)")
+        print(f"  5xx: {when} {status} {method} {path} ({ms:.0f}ms)")
 
     for ms, status, method, path, svc, when in data["slow_requests"]:
-        print(f"  slow: {when}Z {ms:.0f}ms {status} {method} {path} [{svc}]")
+        print(f"  slow: {when} {ms:.0f}ms {status} {method} {path} [{svc}]")
 
     print()
 
@@ -164,7 +180,11 @@ def main(args: Args) -> None:
         print(f"\nProxy Diagnostics — last {window}")
     print()
 
-    print_traefik(parse_traefik(host, args.hours), args.plain)
+    try:
+        print_traefik(parse_traefik(traefik_log(host, args.hours, args.timeout)), args.plain)
+    except TimeoutError as e:
+        print(f"  Traefik: {e}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":
