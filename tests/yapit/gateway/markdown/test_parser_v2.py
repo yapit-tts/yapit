@@ -17,6 +17,7 @@ from yapit.gateway.markdown.models import (
     ImageBlock,
     ListBlock,
     MathBlock,
+    ParagraphBlock,
 )
 
 from .conftest import ast_contains, ast_text
@@ -626,6 +627,28 @@ class TestBasicBlockTypes:
     def test_image_alt_that_starts_like_a_placeholder_has_audio(self, alt):
         doc = transform(parse_markdown(f"![{alt}](fig.png)"))
         assert doc.get_audio_blocks() == [alt]
+
+    @pytest.mark.parametrize(
+        "caption",
+        ["", "<yap-cap>A cute cat</yap-cap>"],
+    )
+    def test_link_wrapped_image_is_the_bare_image_block(self, caption):
+        bare = transform(parse_markdown(f"![A cute cat](cat.png?w=50){caption}"))
+        doc = transform(parse_markdown(f"[![A cute cat](cat.png?w=50)](https://example.com/cat){caption}"))
+        assert isinstance(doc.blocks[0], ImageBlock)
+        assert doc.blocks[0] == bare.blocks[0]
+
+    @pytest.mark.parametrize(
+        "md",
+        [
+            "[![A cute cat](cat.png) and a dog](https://example.com/cat)",
+            "[![A cute cat](cat.png)](https://example.com/cat) and a dog",
+        ],
+    )
+    def test_link_holding_an_image_and_text_stays_a_paragraph(self, md):
+        doc = transform(parse_markdown(md))
+        assert isinstance(doc.blocks[0], ParagraphBlock)
+        assert ast_contains(doc.blocks[0].ast, "inline_image")
 
     def test_inline_image_with_placeholder_alt_is_silent(self):
         """A linked video thumbnail above its title reads only the title."""
