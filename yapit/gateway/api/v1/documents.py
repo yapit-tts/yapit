@@ -54,7 +54,7 @@ from yapit.gateway.deps import (
 from yapit.gateway.document.batch import BatchJobInfo, BatchJobStatus, get_batch_job, save_batch_job, submit_batch_job
 from yapit.gateway.document.batch_poller import create_document_from_batch
 from yapit.gateway.document.defuddle_client import extract_html, extract_page, fetch_link
-from yapit.gateway.document.http import resolve_relative_urls, sniff_content_type
+from yapit.gateway.document.http import resolve_relative_urls
 from yapit.gateway.document.orchestration import (
     check_extraction_cache,
     process_pages_to_document,
@@ -136,8 +136,6 @@ async def _fetch_arxiv_html(arxiv_id: str, max_size: int) -> tuple[str, str] | N
     """
     try:
         fetched = await fetch_link(f"https://arxiv.org/html/{arxiv_id}", max_size)
-        if _get_endpoint_type_from_content_type(fetched.content_type) != "website":
-            return None
         markdown, _, method = await extract_page(fetched.content, fetched.site)
     except HTTPException as e:
         logger.info(f"arXiv HTML for {arxiv_id} not extracted: {e.detail}")
@@ -585,6 +583,8 @@ async def prepare_document_upload(
 
     content_type = file.content_type or "application/octet-stream"
     if content_type in ("application/octet-stream", "application/zip"):
+        from yapit.gateway.document.http import sniff_content_type
+
         content_type = sniff_content_type(content) or content_type
     if content_type == "application/octet-stream" and file.filename and file.filename.lower().endswith(".epub"):
         logger.warning("EPUB detected by extension only (sniffing failed), filename={name}", name=file.filename)
@@ -689,10 +689,11 @@ async def create_website_document(
     t0 = time.monotonic()
     if site := cached_doc.site_response:
         url = site.url
-        markdown, defuddle_title, method = await extract_page(cached_doc.content, site)
+        markdown, defuddle_title, defuddle_method = await extract_page(cached_doc.content, site)
     else:
         url = cached_doc.metadata.url
-        markdown, defuddle_title, method = await extract_html(cached_doc.content.decode("utf-8", errors="ignore"), url)
+        html = cached_doc.content.decode("utf-8", errors="ignore")
+        markdown, defuddle_title, defuddle_method = await extract_html(html, url)
     markdown = readable_markdown(markdown, url)
 
     processed = await asyncio.get_running_loop().run_in_executor(
@@ -705,7 +706,7 @@ async def create_website_document(
     duration_ms = int((time.monotonic() - t0) * 1000)
     await log_event(
         "document_extraction_complete",
-        processor_slug=f"defuddle:{method}",
+        processor_slug=f"defuddle:{defuddle_method}",
         duration_ms=duration_ms,
         user_id=user.id,
         data={"content_type": "text/html", "chars": len(markdown), "images": 0, "pages": 1},
