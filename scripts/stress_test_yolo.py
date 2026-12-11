@@ -123,9 +123,6 @@ async def upload_and_process(
 
         accepted = resp.json()
         extraction_id = accepted["extraction_id"]
-        content_hash = accepted["content_hash"]
-        processor_slug = "gemini" if ai_transform else "markitdown"
-        all_pages = list(range(total_pages))
         create_ms = (time.time() - process_start) * 1000
         console.print(f"  [dim]Doc {doc_idx}: extraction accepted in {create_ms:.0f}ms (id={extraction_id[:8]})[/dim]")
 
@@ -140,12 +137,7 @@ async def upload_and_process(
                 resp = await client.post(
                     f"{base_url}/api/v1/documents/extraction/status",
                     headers=json_auth,
-                    json={
-                        "extraction_id": extraction_id,
-                        "content_hash": content_hash,
-                        "processor_slug": processor_slug,
-                        "pages": all_pages,
-                    },
+                    json={"extraction_id": extraction_id},
                 )
                 resp.raise_for_status()
             except Exception as e:

@@ -36,6 +36,9 @@ MAX_STORAGE_PAID: Final[int] = 500 * 1024 * 1024  # 500MB
 
 MAX_EXTRACTION_PROMPT_LENGTH: Final[int] = 50_000
 
+# The most pages a PDF processor extracts, and so the longest page range a document request can name
+MAX_DOCUMENT_PAGES: Final[int] = 10_000
+
 # Document metadata field widths
 MAX_DOCUMENT_TITLE_LENGTH: Final[int] = 500
 MAX_DOCUMENT_FILE_NAME_LENGTH: Final[int] = 255

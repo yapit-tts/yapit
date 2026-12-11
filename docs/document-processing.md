@@ -39,7 +39,7 @@ This allows showing page count, title, cached AI pages before committing. Text/m
 
 ### Async Extraction
 
-Document creation returns **202 Accepted**. Extraction runs in a background task keyed by `extraction_id`, result delivered via polling. Cancellable via `POST /v1/documents/extraction/cancel`.
+Document creation returns **202 Accepted**. Extraction runs in a background task keyed by `extraction_id`, result delivered via polling. The status poll (`POST /v1/documents/extraction/status`) sends `extraction_id` alone: on accepting the extraction the gateway keeps what the poll needs (content hash, requested pages, AI or not, prompt hash) under that id, and an id it doesn't know is a 404. The frontend stops polling on a 4xx other than 408 or 429 and shows the error; anything else is retried. Cancellable via `POST /v1/documents/extraction/cancel`.
 
 ### Batch Mode
 

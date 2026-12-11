@@ -11,6 +11,7 @@ from google.genai import types
 from loguru import logger
 from redis.asyncio import Redis
 
+from yapit.contracts import MAX_DOCUMENT_PAGES
 from yapit.gateway.backoff import (
     API_BASE_DELAY_S,
     API_MAX_DELAY_S,
@@ -64,7 +65,7 @@ def create_gemini_config(
                 "image/tiff",
             }
         ),
-        max_pages=10000,
+        max_pages=MAX_DOCUMENT_PAGES,
         max_file_size=100 * 1024 * 1024,
         is_paid=True,
         output_token_multiplier=6,

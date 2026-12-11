@@ -164,6 +164,7 @@ sequenceDiagram
 
     Browser->>Gateway: POST /document {hash, ai_transform=true}
     activate Gateway
+    Note over Gateway: Keep content hash, pages,<br/>AI or not, prompt hash under extraction_id
     Gateway-->>Browser: 202 Accepted {extraction_id}
 
     par Per-page (asyncio.as_completed)
@@ -176,7 +177,7 @@ sequenceDiagram
     deactivate Gateway
 
     loop Poll until complete
-        Browser->>Gateway: POST /extraction/status
+        Browser->>Gateway: POST /extraction/status {extraction_id}
         alt Still processing
             Gateway-->>Browser: {completed: [0,1,3], status: "processing"}
         else All pages done

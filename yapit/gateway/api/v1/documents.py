@@ -25,6 +25,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from yapit.contracts import (
     MAX_CONCURRENT_EXTRACTIONS,
+    MAX_DOCUMENT_PAGES,
     MAX_DOCUMENT_TITLE_LENGTH,
     MAX_DOCUMENT_URL_LENGTH,
     MAX_EXTRACTION_PROMPT_LENGTH,
@@ -300,7 +301,7 @@ class DocumentCreateRequest(BasePreparedDocumentCreateRequest):
             to the user's stored preference, then the server default. Requires ai_transform=true.
     """
 
-    pages: list[int] | None = Field(None, max_length=1500)
+    pages: list[int] | None = Field(None, max_length=MAX_DOCUMENT_PAGES)
     ai_transform: bool = False
     batch_mode: bool = False
     extraction_prompt: str | None = Field(None, max_length=MAX_EXTRACTION_PROMPT_LENGTH)
@@ -322,9 +323,7 @@ class ExtractionAcceptedResponse(BaseModel):
     """Response when extraction is accepted for background processing."""
 
     extraction_id: str
-    content_hash: str
     total_pages: int
-    prompt_hash: str | None = None
 
 
 class BatchSubmittedResponse(BaseModel):
@@ -358,11 +357,21 @@ class BatchStatusResponse(BaseModel):
 
 
 class ExtractionStatusRequest(BaseModel):
-    extraction_id: str | None = None
+    extraction_id: str
+
+
+class AcceptedExtraction(BaseModel):
+    """What a status poll needs to know about an extraction, kept from when it was accepted."""
+
     content_hash: str
+    total_pages: int
+    pages: list[int] | None
     ai_transform: bool
-    pages: list[int] = Field(max_length=1500)
-    prompt_hash: str | None = None
+    prompt_hash: str | None
+
+    @property
+    def requested_pages(self) -> list[int]:
+        return self.pages or list(range(self.total_pages))
 
 
 @router.post("/extraction/status", response_model=ExtractionStatusResponse)
@@ -375,40 +384,45 @@ async def get_extraction_status(
     """Get progress of an ongoing document extraction.
 
     Checks two sources:
-    1. Per-page extraction cache (progress tracking)
-    2. Redis async extraction result (document_id or error when done)
+    1. Redis async extraction result (document_id or error when done)
+    2. Per-page extraction cache (progress tracking)
     """
-    raw_result = None
-    if req.extraction_id:
-        raw_result = await redis.get(_async_extraction_key(req.extraction_id))
+    raw_accepted, raw_result = await redis.mget(
+        _accepted_extraction_key(req.extraction_id), _async_extraction_key(req.extraction_id)
+    )
+    if raw_accepted is None:
+        raise ResourceNotFoundError("Extraction", req.extraction_id)
+    accepted = AcceptedExtraction.model_validate_json(raw_accepted)
+    requested = accepted.requested_pages
+
     if raw_result:
         result = json.loads(raw_result)
         if "error" in result:
             return ExtractionStatusResponse(
-                total_pages=len(req.pages),
+                total_pages=len(requested),
                 completed_pages=[],
                 status="complete",
                 error=result["error"],
             )
         return ExtractionStatusResponse(
-            total_pages=len(req.pages),
-            completed_pages=list(range(len(req.pages))),
+            total_pages=len(requested),
+            completed_pages=list(range(len(requested))),
             status="complete",
             document_id=result["document_id"],
             failed_pages=result.get("failed_pages", []),
         )
 
     # Check per-page extraction cache for progress (only AI extraction is cached)
-    config = ai_extractor_config if (req.ai_transform and ai_extractor_config) else None
+    config = ai_extractor_config if (accepted.ai_transform and ai_extractor_config) else None
     if not config or not config.extraction_cache_prefix:
-        return ExtractionStatusResponse(total_pages=len(req.pages), completed_pages=[], status="processing")
+        return ExtractionStatusResponse(total_pages=len(requested), completed_pages=[], status="processing")
 
-    keys = [config.extraction_cache_key(req.content_hash, idx, req.prompt_hash) for idx in req.pages]
+    keys = [config.extraction_cache_key(accepted.content_hash, idx, accepted.prompt_hash) for idx in requested]
     cached_keys = await extraction_cache.batch_exists(keys)
-    completed = [idx for idx, key in zip(req.pages, keys) if key in cached_keys]
+    completed = [idx for idx, key in zip(requested, keys) if key in cached_keys]
 
     return ExtractionStatusResponse(
-        total_pages=len(req.pages),
+        total_pages=len(requested),
         completed_pages=completed,
         status="processing",
     )
@@ -970,6 +984,8 @@ async def _prepare_and_submit_batch(
 
 
 ASYNC_EXTRACTION_RESULT_TTL = 3600
+# Outlives the longest extraction plus its result's TTL.
+ACCEPTED_EXTRACTION_TTL = 24 * 3600
 AI_OUT_OF_CREDIT_MESSAGE = (
     "AI Transform is unavailable right now. Turn it off to import the document without it, or try again later."
 )
@@ -977,6 +993,10 @@ AI_OUT_OF_CREDIT_MESSAGE = (
 
 def _async_extraction_key(extraction_id: str) -> str:
     return f"async_extraction:{extraction_id}"
+
+
+def _accepted_extraction_key(extraction_id: str) -> str:
+    return f"accepted_extraction:{extraction_id}"
 
 
 async def _run_extraction(
@@ -1350,6 +1370,17 @@ async def create_document(
     arxiv_id = _detect_arxiv_id(cached_doc.fetch_url) if cached_doc.fetch_url else None
 
     extraction_id = str(uuid4())
+    await redis.set(
+        _accepted_extraction_key(extraction_id),
+        AcceptedExtraction(
+            content_hash=content_hash,
+            total_pages=cached_doc.metadata.total_pages,
+            pages=sorted(set(req.pages)) if req.pages else None,
+            ai_transform=req.ai_transform,
+            prompt_hash=_hash_prompt(extraction_prompt) if extraction_prompt else None,
+        ).model_dump_json(),
+        ex=ACCEPTED_EXTRACTION_TTL,
+    )
 
     task = asyncio.create_task(
         _run_extraction(
@@ -1385,9 +1416,7 @@ async def create_document(
 
     return ExtractionAcceptedResponse(
         extraction_id=extraction_id,
-        content_hash=content_hash,
         total_pages=cached_doc.metadata.total_pages,
-        prompt_hash=_hash_prompt(extraction_prompt) if extraction_prompt else None,
     )
 
 

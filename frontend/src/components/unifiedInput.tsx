@@ -16,6 +16,8 @@ const URL_REGEX = /^https?:\/\/[^\s.]+\.[^\s]{2,}/i;
 const AI_TRANSFORM_STORAGE_KEY = "yapit-ai-transform-enabled";
 
 const MAX_FILE_SIZE_MB = 100;
+// Request Timeout and Too Many Requests ask for the same request again later.
+const RETRYABLE_STATUSES = new Set([408, 429]);
 const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
 
 interface DocumentMetadata {
@@ -47,9 +49,6 @@ interface ExtractionStatusResponse {
 
 interface ExtractionAcceptedResponse {
   extraction_id: string;
-  content_hash: string;
-  total_pages: number;
-  prompt_hash: string | null;
 }
 
 interface DocumentCreateResponse {
@@ -272,7 +271,6 @@ export function UnifiedInput() {
 
       // Async extraction — poll for completion
       const accepted = response.data as ExtractionAcceptedResponse;
-      const requestedPages = pages ?? Array.from({ length: data.metadata.total_pages }, (_, i) => i);
       extractionIdRef.current = accepted.extraction_id;
 
       const FAST_POLL_MS = 300;
@@ -284,10 +282,6 @@ export function UnifiedInput() {
         try {
           const statusResponse = await api.post<ExtractionStatusResponse>("/v1/documents/extraction/status", {
             extraction_id: accepted.extraction_id,
-            content_hash: accepted.content_hash,
-            ai_transform: useAiTransform,
-            pages: requestedPages,
-            prompt_hash: accepted.prompt_hash,
           });
           const statusData = statusResponse.data;
           setCompletedPages(statusData.completed_pages);
@@ -312,6 +306,14 @@ export function UnifiedInput() {
             return;
           }
         } catch (err) {
+          const status = err instanceof AxiosError ? err.response?.status : undefined;
+          if (status !== undefined && status >= 400 && status < 500 && !RETRYABLE_STATUSES.has(status)) {
+            extractionIdRef.current = null;
+            setIsCreating(false);
+            setCompletedPages([]);
+            handleCreateError(err);
+            return;
+          }
           console.warn("Extraction status poll failed:", err);
         }
 
