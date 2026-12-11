@@ -10,6 +10,7 @@ cancelled and replaced writes only to that job's keys.
 """
 
 import asyncio
+import json
 import time
 import uuid
 from dataclasses import dataclass
@@ -34,6 +35,7 @@ from yapit.contracts import (
     TTS_JOBS,
     TTS_SKIPPED,
     TTS_SUBSCRIBERS,
+    SynthesisJob,
     get_pubsub_channel,
     get_queue_name,
 )
@@ -45,7 +47,14 @@ from yapit.gateway.deps import get_model, get_voice
 from yapit.gateway.domain_models import BlockVariant, Document, readable_by
 from yapit.gateway.exceptions import ResourceNotFoundError
 from yapit.gateway.metrics import log_error
-from yapit.gateway.synthesis import INFLIGHT_TTL_S, CachedResult, ErrorResult, QueuedResult, request_synthesis
+from yapit.gateway.synthesis import (
+    INFLIGHT_TTL_S,
+    CachedResult,
+    ErrorResult,
+    QueuedResult,
+    record_evicted,
+    request_synthesis,
+)
 
 SLICE_SIZE = 16
 STATE_TTL_S = 24 * 3600
@@ -422,14 +431,15 @@ redis.call('SREM', KEYS[5], ARGV[2])
 if ARGV[1] == '' then return 0 end
 if redis.call('SCARD', KEYS[4]) > 0 or redis.call('SCARD', KEYS[5]) > 0 then return 0 end
 if redis.call('ZREM', KEYS[1], ARGV[1]) == 0 then return 0 end
+local wrapper = redis.call('HGET', KEYS[2], ARGV[1])
 redis.call('HDEL', KEYS[2], ARGV[1])
 if redis.call('GET', KEYS[3]) == ARGV[1] then redis.call('DEL', KEYS[3]) end
-return 1
+return wrapper
 """
 
 
 async def _withdraw(redis: Redis, waiter: str, model_slug: str, variant_hash: str, job_id: str) -> None:
-    await redis.eval(
+    wrapper = await redis.eval(
         _WITHDRAW,
         5,
         get_queue_name(model_slug),
@@ -440,3 +450,5 @@ async def _withdraw(redis: Redis, waiter: str, model_slug: str, variant_hash: st
         job_id,
         waiter,
     )
+    if wrapper:
+        record_evicted(SynthesisJob.model_validate_json(json.loads(wrapper)["job"]), "audio_job_cancelled")

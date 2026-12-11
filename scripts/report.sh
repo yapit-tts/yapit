@@ -215,7 +215,7 @@ Bash runs `duckdb`, `jq`, `grep`, `scripts/gateway_log.py`, `git log` and `git s
 **Metrics** (`data/metrics.duckdb`, timestamps in CET). `metrics_event` holds raw events for 30 days; `metrics_hourly` and `metrics_daily` are aggregates. Fields such as `queue_wait_ms`, `worker_latency_ms`, `worker_id`, `model_slug`, `processor_slug`, `duration_ms` and `status_code` are top-level columns; the `data` JSON column holds only the rest (`data->>'error'`).
 
 Event types:
-- `synthesis_queued` (`queue_depth`), `synthesis_complete` (`queue_wait_ms`, `worker_latency_ms`, `worker_id`), `synthesis_error`
+- `synthesis_queued` (`queue_depth`), `synthesis_complete` (`queue_wait_ms`, `worker_latency_ms`, `worker_id`), `synthesis_error`, `synthesis_evicted` (a queued job taken off the queue on purpose, never synthesized: `data.reason` `cursor_moved` or `audio_job_cancelled`)
 - `detection_queued` (`queue_depth`), `detection_complete` and `detection_error` (`queue_wait_ms`, `worker_latency_ms`, `worker_id`)
 - `job_requeued` (a visibility timeout fired; `worker_id` is the worker that held the job), `job_dlq` (`worker_id` held it last)
 - `heartbeat`: written by the metrics writer whenever its interval passes with no other write. Leave it out of activity counts.

@@ -391,6 +391,20 @@ async def test_cancel_takes_the_jobs_waiting_blocks_off_the_queue(client, kokoro
     assert (job["status"], job["cached_blocks"]) == ("cancelled", 1)
 
 
+async def test_cancel_records_each_block_it_takes_off_the_queue_as_evicted(client, kokoro, pipeline, metrics_events):
+    document_id = await create_document(client, 50)
+    await start(client, document_id, 0, 49)
+    await pipeline.feed()
+    queued = {job.block_idx for job in await pipeline.queued_jobs()}
+    assert queued
+
+    await client.delete(f"/v1/documents/{document_id}/audio-job")
+
+    evicted = [e for e in metrics_events() if e["event_type"] == "synthesis_evicted"]
+    assert {e["block_idx"] for e in evicted} == queued
+    assert {(e["document_id"], e["data"]["reason"]) for e in evicted} == {(str(document_id), "audio_job_cancelled")}
+
+
 async def billed_documents(redis) -> set[uuid.UUID]:
     entries = await redis.xrange(TTS_BILLING_STREAM)
     return {uuid.UUID(json.loads(fields[b"data"])["document_id"]) for _, fields in entries}
@@ -543,6 +557,23 @@ async def test_a_cursor_move_leaves_a_block_a_job_awaits_in_the_queue(client, ko
     assert 3 in [job.block_idx for job in await pipeline.queued_jobs()]
     await pipeline.run()
     assert (await client.get(f"/v1/documents/{document_id}/audio-job")).json()["cached_blocks"] == 10
+
+
+async def test_a_cursor_move_records_each_block_it_takes_off_the_queue_as_evicted(
+    client, kokoro, app, settings, metrics_events
+):
+    document_id = await create_document(client, 30)
+    await listen(app, settings, document_id, block_idx=3)
+    await listen(app, settings, document_id, block_idx=4)
+
+    await _handle_cursor_moved(
+        WSCursorMoved(document_id=document_id, cursor=20),
+        DEFAULT_TEST_USER,
+        app.state.redis_client,
+    )
+
+    evicted = [e for e in metrics_events() if e["event_type"] == "synthesis_evicted"]
+    assert sorted((e["block_idx"], e["data"]["reason"]) for e in evicted) == [(3, "cursor_moved"), (4, "cursor_moved")]
 
 
 async def test_a_job_whose_queued_blocks_were_lost_with_the_gateway_queues_them_again(client, kokoro, pipeline, app):

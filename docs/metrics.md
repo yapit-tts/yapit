@@ -21,6 +21,7 @@ Why this exists: Swarm deploys race the gateway (`update_config: start-first`) a
 - `synthesis_queued` — Job pushed to queue (queue_depth, queue_type)
 - `synthesis_complete` — Worker finished (queue_wait_ms, worker_id, queue_type)
 - `synthesis_error` — Synthesis failed
+- `synthesis_evicted` — A queued job taken off the queue on purpose before a worker pulled it, so it has no `synthesis_complete` (user_id, document_id, block_idx, variant_hash, `data.job_id`, `data.reason`: `cursor_moved`, playback jumped away from the blocks it had asked for; `audio_job_cancelled`, the audio job awaiting it was cancelled or replaced)
 
 ### Reliability
 - `job_requeued` — Visibility timeout fired, job re-queued (`worker_id` that held it, retry_count, `data.stuck_seconds`)
