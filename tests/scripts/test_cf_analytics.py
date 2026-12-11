@@ -45,12 +45,20 @@ DATA = {
     "hourly5xxByIP": [
         _group(1, datetimeHour="2026-12-10T14:00:00Z", clientIP="5.6.7.8", clientCountryName="US"),
         _group(2, datetimeHour="2026-12-10T14:00:00Z", clientIP="1.2.3.4", clientCountryName="DE"),
+        *(
+            _group(n, datetimeHour="2026-12-09T23:00:00Z", clientIP=f"10.0.0.{n}", clientCountryName="FR")
+            for n in (3, 6, 1, 5, 2, 4)
+        ),
     ],
     "subrequests": [
         _group(1050, requestSource="earlyHintsCache", edgeResponseStatus=504),
         _group(4, requestSource="earlyHintsCache", edgeResponseStatus=200),
     ],
-    "cacheStatus": [{"count": 150, "sum": {"edgeResponseBytes": 3072}, "dimensions": {"cacheStatus": "dynamic"}}],
+    "cacheStatus": [
+        {"count": 120, "sum": {"edgeResponseBytes": 1024}, "dimensions": {"cacheStatus": "dynamic"}},
+        {"count": 20, "sum": {"edgeResponseBytes": 1024}, "dimensions": {"cacheStatus": "hit"}},
+        {"count": 10, "sum": {"edgeResponseBytes": 512}, "dimensions": {"cacheStatus": "revalidated"}},
+    ],
     "statusCodes": [_group(147, edgeResponseStatus=200), _group(3, edgeResponseStatus=504)],
     "httpVersions": [],
     "topPaths": [],
@@ -75,12 +83,21 @@ def plain_report() -> str:
 
 def test_hourly_rows_carry_their_date_and_zone() -> None:
     report = plain_report()
-    assert "  2026-12-09 23:00 UTC\t100\t2.0 KB\n" in report
+    assert "  2026-12-09 23:00 UTC\t100\t2.0 KB\t21 5xx\n" in report
     assert "  2026-12-10 14:00 UTC\t50\t1.0 KB\t3 5xx\n" in report
 
 
 def test_5xx_per_hour_break_down_by_client() -> None:
-    assert "  2026-12-10 14:00 UTC\t3 5xx\t1.2.3.4 (DE) 2, 5.6.7.8 (US) 1\n" in plain_report()
+    report = plain_report()
+    assert "  2026-12-10 14:00 UTC\t3 5xx\t1.2.3.4 (DE) 2, 5.6.7.8 (US) 1\n" in report
+    assert (
+        "  2026-12-09 23:00 UTC\t21 5xx\t10.0.0.6 (FR) 6, 10.0.0.5 (FR) 5, 10.0.0.4 (FR) 4, 10.0.0.3 (FR) 3, "
+        "10.0.0.2 (FR) 2, +1 more clients\n"
+    ) in report
+
+
+def test_overview_counts_hits_and_revalidations_as_cached() -> None:
+    assert "  requests=150 cached=30(20.0%) bandwidth=3.0 KB cached_bw=1.5 KB(50.0%)\n" in plain_report()
 
 
 def test_subrequests_are_one_labelled_line_outside_the_figures() -> None:

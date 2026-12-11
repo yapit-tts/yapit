@@ -103,12 +103,12 @@ METRICS_FRESHNESS=$(uv run --with duckdb python "$SCRIPT_DIR/metrics_freshness.p
 
 # TimescaleDB background jobs (aggregate refreshes, retention), from the CSVs sync-metrics exported
 echo "Checking TimescaleDB jobs..."
-TIMESCALE_JOBS=$("$SCRIPT_DIR/timescale_jobs.py" --hours "$WINDOW_HOURS" 2>&1 || echo "(timescale_jobs.py failed — treat the metrics DB's jobs as UNKNOWN and investigate)")
+TIMESCALE_JOBS=$("$SCRIPT_DIR/timescale_jobs.py" --hours "$WINDOW_HOURS" 2>&1 || echo "(timescale_jobs.py failed: treat the metrics DB's jobs as UNKNOWN and investigate)")
 
 # A log that starts after the window cannot show what happened before it
 echo "Checking log coverage..."
 WINDOW_START=$(date -u -d "-${WINDOW_HOURS} hours" '+%Y-%m-%d %H:%M:%S')
-LOG_COVERAGE=$("$SCRIPT_DIR/gateway_log.py" span --since "$WINDOW_START" 2>&1 || echo "(gateway_log.py span failed — treat log coverage as UNKNOWN)")
+LOG_COVERAGE=$("$SCRIPT_DIR/gateway_log.py" span --since "$WINDOW_START" 2>&1 || echo "(gateway_log.py span failed: treat log coverage as UNKNOWN)")
 
 # Capture disk usage (full report + appends to history on VPS)
 echo "Gathering disk usage..."
@@ -302,16 +302,20 @@ EOF
 echo "Running Claude analysis..."
 
 # The agent runs on this machine, so its reach is set here. It works in a clone
-# of this checkout with the synced data hard-linked in and no .env, which holds
-# prod secrets: --restricted keeps Read, Grep and Glob inside that directory and
+# of this checkout with the synced data linked in, outside the checkout, so no
+# .env, which holds prod secrets, is in it or above it: --restricted keeps Read, Grep and Glob inside that directory and
 # refuses every write, and Claude Code refuses a Bash command whose paths leave
 # it, so a recursive grep or jq has no .env to find. Commands naming one are
 # denied besides. Bash runs only the commands allowed below; jq is kept from the
 # environment, and DuckDB's -safe mode shuts it out of every file but the
 # database, of the environment and of extensions. Every run is logged by model-runs.
-RUN_DIR=$(mktemp -d "$PROJECT_DIR/.report-run.XXXXXX")
+RUN_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}"
+mkdir -p "$RUN_CACHE"
+RUN_DIR=$(mktemp -d "$RUN_CACHE/yapit-report-run.XXXXXX")
 git clone -q --shared "$PROJECT_DIR" "$RUN_DIR"
-cp -al "$PROJECT_DIR/data" "$RUN_DIR/data"
+# Hard links where the cache shares the checkout's filesystem, a copy where not.
+cp -al "$PROJECT_DIR/data" "$RUN_DIR/data" 2>/dev/null \
+    || { rm -rf "$RUN_DIR/data" && cp -a "$PROJECT_DIR/data" "$RUN_DIR/data"; }
 
 run_analysis() {
     cd "$RUN_DIR"

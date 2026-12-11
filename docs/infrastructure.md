@@ -88,7 +88,9 @@ Cloudflare analytics count its own internal subrequests beside end users' reques
 
 **Minimum TLS Version:** 1.2 (not 1.3 — non-browser clients like Stripe webhooks, curl, monitoring tools may not support 1.3).
 
-**Deliberately disabled:** Rocket Loader (breaks React SPAs — defers all JS, but the SPA *is* JS), Bot Fight Mode (can't be customized, silently challenges API/WebSocket traffic with no alerting), Speed Brain. Early Hints was listed here as disabled (a no-op without `Link: rel=preload` headers, which nginx doesn't send), yet the analytics record its subrequests through December 2026: see Early Hints subrequests above.
+**Deliberately disabled:** Rocket Loader (breaks React SPAs — defers all JS, but the SPA *is* JS), Bot Fight Mode (can't be customized, silently challenges API/WebSocket traffic with no alerting), Speed Brain.
+
+**Early Hints** is on at the edge: the analytics record its subrequests (see Early Hints subrequests above). nginx sends no `Link: rel=preload` headers, so it hints nothing.
 
 **HSTS:** Set via nginx, not Cloudflare. CF-level HSTS is redundant since all traffic passes through nginx. See [[security]] for header details.
 

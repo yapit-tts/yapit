@@ -57,7 +57,7 @@ def test_jobs_that_succeed_are_ok_and_telemetry_is_not_ours(tmp_path: Path) -> N
         ],
     )
     assert "Telemetry" not in out
-    assert "✅ OK" in out
+    assert "✅ OK:" in out
     assert "FAILING" not in out
     assert "Retention Policy [1000]: 1" in out
 
@@ -72,7 +72,7 @@ def test_a_failing_job_is_named_with_its_latest_error(tmp_path: Path) -> None:
             f"1001,policy_refresh_continuous_aggregate,{ts(2)},{ts(2)},53100,earlier",
         ],
     )
-    assert "⚠️ FAILING — 1 TimescaleDB job(s) failing" in out
+    assert "⚠️ FAILING: 1 TimescaleDB job(s) failing" in out
     failing = [line for line in out.splitlines() if line.startswith("  Refresh Continuous Aggregate Policy")]
     assert len(failing) == 1
     assert "failed" in failing[0]

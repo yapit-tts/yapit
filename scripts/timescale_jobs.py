@@ -84,10 +84,10 @@ def main(args: Args) -> None:
         print("Runs cut off without an error, as a database restart does (not failures on their own):")
         print("\n".join(interruptions))
     if failing:
-        print(f"⚠️ FAILING — {len(failing)} TimescaleDB job(s) failing:")
+        print(f"⚠️ FAILING: {len(failing)} TimescaleDB job(s) failing:")
         print("\n".join(failing))
     else:
-        print(f"✅ OK — every job's last run succeeded and none logged an error since {show(since)}.")
+        print(f"✅ OK: every job's last run succeeded and none logged an error since {show(since)}.")
 
 
 if __name__ == "__main__":
