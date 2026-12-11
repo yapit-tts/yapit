@@ -28,6 +28,7 @@ Why this exists: Swarm deploys race the gateway (`update_config: start-first`) a
 - `job_dlq` — Job exceeded max retries, moved to dead letter queue (`worker_id` that held it last)
 
 ### Liveness
+- `gateway_started` — Once per gateway process, at startup: `data.commit` (the `GIT_COMMIT` the image was built from, `unknown` for a local build; CI tags each gateway image `ghcr.io/yapit-tts/gateway:<commit>`), `data.container` (the hostname, which in Docker is the container id; `docker inspect` on it names the image). Matches a restart to a line in the VPS deploy log.
 - `heartbeat` — Written by the metrics writer after `HEARTBEAT_INTERVAL_S` without any other write (and on its first idle tick). No other fields; the freshness check's only input.
 
 ### Detection (YOLO)

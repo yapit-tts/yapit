@@ -218,6 +218,7 @@ Event types:
 - `synthesis_queued` (`queue_depth`), `synthesis_complete` (`queue_wait_ms`, `worker_latency_ms`, `worker_id`), `synthesis_error`, `synthesis_evicted` (a queued job taken off the queue on purpose, never synthesized: `data.reason` `cursor_moved` or `audio_job_cancelled`)
 - `detection_queued` (`queue_depth`), `detection_complete` and `detection_error` (`queue_wait_ms`, `worker_latency_ms`, `worker_id`)
 - `job_requeued` (a visibility timeout fired; `worker_id` is the worker that held the job), `job_dlq` (`worker_id` held it last)
+- `gateway_started`: one per gateway process start, with `data.commit` (the full commit the process runs; DEPLOYS shows its first 12 characters) and `data.container` (the container id)
 - `heartbeat`: written by the metrics writer whenever its interval passes with no other write. Leave it out of activity counts.
 - `document_extraction_complete` (`processor_slug`: pymupdf, epub, passthrough, defuddle:static, defuddle:static-bot, defuddle:playwright, defuddle:playwright-styled, gemini; `duration_ms`; `data.chars`, `data.images`, `data.pages`) and `document_extraction_error` (`processor_slug`, `data.error`, `data.content_type`)
 - `extraction_estimate`; `page_extraction_complete` and `page_extraction_error`, one per Gemini page call, with token counts
