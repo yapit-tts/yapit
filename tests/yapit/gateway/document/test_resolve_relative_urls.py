@@ -45,3 +45,38 @@ def test_destination_resolved_apart_from_title(bang, url, resolved, title_markdo
 def test_same_page_anchor_keeps_title():
     out = resolve_relative_urls('[l](https://x.com/p/#s "T")', BASE)
     assert _parsed(out) == {"url": "#s", "title": "T"}
+
+
+@pytest.mark.parametrize(
+    "tex",
+    [
+        "$f[x](y)$",
+        "$J[k](T) + ![a](b)$",
+        "$$\nf[x](y)\n$$",
+        "$$\nJ[k](T)\n\n= g[x](y)\n$$",
+        "$a\\$[x](y)$",
+    ],
+)
+def test_tex_holding_link_syntax_comes_through_unchanged(tex):
+    markdown = f"Before [a](/l) {tex} after ![i](i.png)"
+    assert resolve_relative_urls(markdown, BASE) == (
+        f"Before [a](https://x.com/l) {tex} after ![i](https://x.com/p/i.png)"
+    )
+
+
+def test_link_holding_tex_resolves():
+    assert resolve_relative_urls("[$x$](/l)", BASE) == "[$x$](https://x.com/l)"
+
+
+@pytest.mark.parametrize(
+    "around",
+    [
+        r"\$5 {link} \$6",
+        "costs $5\n\n{link}\n\nand $6",
+        "Set `$HOME` per {link}, then `$PATH`.",
+        "```\n$ cd a\n\n$ ls\n```\n{link} $x",
+    ],
+)
+def test_dollar_outside_tex_opens_none(around):
+    out = resolve_relative_urls(around.format(link="[a](/l)"), BASE)
+    assert out == around.format(link="[a](https://x.com/l)")
