@@ -9,7 +9,7 @@ Reads every gateway log file in the directory, rotated ones included, oldest
 first. Times are UTC.
 
 `lines` prints each record as: time, level, module, message (newlines folded,
-cut to --width), then request_id, user_id and the exception type where the record
+cut to 200 characters), then request_id, user_id and the exception type where the record
 has them, tab-separated.
 
 `span` prints the first and last record the files hold; with --since, a first
@@ -40,6 +40,7 @@ from typing import Annotated, Literal
 
 import tyro
 
+MESSAGE_CHARS = 200
 LEVELS = ["TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"]
 
 
@@ -53,8 +54,6 @@ class Lines:
     """Only records before this UTC time, same forms as --since."""
     level: Literal["TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"] = "TRACE"
     """Only records at this level or above."""
-    width: int = 200
-    """Cut each message to this many characters."""
     json: bool = False
     """One JSON object per record instead of tab-separated text."""
     logs: Path = Path("data/logs")
@@ -137,7 +136,7 @@ def run_lines(args: Lines) -> None:
                 "time": show(t),
                 "level": level,
                 "module": r.get("name") or "",
-                "message": " ⏎ ".join(str(r.get("message", "")).splitlines())[: args.width],
+                "message": " ⏎ ".join(str(r.get("message", "")).splitlines())[:MESSAGE_CHARS],
                 "request_id": extra.get("request_id"),
                 "user_id": extra.get("user_id"),
                 "exception": exc.get("type") if isinstance(exc, dict) else None,
