@@ -36,7 +36,7 @@ Each image is named twice, in `docker-compose.yml` (dev and selfhost) and `docke
 What each upgrade takes beyond the new reference:
 
 - **PostgreSQL.** A minor version (16.x) starts on the existing data directory. A major version does not: it needs `pg_upgrade` or a dump and restore.
-- **TimescaleDB.** The image keeps the libraries of every earlier TimescaleDB release, so the database starts with its extension still at the old version and runs that version's code. Run `ALTER EXTENSION timescaledb UPDATE` as the first command of a `psql -X` session in each database that has a volume: prod and selfhost (dev's volume is removed on every `make dev-cpu`). Then check `SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'` names the new version. A PostgreSQL major version is a new image line (`-pg17`) and a `pg_upgrade`.
+- **TimescaleDB.** The image keeps the libraries of every earlier TimescaleDB release, so the database starts with its extension still at the old version and runs that version's code. Run `ALTER EXTENSION timescaledb UPDATE` as the first command of a `psql -X` session in each database that has a volume: prod and selfhost (dev's volume is removed on every `make dev-cpu`). Then check `SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'` names the new version. A pin never goes below the extension version a database has installed: an image carries the libraries of its own and earlier releases only, so metrics-db fails to load the extension on an older one. A PostgreSQL major version is a new image line (`-pg17`) and a `pg_upgrade`.
 - **Redis.** A patch or minor release within 7 reads the existing AOF.
 
 ## Worker Images
