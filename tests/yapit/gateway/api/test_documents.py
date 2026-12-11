@@ -1,7 +1,9 @@
 import asyncio
 import hashlib
+import time
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
@@ -13,6 +15,7 @@ from yapit.contracts import (
     MAX_DOCUMENT_TITLE_LENGTH,
     MAX_DOCUMENT_URL_LENGTH,
 )
+from yapit.gateway import cache as cache_module
 from yapit.gateway.api.v1.documents import (
     DocumentCreateResponse,
     DocumentPrepareRequest,
@@ -135,6 +138,57 @@ async def test_prepare_caching(client, as_test_user):
         data1 = DocumentPrepareResponse.model_validate(response1.json())
         data2 = DocumentPrepareResponse.model_validate(response2.json())
         assert data1.hash == data2.hash
+
+
+@pytest.fixture
+def cache_clock(monkeypatch):
+    """The time the caches store and read entries at, moved on by `advance(seconds)`."""
+    now = [time.time()]
+    monkeypatch.setattr(cache_module, "time", SimpleNamespace(time=lambda: now[0]))
+
+    def advance(seconds: float) -> None:
+        now[0] += seconds
+
+    return advance
+
+
+@pytest.mark.asyncio
+async def test_a_link_pasted_again_after_its_max_age_is_fetched_again(
+    client, as_test_user, cache_clock, _test_settings
+):
+    max_age = _test_settings.link_max_age_s
+    url = {"url": "https://example.com/changes.txt"}
+
+    with patch("yapit.gateway.api.v1.documents.fetch_link") as fetch:
+        fetch.return_value = _fetched(b"first version", "text/plain")
+        first = await client.post("/v1/documents/prepare", json=url)
+        cache_clock(max_age - 1)
+        within = await client.post("/v1/documents/prepare", json=url)
+        assert fetch.call_count == 1
+
+        fetch.return_value = _fetched(b"the second version", "text/plain")
+        cache_clock(2)
+        after = await client.post("/v1/documents/prepare", json=url)
+        assert fetch.call_count == 2
+        cache_clock(max_age - 1)
+        again = await client.post("/v1/documents/prepare", json=url)
+        assert fetch.call_count == 2
+
+    sizes = [DocumentPrepareResponse.model_validate(r.json()).metadata.file_size for r in (first, within, after, again)]
+    assert sizes == [len(b"first version")] * 2 + [len(b"the second version")] * 2
+
+
+@pytest.mark.asyncio
+async def test_a_document_is_made_from_a_link_prepared_longer_ago_than_its_max_age(
+    client, as_test_user, monkeypatch, cache_clock, _test_settings
+):
+    stub_extraction_service(monkeypatch, "We walked to the [Prater](prater) and back.")
+    prepared = await client.post("/v1/documents/prepare", json={"url": "https://example.com/walk-left-open"})
+
+    cache_clock(_test_settings.link_max_age_s + 1)
+    created = await client.post("/v1/documents/website", json={"hash": prepared.json()["hash"]})
+
+    assert created.status_code == 201
 
 
 @pytest.mark.asyncio

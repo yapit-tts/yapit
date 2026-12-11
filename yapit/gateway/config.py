@@ -42,6 +42,7 @@ class Settings(BaseSettings):
 
     document_cache_type: Caches
     document_cache_config: CacheConfig
+    link_max_age_s: int  # a link pasted again after this long is fetched again
 
     extraction_cache_type: Caches
     extraction_cache_config: CacheConfig
