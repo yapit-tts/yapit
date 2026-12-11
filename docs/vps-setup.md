@@ -272,9 +272,17 @@ Or remove and redeploy the entire stack.
 
 `docker image prune -af` doesn't work in Swarm — all pulled `:latest` digests are considered "in use" by service specs. Deploy script compares each image ID against running container image IDs and removes non-matching ones.
 
+### Upgrading a database image
+
+A deploy that moves a database pin stops that database (`stop-first`), and a gateway deployed in the same run can start while it is down and be rolled back. Ship a database bump in a deploy with no new gateway image. After a TimescaleDB bump ([[dependency-updates]]), update the extension:
+
+```bash
+ssh root@yapit-prod 'docker exec $(docker ps -qf name=yapit_metrics-db) psql -X -U metrics -d metrics -c "ALTER EXTENSION timescaledb UPDATE"'
+```
+
 ### TimescaleDB dumps restore only into their own version
 
-`metrics-db` runs `timescale/timescaledb:latest-pg16`, so a fresh server pulls a newer TimescaleDB than the one that wrote an existing dump, and `pg_restore` fails with a catalog version mismatch. Restore on the dump's version (`timescale/timescaledb:<version>-pg16`, between `timescaledb_pre_restore()` and `timescaledb_post_restore()`), then start `latest-pg16` on the same volume and run `ALTER EXTENSION timescaledb UPDATE` as the first command of a `psql -X` session.
+`pg_restore` of a TimescaleDB dump fails with a catalog version mismatch on any other TimescaleDB version. Restore on the dump's version (`timescale/timescaledb:<version>-pg16`, between `timescaledb_pre_restore()` and `timescaledb_post_restore()`), then start the pinned image on the same volume and update the extension as above.
 
 ## Cloudflare Zone
 
