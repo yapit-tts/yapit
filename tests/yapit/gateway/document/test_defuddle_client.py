@@ -30,17 +30,19 @@ async def uploaded_html(url: str) -> str:
 
 
 @pytest.mark.parametrize("extract", [linked_page, uploaded_html])
-async def test_a_caption_repeating_the_alt_text_of_the_image_before_it_is_dropped(monkeypatch, extract):
+@pytest.mark.parametrize(
+    "image",
+    [
+        "![Header Image](https://cdn.example/a.jpeg)",
+        "[![Header Image](https://cdn.example/a.jpeg)](https://cdn.example/a-full.jpeg)",
+    ],
+)
+async def test_a_caption_repeating_the_alt_text_of_the_image_before_it_is_dropped(monkeypatch, extract, image):
     serve_markdown(
-        monkeypatch,
-        "![Header Image](https://cdn.example/a.jpeg)\n\n"
-        "Header Image\n\n"
-        "For decades, we have all known what good code looks like.\n",
+        monkeypatch, f"{image}\n\nHeader Image\n\nFor decades, we have all known what good code looks like.\n"
     )
     markdown = await extract("https://example.com/post")
-    assert markdown == (
-        "![Header Image](https://cdn.example/a.jpeg)\n\nFor decades, we have all known what good code looks like.\n"
-    )
+    assert markdown == f"{image}\n\nFor decades, we have all known what good code looks like.\n"
 
 
 async def test_a_caption_repeating_the_alt_text_of_an_image_is_dropped(monkeypatch):
@@ -53,6 +55,8 @@ async def test_a_paragraph_after_an_image_saying_anything_else_is_kept(monkeypat
     page = (
         "![Header Image](https://cdn.example/a.jpeg)\n\n"
         "Header Image, taken in 2024\n\n"
+        "[![Header Image](https://cdn.example/a.jpeg) full size](https://cdn.example/a-full.jpeg)\n\n"
+        "Header Image\n\n"
         "![](https://cdn.example/c.png)\n\n"
         "At 100% coverage, the leverage you get from the tests increases.\n\n"
         "Header Image\n\n"

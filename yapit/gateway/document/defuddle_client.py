@@ -149,6 +149,8 @@ def _standalone_image_alt(block: SyntaxTreeNode) -> list[str] | None:
     if block.type != "paragraph":
         return None
     nodes = [n for n in block.children[0].children if n.type != "softbreak" and (n.type != "text" or n.content.strip())]
+    if len(nodes) == 1 and nodes[0].type == "link":
+        nodes = nodes[0].children
     return _words(nodes[0]) if len(nodes) == 1 and nodes[0].type == "image" else None
 
 
