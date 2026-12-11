@@ -192,6 +192,21 @@ async def test_a_document_is_made_from_a_link_prepared_longer_ago_than_its_max_a
 
 
 @pytest.mark.asyncio
+async def test_a_document_is_made_from_an_upload_prepared_longer_ago_than_the_link_max_age(
+    client, as_test_user, cache_clock, _test_settings
+):
+    files = {"file": ("minimal.pdf", (FIXTURES_DIR / "minimal.pdf").read_bytes(), "application/pdf")}
+    prepared = await client.post("/v1/documents/prepare/upload", files=files)
+
+    cache_clock(_test_settings.link_max_age_s + 1)
+    created = await client.post(
+        "/v1/documents/document", json={"hash": prepared.json()["hash"], "title": "Kept", "ai_transform": False}
+    )
+
+    assert created.status_code == 202
+
+
+@pytest.mark.asyncio
 async def test_upload_and_create_document(client, as_test_user):
     """Test complete flow: file upload → prepare → create document."""
     # Step 1: Upload file
