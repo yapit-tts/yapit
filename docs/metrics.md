@@ -127,9 +127,9 @@ Who signs up, how (Google, GitHub, email) and whether they come back comes from 
 
 Automated analysis via `make report`:
 
-1. Syncs metrics (DuckDB) and logs from prod
-2. Runs the deterministic freshness check (`scripts/metrics_freshness.py`) — a STALE verdict is injected as the first context section so the agent leads with it
-3. Runs Claude with read-only tools to analyze system health
+1. Syncs metrics (DuckDB), the TimescaleDB job stats and errors (`data/timescale_*.csv`), and logs from prod
+2. Runs the deterministic checks and puts them first in the agent's input: metrics freshness (`scripts/metrics_freshness.py`, a STALE verdict the agent leads with), TimescaleDB job health (`scripts/timescale_jobs.py`, a FAILING job is an issue), and log coverage (`scripts/gateway_log.py span`, LOG LOSS when the synced logs begin after the window start)
+3. Runs Claude with read-only tools to analyze system health, in a clone of the checkout holding the synced data and no `.env`
 4. Saves the full report to `~/logs/yapit-reports/` and records the run in `~/logs/runs/yapit-health-report.jsonl`
 5. Notifies (email, via the dotfiles `alert-send`) only when the report opened with ⚠️ issues, or when its status line could not be read at all — a green day and an anomaly note are read from the laptop's yapit dashboard instead. `scripts/report.sh --classify < report.md` prints the verdict that decides this.
 

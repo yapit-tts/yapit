@@ -4,10 +4,15 @@
 # ///
 """Cloudflare analytics for yapit.md — traffic, cache, errors, DNS.
 
-Pulls data from the CF GraphQL Analytics API (free plan compatible).
+Pulls data from the CF GraphQL Analytics API (free plan compatible). Every HTTP
+figure counts end-user requests only (requestSource "eyeball"): with Early Hints
+on, Cloudflare makes an internal subrequest per page view that answers 504 on a
+cache miss and never reaches the origin
+(developers.cloudflare.com/cache/advanced-configuration/early-hints/). Those show
+as one line of their own. Times are UTC.
 Reads CLOUDFLARE_API_TOKEN from .env (run `make prod-env` first).
 
-Examples::
+Examples:
 
     uv run scripts/cf_analytics.py
     uv run scripts/cf_analytics.py --hours 168
@@ -36,13 +41,15 @@ GQL_URL = "https://api.cloudflare.com/client/v4/graphql"
 
 PLAIN = False
 
-Section = Literal["all", "overview", "cache", "errors", "504", "paths", "countries", "dns", "hourly"]
+Section = Literal[
+    "all", "overview", "subrequests", "cache", "errors", "504", "5xx-hourly", "paths", "countries", "dns", "hourly"
+]
 
 
 @dataclass
 class Args:
     hours: int = 24
-    """Time window to query (hours back from now). Adaptive queries limited to 24h on free plan."""
+    """Time window to query (hours back from now). Cloudflare keeps 31 days."""
     section: Section = "all"
     """Which section to show. 'all' shows everything."""
     json: bool = False
@@ -70,22 +77,14 @@ def gql(token: str, query: str) -> dict[str, Any]:
 
 
 def build_query(zone_id: str, start: str, end: str, top_n: int) -> str:
-    f = f'datetime_geq: "{start}", datetime_leq: "{end}"'
+    window = f'datetime_geq: "{start}", datetime_leq: "{end}"'
+    f = f'{window}, requestSource: "eyeball"'
     return f"""{{
   viewer {{
     zones(filter: {{zoneTag: "{zone_id}"}}) {{
-      daily: httpRequests1dGroups(
-        limit: 30
-        filter: {{date_geq: "{start[:10]}", date_leq: "{end[:10]}"}}
-        orderBy: [date_ASC]
-      ) {{
-        sum {{ requests cachedRequests bytes cachedBytes threats pageViews }}
-        uniq {{ uniques }}
-        dimensions {{ date }}
-      }}
       cacheStatus: httpRequestsAdaptiveGroups(
         limit: {top_n}, filter: {{{f}}}, orderBy: [count_DESC]
-      ) {{ count dimensions {{ cacheStatus }} }}
+      ) {{ count sum {{ edgeResponseBytes }} dimensions {{ cacheStatus }} }}
       statusCodes: httpRequestsAdaptiveGroups(
         limit: 20, filter: {{{f}}}, orderBy: [count_DESC]
       ) {{ count dimensions {{ edgeResponseStatus }} }}
@@ -109,18 +108,15 @@ def build_query(zone_id: str, start: str, end: str, top_n: int) -> str:
         orderBy: [count_DESC]
       ) {{ count dimensions {{ clientRequestPath edgeResponseStatus }} }}
       hourly: httpRequestsAdaptiveGroups(
-        limit: 200
+        limit: 1000
         filter: {{{f}}}
         orderBy: [datetimeHour_ASC]
       ) {{ count sum {{ edgeResponseBytes }} dimensions {{ datetimeHour }} }}
-      hourly5xx: httpRequestsAdaptiveGroups(
-        limit: 200
+      hourly5xxByIP: httpRequestsAdaptiveGroups(
+        limit: 5000
         filter: {{{f}, edgeResponseStatus_geq: 500}}
-        orderBy: [datetimeHour_ASC]
-      ) {{ count dimensions {{ datetimeHour }} }}
-      dns: dnsAnalyticsAdaptiveGroups(
-        limit: {top_n}, filter: {{{f}}}, orderBy: [count_DESC]
-      ) {{ count dimensions {{ queryName responseCode }} }}
+        orderBy: [datetimeHour_ASC, count_DESC]
+      ) {{ count dimensions {{ datetimeHour clientIP clientCountryName }} }}
       err504byOrigin: httpRequestsAdaptiveGroups(
         limit: 5
         filter: {{{f}, edgeResponseStatus: 504}}
@@ -136,6 +132,14 @@ def build_query(zone_id: str, start: str, end: str, top_n: int) -> str:
         filter: {{{f}, edgeResponseStatus: 504}}
         orderBy: [count_DESC]
       ) {{ count dimensions {{ clientIP clientCountryName }} }}
+      subrequests: httpRequestsAdaptiveGroups(
+        limit: 50
+        filter: {{{window}, requestSource_neq: "eyeball"}}
+        orderBy: [count_DESC]
+      ) {{ count dimensions {{ requestSource edgeResponseStatus }} }}
+      dns: dnsAnalyticsAdaptiveGroups(
+        limit: {top_n}, filter: {{{window}}}, orderBy: [count_DESC]
+      ) {{ count dimensions {{ queryName responseCode }} }}
     }}
   }}
 }}"""
@@ -184,21 +188,25 @@ def print_table(rows: list[tuple[str, int]], total: int | None = None) -> None:
         print(f"  {label:<{max_label}}  {value:>6}  {bar(value, max_val)}{pct_str}")
 
 
+def hour_utc(iso: str) -> str:
+    """'2026-12-10T14:00:00Z' -> '2026-12-10 14:00 UTC'."""
+    return f"{iso[:10]} {iso[11:16]} UTC"
+
+
 def print_overview(data: dict[str, Any]) -> None:
-    daily = data["daily"]
-    total_req = sum(d["sum"]["requests"] for d in daily)
-    cached_req = sum(d["sum"]["cachedRequests"] for d in daily)
-    total_bw = sum(d["sum"]["bytes"] for d in daily)
-    cached_bw = sum(d["sum"]["cachedBytes"] for d in daily)
-    threats = sum(d["sum"]["threats"] for d in daily)
-    uniques = sum(d["uniq"]["uniques"] for d in daily)
-    page_views = sum(d["sum"]["pageViews"] for d in daily)
+    total_req = sum(d["count"] for d in data["hourly"])
+    total_bw = sum(d["sum"]["edgeResponseBytes"] for d in data["hourly"])
+    cache = data["cacheStatus"]
+    cached_req = sum(d["count"] for d in cache if d["dimensions"]["cacheStatus"] in ("hit", "revalidated"))
+    cached_bw = sum(
+        d["sum"]["edgeResponseBytes"] for d in cache if d["dimensions"]["cacheStatus"] in ("hit", "revalidated")
+    )
 
     total_5xx = sum(d["count"] for d in data["statusCodes"] if d["dimensions"]["edgeResponseStatus"] >= 500)
     total_504 = sum(d["count"] for d in data["err504byOrigin"])
     origin_never = sum(d["count"] for d in data["err504byOrigin"] if d["dimensions"]["originResponseStatus"] == 0)
 
-    heading("Overview")
+    heading("Overview (end-user requests)")
     print(
         f"  requests={total_req} cached={cached_req}({pct(cached_req, total_req)}) bandwidth={fmt_bytes(total_bw)} cached_bw={fmt_bytes(cached_bw)}({pct(cached_bw, total_bw)})"
         if PLAIN
@@ -206,22 +214,34 @@ def print_overview(data: dict[str, Any]) -> None:
         f"  Bandwidth:       {fmt_bytes(total_bw)}  (cached: {fmt_bytes(cached_bw)} / {pct(cached_bw, total_bw)})"
     )
     print(
-        f"  uniques={uniques} pageviews={page_views} threats={threats} 5xx={total_5xx} 504={total_504} 504_origin_unreachable={origin_never}"
+        f"  5xx={total_5xx}({pct(total_5xx, total_req)}) 504={total_504}({pct(total_504, total_req)}) 504_origin_unreachable={origin_never}"
         if PLAIN
-        else f"  Unique visitors: {uniques:,}\n"
-        f"  Page views:      {page_views:,}\n"
-        f"  Threats:         {threats:,}"
-        + (
-            f"\n  5xx errors:      {total_5xx:,}  (504s: {total_504}, origin-unreachable: {origin_never})"
-            if total_5xx
-            else ""
-        )
+        else f"  5xx errors:      {total_5xx:,}  ({pct(total_5xx, total_req)}; 504s: {total_504}, origin-unreachable: {origin_never})"
     )
     print()
 
     versions = [(d["dimensions"]["clientRequestHTTPProtocol"], d["count"]) for d in data["httpVersions"]]
     heading("HTTP Versions")
     print_table(versions, total_req)
+    print()
+
+
+def print_subrequests(data: dict[str, Any]) -> None:
+    by_source: dict[str, dict[int, int]] = {}
+    for d in data["subrequests"]:
+        dims = d["dimensions"]
+        statuses = by_source.setdefault(dims["requestSource"], {})
+        statuses[dims["edgeResponseStatus"]] = statuses.get(dims["edgeResponseStatus"], 0) + d["count"]
+    if not by_source:
+        return
+    parts = []
+    for source, statuses in sorted(by_source.items(), key=lambda kv: -sum(kv[1].values())):
+        codes = ", ".join(f"{code}:{n}" for code, n in sorted(statuses.items()))
+        parts.append(f"{source}={sum(statuses.values())} ({codes})")
+    print(
+        "Cloudflare internal subrequests (not end users, never reach the origin, left out of every figure here): "
+        + "; ".join(parts)
+    )
     print()
 
 
@@ -270,8 +290,8 @@ def print_errors(data: dict[str, Any]) -> None:
 def print_504(data: dict[str, Any]) -> None:
     by_origin = data["err504byOrigin"]
     total_504 = sum(d["count"] for d in by_origin)
+    heading("504 Diagnostics")
     if not total_504:
-        heading("504 Diagnostics")
         print("  No 504 errors in this window.")
         print()
         return
@@ -279,20 +299,14 @@ def print_504(data: dict[str, Any]) -> None:
     total_req = sum(d["count"] for d in data["statusCodes"])
     origin_never = sum(d["count"] for d in by_origin if d["dimensions"]["originResponseStatus"] == 0)
 
-    heading("504 Diagnostics")
     if PLAIN:
         print(f"  total_504={total_504} pct={pct(total_504, total_req)} origin_unreachable={origin_never}")
-        by_host = data["err504byHost"]
-        for d in by_host:
+        for d in data["err504byHost"]:
             dims = d["dimensions"]
             print(f"  {d['count']}\t{dims['clientRequestHTTPHost']}{dims['clientRequestPath'][:60]}")
-        by_ip = data["err504byIP"]
-        for d in by_ip:
+        for d in data["err504byIP"]:
             dims = d["dimensions"]
             print(f"  {d['count']}\t{dims['clientIP']}\t{dims['clientCountryName']}")
-        hourly5xx = data.get("hourly5xx", [])
-        for d in hourly5xx:
-            print(f"  {d['dimensions']['datetimeHour'][11:16]}\t{d['count']} 5xx")
         print()
         return
 
@@ -322,14 +336,28 @@ def print_504(data: dict[str, Any]) -> None:
             print(f"    {d['count']:>4}x  {dims['clientIP']}  ({dims['clientCountryName']})")
         print()
 
-    hourly5xx = data.get("hourly5xx", [])
-    if hourly5xx:
-        print("  5xx by hour:")
-        max_count = max(d["count"] for d in hourly5xx)
-        for d in hourly5xx:
-            hour = d["dimensions"]["datetimeHour"][11:16]
-            print(f"    {hour}  {d['count']:>4}  {bar(d['count'], max_count, 25)}")
+
+def print_5xx_by_hour(data: dict[str, Any]) -> None:
+    """Each hour with a 5xx, its total, and the clients that got them, most first."""
+    hours: dict[str, list[tuple[int, str]]] = {}
+    for d in data["hourly5xxByIP"]:
+        dims = d["dimensions"]
+        hours.setdefault(dims["datetimeHour"], []).append(
+            (d["count"], f"{dims['clientIP']} ({dims['clientCountryName']})")
+        )
+    heading("5xx by hour and client IP")
+    if not hours:
+        print("  No 5xx in this window.")
         print()
+        return
+    for hour in sorted(hours):
+        clients = sorted(hours[hour], key=lambda c: -c[0])
+        total = sum(n for n, _ in clients)
+        shown = ", ".join(f"{who} {n}" for n, who in clients[:5])
+        more = f", +{len(clients) - 5} more clients" if len(clients) > 5 else ""
+        sep = "\t" if PLAIN else "  "
+        print(f"  {hour_utc(hour)}{sep}{total} 5xx{sep}{shown}{more}")
+    print()
 
 
 def print_paths(data: dict[str, Any]) -> None:
@@ -360,33 +388,34 @@ def print_hourly(data: dict[str, Any]) -> None:
     if not hourly:
         return
 
-    # Build a lookup of 5xx counts per hour
     err_by_hour: dict[str, int] = {}
-    for d in data.get("hourly5xx", []):
-        err_by_hour[d["dimensions"]["datetimeHour"]] = d["count"]
+    for d in data["hourly5xxByIP"]:
+        hour = d["dimensions"]["datetimeHour"]
+        err_by_hour[hour] = err_by_hour.get(hour, 0) + d["count"]
 
     heading("Hourly Traffic")
     max_count = max(d["count"] for d in hourly)
     for d in hourly:
         dt_hour = d["dimensions"]["datetimeHour"]
-        hour = dt_hour[11:16]
         count = d["count"]
         bw = d["sum"]["edgeResponseBytes"]
         err = err_by_hour.get(dt_hour, 0)
         if PLAIN:
-            err_str = f"\t{err}err" if err else ""
-            print(f"  {hour}\t{count}\t{fmt_bytes(bw)}{err_str}")
+            err_str = f"\t{err} 5xx" if err else ""
+            print(f"  {hour_utc(dt_hour)}\t{count}\t{fmt_bytes(bw)}{err_str}")
         else:
             err_str = f"  !! {err} 5xx" if err else ""
-            print(f"  {hour}  {count:>5} req  {fmt_bytes(bw):>10}  {bar(count, max_count, 30)}{err_str}")
+            print(f"  {hour_utc(dt_hour)}  {count:>5} req  {fmt_bytes(bw):>10}  {bar(count, max_count, 30)}{err_str}")
     print()
 
 
 SECTION_PRINTERS: dict[str, Any] = {
     "overview": print_overview,
+    "subrequests": print_subrequests,
     "cache": print_cache,
     "errors": print_errors,
     "504": print_504,
+    "5xx-hourly": print_5xx_by_hour,
     "paths": print_paths,
     "countries": print_countries,
     "dns": print_dns,

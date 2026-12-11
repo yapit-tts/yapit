@@ -4,9 +4,9 @@
 # ///
 """Proxy diagnostics — Traefik summary from prod container logs.
 
-SSHes into the VPS, pulls recent container logs, and outputs a compact
-diagnostic summary. Designed for the daily report agent (--plain by default)
-but also useful for ad-hoc debugging.
+SSHes into the VPS, streams the Traefik container's log for the window, and
+outputs a compact diagnostic summary. Times are UTC. Designed for the health
+report (--plain by default) but also useful for ad-hoc debugging.
 
 Requires VPS_HOST in .env and SSH access (Tailscale).
 
@@ -22,11 +22,14 @@ import os
 import subprocess
 import sys
 from collections import defaultdict
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 import tyro
 from dotenv import load_dotenv
+
+FETCH_DEADLINE_S = 600
 
 
 @dataclass
@@ -37,36 +40,39 @@ class Args:
     """Plain output for LLM consumption (default). Use --no-plain for human-friendly."""
 
 
-def ssh_cmd(host: str, cmd: str) -> str:
-    result = subprocess.run(
-        ["ssh", host, cmd],
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    if result.returncode != 0:
-        print(f"SSH error: {result.stderr.strip()}", file=sys.stderr)
-    return result.stdout
+def stream_lines(cmd: list[str]) -> Iterator[str]:
+    """Yield the command's output as it arrives; raise when it timed out (timeout(1)'s 124) or failed."""
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        assert proc.stdout is not None
+        yield from proc.stdout
+    finally:
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+    if proc.returncode == 124:
+        raise TimeoutError(f"passed its deadline: {' '.join(cmd)}")
+    if proc.returncode != 0:
+        err = proc.stderr.read().strip() if proc.stderr else ""
+        raise RuntimeError(f"exited {proc.returncode}, so the log is incomplete: {err}")
 
 
 def _when(iso: str) -> str:
-    """RFC3339 timestamp → 'MM-DD HH:MM' UTC, enough to line an entry up with gateway.jsonl."""
-    return iso[5:16].replace("T", " ")
+    """RFC3339 timestamp → 'YYYY-MM-DD HH:MM UTC', enough to line an entry up with gateway.jsonl."""
+    return f"{iso[:10]} {iso[11:16]} UTC"
 
 
-def parse_traefik(host: str, hours: int) -> dict:
-    raw = ssh_cmd(host, f"docker logs traefik --since {hours}h 2>&1")
-    if not raw.strip():
-        return {"error": "no output from Traefik container"}
-
+def parse_traefik(lines: Iterable[str]) -> dict:
     total = 0
     status_counts: dict[int, int] = defaultdict(int)
     by_service: dict[str, list[float]] = defaultdict(list)
     slow: list[tuple[float, int, str, str, str, str]] = []
     errors_5xx: list[tuple[int, str, str, float, str]] = []
 
-    for line in raw.splitlines():
+    for line in lines:
         try:
             r = json.loads(line)
         except (json.JSONDecodeError, ValueError):
@@ -140,10 +146,10 @@ def print_traefik(data: dict, plain: bool) -> None:
         )
 
     for status, method, path, ms, when in data["errors_5xx"]:
-        print(f"  5xx: {when}Z {status} {method} {path} ({ms:.0f}ms)")
+        print(f"  5xx: {when} {status} {method} {path} ({ms:.0f}ms)")
 
     for ms, status, method, path, svc, when in data["slow_requests"]:
-        print(f"  slow: {when}Z {ms:.0f}ms {status} {method} {path} [{svc}]")
+        print(f"  slow: {when} {ms:.0f}ms {status} {method} {path} [{svc}]")
 
     print()
 
@@ -164,7 +170,13 @@ def main(args: Args) -> None:
         print(f"\nProxy Diagnostics — last {window}")
     print()
 
-    print_traefik(parse_traefik(host, args.hours), args.plain)
+    # A week of access logs is too big to wait for whole, so it streams compressed.
+    fetch = ["timeout", str(FETCH_DEADLINE_S), "ssh", "-C", host, f"docker logs traefik --since {args.hours}h 2>&1"]
+    try:
+        print_traefik(parse_traefik(stream_lines(fetch)), args.plain)
+    except (TimeoutError, RuntimeError) as e:
+        print(f"  Traefik log fetch failed, nothing above covers the window: {e}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

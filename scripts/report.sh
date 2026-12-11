@@ -71,8 +71,10 @@ done
 # A run that dies anywhere below says so in the run log, so a report that stopped
 # happening is visible as itself rather than as a gap.
 fail_reason=""
+RUN_DIR=""
 finish() {
     local rc=$?
+    [[ -n "$RUN_DIR" ]] && rm -rf "$RUN_DIR"
     [[ "$rc" -eq 0 ]] && return 0
     log_run fail "${fail_reason:-report.sh exited $rc before finishing — journalctl --user -u $UNIT}"
 }
@@ -99,6 +101,15 @@ fi
 echo "Checking metrics freshness..."
 METRICS_FRESHNESS=$(uv run --with duckdb python "$SCRIPT_DIR/metrics_freshness.py" 2>&1 || echo "(metrics_freshness.py failed — treat metrics freshness as UNKNOWN and investigate)")
 
+# TimescaleDB background jobs (aggregate refreshes, retention), from the CSVs sync-metrics exported
+echo "Checking TimescaleDB jobs..."
+TIMESCALE_JOBS=$("$SCRIPT_DIR/timescale_jobs.py" --hours "$WINDOW_HOURS" 2>&1 || echo "(timescale_jobs.py failed: treat the metrics DB's jobs as UNKNOWN and investigate)")
+
+# A log that starts after the window cannot show what happened before it
+echo "Checking log coverage..."
+WINDOW_START=$(date -u -d "-${WINDOW_HOURS} hours" '+%Y-%m-%d %H:%M:%S')
+LOG_COVERAGE=$("$SCRIPT_DIR/gateway_log.py" span --since "$WINDOW_START" 2>&1 || echo "(gateway_log.py span failed: treat log coverage as UNKNOWN)")
+
 # Capture disk usage (full report + appends to history on VPS)
 echo "Gathering disk usage..."
 DISK_REPORT=$("$SCRIPT_DIR/disk-usage.sh" 2>&1 || echo "(disk-usage.sh failed)")
@@ -107,7 +118,7 @@ DISK_REPORT=$("$SCRIPT_DIR/disk-usage.sh" 2>&1 || echo "(disk-usage.sh failed)")
 echo "Fetching disk history..."
 DISK_HISTORY=$(ssh "$VPS_HOST" "tail -50 /var/log/yapit-disk-history.log 2>/dev/null" || echo "(no history yet)")
 
-# Capture Cloudflare analytics (edge traffic, cache, errors, 504 diagnostics)
+# Capture Cloudflare analytics (end-user traffic, cache, errors, 5xx by hour and client)
 echo "Gathering Cloudflare analytics..."
 CF_REPORT=$(uv run "$SCRIPT_DIR/cf_analytics.py" --plain --hours "$WINDOW_HOURS" 2>&1 || echo "(cf_analytics.py failed — is CLOUDFLARE_API_TOKEN set?)")
 
@@ -134,6 +145,14 @@ EXTRA_CONTEXT="## METRICS FRESHNESS (newest metrics event vs the writer's heartb
 
 $METRICS_FRESHNESS
 
+## TIMESCALEDB JOBS (the metrics DB's background jobs, UTC, pre-computed)
+
+$TIMESCALE_JOBS
+
+## LOG COVERAGE (synced gateway logs against the window start, $WINDOW_START UTC, pre-computed)
+
+$LOG_COVERAGE
+
 ## DISK_USAGE (current snapshot)
 
 $DISK_REPORT
@@ -142,11 +161,11 @@ $DISK_REPORT
 
 $DISK_HISTORY
 
-## CLOUDFLARE ANALYTICS (edge traffic, cache, errors, 504 diagnostics)
+## CLOUDFLARE ANALYTICS (end-user requests only, UTC: traffic, cache, errors, 5xx by hour and client IP)
 
 $CF_REPORT
 
-## PROXY DIAGNOSTICS (Traefik from VPS container logs)
+## PROXY DIAGNOSTICS (Traefik from VPS container logs, UTC)
 
 $PROXY_REPORT
 
@@ -174,11 +193,11 @@ The window is the 7 days before the newest log entry, or the time since the depl
 
 ## Tools
 
-- **Metrics:** `duckdb -readonly -safe data/metrics.duckdb "<SQL>"`. This exact prefix is the only form in which Bash runs DuckDB. Start with `DESCRIBE metrics_event`.
-- **Logs:** `data/logs/*.jsonl`, searched with Grep and read with Read.
+- **Metrics:** `duckdb -readonly -safe data/metrics.duckdb "<SQL>"`, or with `-csv` or `-json` in front of `-readonly` for output to slice further. These exact prefixes are the only forms in which Bash runs DuckDB. Start with `DESCRIBE metrics_event`.
+- **Logs:** `scripts/gateway_log.py lines` prints the gateway logs one record per line (time, level, module, message, request_id, user_id), sliced with `--since`, `--until` and `--level`; `--help` says the rest. `jq` and `grep`, with any flags, slice `data/logs/*.jsonl` and each other's output; Grep and Read work on them too.
 - **Code and history:** Read and Grep over this checkout, `git log` and `git show`.
 
-Bash runs one plain command per call, starting with the command's name, and refuses anything else. You work from synced data, so live Redis queues and live worker state are out of reach.
+Bash runs `duckdb`, `jq`, `grep`, `scripts/gateway_log.py`, `git log` and `git show`, and pipes between them, inside this directory; it refuses any other command and any path outside it. Counting and grouping is `jq -s` (`group_by`, `length`) or SQL. You work from synced data, so live Redis queues and live worker state are out of reach.
 
 ## System
 
@@ -213,18 +232,20 @@ Event types:
 Work through these in order. Every distinct error message in the window ends up in the report: as an issue, as a pattern, as matched to a fix, or as a known pattern.
 
 1. **Metrics freshness.** The METRICS FRESHNESS verdict is deterministic and stands as given. STALE leads the report as a P0: the metrics pipeline is down, and the time after the gap is unobserved, not quiet. Analyse that time from the logs, and label each finding metrics-based or log-based. In the logs (module `yapit.gateway.metrics`), `Metrics DB unavailable at startup` or `Metrics DB write failed` starts an outage, `Metrics DB still unavailable after Xs` repeats while it lasts, and `Metrics DB recovered after Xs; flushed N buffered events (M dropped)` ends it; the M dropped events are a permanent gap. A start with no recovery means the pipeline is down now.
-2. **Errors.** From the metrics: each `error`, `synthesis_error`, `detection_error`, `document_extraction_error`, `page_extraction_error` and `job_dlq`. From the logs: each ERROR and WARNING. For each distinct message, give what it says, its count, its first and last time, and its request context, and read the code path behind it.
+   TIMESCALEDB JOBS is deterministic too. A FAILING job is an issue: a failing continuous aggregate refresh leaves `metrics_hourly` and `metrics_daily` behind `metrics_event`, a failing retention policy lets the metrics DB grow without bound. Name the job, since when it fails, and its error; `data/timescale_jobs.csv` and `data/timescale_job_errors.csv` hold the full export. Runs cut off without an error line up with metrics-db restarts, which deploys cause.
+2. **Log coverage.** LOG COVERAGE is deterministic and stands as given. LOG LOSS means the synced logs begin after the window start: the time before their first record is unobserved, not quiet. A LOG GAP is a stretch inside the window with no log record at all: when the metrics show requests, syntheses or extractions in it, the logs were lost; when they show nothing either, the gateway may have been down. Report LOG LOSS and every gap the metrics do not explain as an issue, say which part of the window the log-based findings cover, and do not count errors as absent for the uncovered part.
+3. **Errors.** From the metrics: each `error`, `synthesis_error`, `detection_error`, `document_extraction_error`, `page_extraction_error` and `job_dlq`. From the logs: each ERROR and WARNING. For each distinct message, give what it says, its count, its first and last time, and its request context, and read the code path behind it.
    - `Background task <name> crashed` or `Background task <name> exited unexpectedly`: that loop is gone until the gateway restarts. It is a P0; say what has stopped (billing-consumer gone means nothing is billed).
    - A stuck loop backs off from 1 s to 60 s, so it logs about one error a minute. Judge it by the span from first to last occurrence, since a low count can still be a dead loop.
    - A `page_extraction_error` with status 402 (`RESOURCE_EXHAUSTED`, "prepayment credits are depleted"): the Gemini prepay balance is empty, and every AI Transform upload fails until someone buys credits in AI Studio. A P0 while it lasts; give when it started and whether a later successful Gemini page shows it ended.
    - `Auth email to an address at <domain> failed`: someone could not sign in by email or confirm an email change. Always an issue; the exception says whether SMTP rejected the credentials, the recipient or the connection.
    - Warnings that climb toward errors are a pattern to report.
-3. **Queues and workers.** Queue depth and wait against the thresholds below. Latency, throughput and error rate per `worker_id`, and any outlier among them. Requeues that cluster on one worker or one error.
-4. **Documents and extraction.** Volume and errors per `processor_slug`, and duration outliers per processor. Gemini 429s, 5xx responses and token spikes.
-5. **Billing.** BILLING RECONCILIATION is pre-computed. A non-zero delta on a completed day is lost billing events; today's partial day may still be in flight. A liveness flag means billing fell more than an hour behind synthesis. A shift in the billed-to-synthesized character ratio with no change in model mix is a billing bug. Also check `stripe_webhook` latency and 500s, and any `billing_sync_drift`.
-6. **Edge and proxy.** In CLOUDFLARE ANALYTICS, a 504 with `originResponseStatus` 0 (origin_unreachable) is the Cloudflare-to-Hetzner path; a non-zero origin status is the origin failing. Line up 5xx hours with DEPLOYS and the gateway logs. In PROXY DIAGNOSTICS, slow and 5xx lines carry UTC times on the gateway log's clock. A 500 on an API path is a gateway bug; a 502 is Traefik failing to reach the service.
-7. **Disk.** Growth in DISK_USAGE and DISK_HISTORY, against the cache caps.
-8. **Saved audio files.** Count `audio_export_built` per day, with its bytes and its users. Normal is no `audio_export_deleted_early`, no `audio_export_refused` with reason `no_room`, and a cut-off download now and then: the bytes built in any 24 hours stay well under 5 GB. Flag every file deleted early and every `no_room` refusal, with the hours they fell in and, by `user_id`, whose builds caused them: they mean the saved files churned, and people lost files they had saved, or could not save one. They are an anomaly; they are an issue when one user's builds account for most of them (a flood pushing other people's files out), or when `no_room` refusals recur on more than one day (the bound is too small for real use). A `larger_than_bound` refusal is one user picking more than 5 GB of audio and being told so; a pattern only if it recurs. A few cut-off downloads are slow connections; a steady run of them, day after day, means the deadline is too tight for real clients.
+4. **Queues and workers.** Queue depth and wait against the thresholds below. Latency, throughput and error rate per `worker_id`, and any outlier among them. Requeues that cluster on one worker or one error.
+5. **Documents and extraction.** Volume and errors per `processor_slug`, and duration outliers per processor. Gemini 429s, 5xx responses and token spikes.
+6. **Billing.** BILLING RECONCILIATION is pre-computed. A non-zero delta on a completed day is lost billing events; today's partial day may still be in flight. A liveness flag means billing fell more than an hour behind synthesis. A shift in the billed-to-synthesized character ratio with no change in model mix is a billing bug. Also check `stripe_webhook` latency and 500s, and any `billing_sync_drift`.
+7. **Edge and proxy.** Every CLOUDFLARE ANALYTICS figure counts end-user requests only. The line on Cloudflare internal subrequests (mostly `earlyHintsCache`, a 504 on every Early Hints cache miss) is Cloudflare's own bookkeeping: those never reach the origin and never reach a user, so they are no finding whatever their count. Among end-user requests, a 504 with `originResponseStatus` 0 (origin_unreachable) is the Cloudflare-to-Hetzner path; a non-zero origin status is the origin failing. Line each 5xx hour up with DEPLOYS and the gateway logs, and say from its client IPs whether it hit many users or one client. In PROXY DIAGNOSTICS, slow and 5xx lines carry UTC times on the gateway log's clock. A 500 on an API path is a gateway bug; a 502 is Traefik failing to reach the service.
+8. **Disk.** Growth in DISK_USAGE and DISK_HISTORY, against the cache caps.
+9. **Saved audio files.** Count `audio_export_built` per day, with its bytes and its users. Normal is no `audio_export_deleted_early`, no `audio_export_refused` with reason `no_room`, and a cut-off download now and then: the bytes built in any 24 hours stay well under 5 GB. Flag every file deleted early and every `no_room` refusal, with the hours they fell in and, by `user_id`, whose builds caused them: they mean the saved files churned, and people lost files they had saved, or could not save one. They are an anomaly; they are an issue when one user's builds account for most of them (a flood pushing other people's files out), or when `no_room` refusals recur on more than one day (the bound is too small for real use). A `larger_than_bound` refusal is one user picking more than 5 GB of audio and being told so; a pattern only if it recurs. A few cut-off downloads are slow connections; a steady run of them, day after day, means the deadline is too tight for real clients.
 
 ## Fix check
 
@@ -242,7 +263,6 @@ These are expected, and become issues only when they change shape:
 - No vacuum events: the gateway vacuums the SQLite cache only past 2.0× bloat, checked daily, so none means it is under that.
 - `Billing consumer group missing (Redis reset?), re-creating`: once per Redis restart, and self-healing. A run of them means Redis restarts in a loop.
 - Short Redis blips at deploy times. They matter when they come more often than deploys, or away from deploy times.
-- Cloudflare 504s on about 10–12% of requests, all origin_unreachable.
 - A low cache hit ratio: most requests are unique text × voice × model.
 - Slow static assets (JS, CSS) in Traefik: slow client connections.
 - Little or no traffic, unless it changed suddenly.
@@ -256,7 +276,7 @@ These are expected, and become issues only when they change shape:
 | Queue wait, TTS | <15 s | >25 s sustained |
 | Queue wait, YOLO | <5 s | >8 s sustained |
 | Requeues | rare, isolated | a pattern (same worker, same error) |
-| Cloudflare 504 rate | <15% | >20%, or any non-zero origin status |
+| Cloudflare 5xx rate, end users | <1% | >2% over a day, or any non-zero origin status |
 | Cloudflare cache hit ratio | low | <1% sustained (the cache rule is broken) |
 
 ## Report
@@ -281,20 +301,36 @@ EOF
 
 echo "Running Claude analysis..."
 
-# The agent runs on this machine, so its reach is set here. --restricted keeps
-# Read, Grep and Glob inside this checkout and refuses every write; .env holds
-# prod secrets and is denied. Bash runs only the commands allowed below, and
-# DuckDB's -safe mode shuts it out of every file but the database, of the
-# environment and of extensions. Every run is logged by model-runs.
+# The agent runs on this machine, so its reach is set here. It works in a clone
+# of this checkout with the synced data linked in, outside the checkout, so no
+# .env, which holds prod secrets, is in it or above it: --restricted keeps Read, Grep and Glob inside that directory and
+# refuses every write, and Claude Code refuses a Bash command whose paths leave
+# it, so a recursive grep or jq has no .env to find. Commands naming one are
+# denied besides. Bash runs only the commands allowed below; jq is kept from the
+# environment, and DuckDB's -safe mode shuts it out of every file but the
+# database, of the environment and of extensions. Every run is logged by model-runs.
+RUN_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}"
+mkdir -p "$RUN_CACHE"
+RUN_DIR=$(mktemp -d "$RUN_CACHE/yapit-report-run.XXXXXX")
+git clone -q --shared "$PROJECT_DIR" "$RUN_DIR"
+# Hard links where the cache shares the checkout's filesystem, a copy where not.
+cp -al "$PROJECT_DIR/data" "$RUN_DIR/data" 2>/dev/null \
+    || { rm -rf "$RUN_DIR/data" && cp -a "$PROJECT_DIR/data" "$RUN_DIR/data"; }
+
 run_analysis() {
+    cd "$RUN_DIR"
     CLAUDECODE= model-runs run --site yapit-health-report --timeout 1800 --json -- \
         claude -p --model opus --effort high --system-prompt "$PROMPT" \
         --setting-sources "" --strict-mcp-config --disable-slash-commands \
         --settings '{"autoMemoryEnabled": false}' --restricted \
         --tools "Read,Grep,Glob,Bash" \
         --allowedTools "Bash(duckdb -readonly -safe data/metrics.duckdb *)" \
+            "Bash(duckdb -csv -readonly -safe data/metrics.duckdb *)" \
+            "Bash(duckdb -json -readonly -safe data/metrics.duckdb *)" \
+            "Bash(jq *)" "Bash(grep *)" "Bash(scripts/gateway_log.py *)" \
             "Bash(git log)" "Bash(git log *)" "Bash(git show *)" \
-        --disallowedTools "Read(./.env*)" "Bash(git *--output*)" \
+        --disallowedTools "Read(./.env*)" "Bash(*.env*)" "Bash(jq *env*)" "Bash(jq *ENV*)" \
+            "Bash(git *--output*)" \
         --permission-mode manual --permission-prompts none \
         <<<"$EXTRA_CONTEXT" 2>>"$REPORT_DIR/claude-stderr.log"
 }
