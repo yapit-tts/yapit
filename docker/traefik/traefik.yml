@@ -24,6 +24,9 @@ entryPoints:
           scheme: https
   websecure:
     address: :443
+    transport:
+      respondingTimeouts:
+        readTimeout: 15m
 
 api:
   insecure: false
