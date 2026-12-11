@@ -25,10 +25,10 @@ const web = await stubWeb((req, res) => {
 		res.writeHead(200, { "Content-Type": "text/css" });
 		return res.end(STYLES);
 	}
-	const browser = req.headers.accept?.includes("image/");
 	if (req.url === "/chart") return html(res, page(PROSE + CHART));
 	// In the browser the article loses its text, as a page can whose script rewrites it.
-	if (req.url === "/chart-emptied") return html(res, page(browser ? CHART : PROSE + CHART));
+	if (req.url === "/chart-emptied")
+		return html(res, page(`${PROSE}${CHART}<script>document.querySelectorAll("article p").forEach((p) => p.remove());</script>`));
 	if (req.url === "/canvas")
 		return html(
 			res,
@@ -40,7 +40,7 @@ const web = await stubWeb((req, res) => {
 const service = await web.start();
 after(() => service.close());
 
-const extract = (url) => service.post("/extract", { url, timeout_ms: 20_000 });
+const extract = (url) => service.extractLink(url);
 
 test("an inline SVG keeps the stroke, dashes, colours and font size its stylesheet gives it", async () => {
 	const { body } = await extract("http://site.test/chart");

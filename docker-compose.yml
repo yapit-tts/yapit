@@ -114,8 +114,6 @@ services:
         condition: service_started
       postgres:
         condition: service_healthy
-      smokescreen:
-        condition: service_started
       defuddle:
         condition: service_healthy
     restart: unless-stopped

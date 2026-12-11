@@ -40,6 +40,9 @@ export async function stubWeb(handler, { signs = false } = {}) {
 				r.pipe(res);
 			},
 		);
+		// A dropped connection on either side drops the other, as smokescreen does.
+		upstream.on("error", () => res.destroy());
+		res.on("close", () => upstream.destroy());
 		req.pipe(upstream);
 	});
 	proxy.on("connect", (req, socket, head) => {
@@ -71,6 +74,17 @@ export async function stubWeb(handler, { signs = false } = {}) {
 					const r = await fetch(base + path, { method: "POST", body: JSON.stringify(body) });
 					return { status: r.status, body: await r.json() };
 				},
+				/** A link fetched and, where the fetch answers, its page extracted, as the gateway asks for both. */
+				extractLink: async (url) => {
+					const fetched = await fetch(base + "/fetch", { method: "POST", body: JSON.stringify(FETCH(url)) });
+					if (!fetched.ok) return { status: fetched.status, body: await fetched.json() };
+					const headers = { "Yapit-Url": fetched.headers.get("yapit-url"), "Yapit-Status": fetched.headers.get("yapit-status") };
+					if (fetched.headers.has("content-type")) headers["Content-Type"] = fetched.headers.get("content-type");
+					const r = await fetch(base + "/extract-fetched", { method: "POST", headers, body: await fetched.arrayBuffer() });
+					return { status: r.status, body: await r.json() };
+				},
+				/** The service's response itself, its body unread. */
+				send: (path, body) => fetch(base + path, { method: "POST", body: JSON.stringify(body) }),
 				close: async () => {
 					await service.closeBrowser();
 					service.server.close();
@@ -108,6 +122,15 @@ export const ARTICLE = `<!doctype html><html><head><title>A walk in Vienna</titl
 
 /** An app shell: no text until a script runs, so the cascade reaches Chromium. */
 export const SHELL = `<!doctype html><html><head><title>App</title></head><body><div id="root"></div></body></html>`;
+
+/** An app shell whose script writes the article, as an SPA does. */
+export const RENDERED = SHELL.replace(
+	"</body>",
+	`<script>document.getElementById("root").innerHTML = ${JSON.stringify(ARTICLE.match(/<article>[\s\S]*<\/article>/)[0])};</script></body>`,
+);
+
+/** The service's fetch of a link, as the gateway asks for it. */
+export const FETCH = (url) => ({ url, max_bytes: 100 * 1024 * 1024 });
 
 export function signedFor(authority) {
 	return {

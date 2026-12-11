@@ -19,7 +19,7 @@ flowchart TD
         GW --> PG[(Postgres)] & Redis[(Redis)] & SQLite[(SQLite Caches)]
         GW --> TS[(TimescaleDB)]
 
-        GW --> Smoke["Smokescreen (SSRF proxy)"]
+        GW --> Defuddle["Defuddle<br/>(the one fetcher, website extraction)"] --> Smoke["Smokescreen (SSRF proxy)"]
 
         Redis -->|pull jobs| TTS["TTS Workers<br/>(Kokoro, OpenAI-compat)"]
         Redis -->|pull jobs| YOLO["YOLO Figure Workers"]
@@ -122,20 +122,19 @@ this to the user, then calls the create endpoint with the cache key.
 
 ```mermaid
 flowchart TD
-    URL["URL"] --> S1["Static fetch (normal UA)<br/>linkedom + defuddle"]
+    URL["URL"] --> F["POST /prepare: fetch, once (POST /fetch)<br/>bytes cached with the URL after redirects"]
+    F --> W["POST /website: the cached bytes<br/>(POST /extract-fetched)"]
+    W --> S1["Static<br/>linkedom + defuddle"]
     S1 --> C1{"wordCount > 0?"}
     C1 -->|Yes| SVG{"inline SVG?"}
     SVG -->|No| RESOLVE["Resolve relative URLs"]
     SVG -->|Yes| PWS["Playwright, figures styled<br/>(static result if it loses text or fails)"]
     PWS --> RESOLVE
-    C1 -->|No| S2["Static fetch (bot UA)<br/>linkedom + defuddle"]
-    S2 --> C2{"wordCount > 0?"}
-    C2 -->|Yes| RESOLVE
-    C2 -->|No| PW["Playwright (Chromium)<br/>networkidle + defuddle bundle"]
+    C1 -->|No| PW["Playwright (Chromium), served the fetched document<br/>defuddle bundle"]
     PW --> RESOLVE
 ```
 
-All fetches go through Smokescreen SSRF proxy, under one user agent, after a `robots.txt` check, and signed where a key is set ([[web-bot-auth]]); a refusal ends the cascade. Static path handles most content sites.
+All fetches go through Smokescreen SSRF proxy, under one user agent, after a `robots.txt` check, and signed where a key is set ([[web-bot-auth]]). The page is requested once, at `/prepare`: a refusal there ends it, and `/website` extracts the bytes the gateway cached, Chromium rendering them where it is needed. Static path handles most content sites.
 Playwright fallback for JS-rendered SPAs where HTML is an empty shell, and for pages with inline SVG figures, whose look only a browser that loads the stylesheet sees.
 
 ### AI extraction
@@ -155,8 +154,8 @@ sequenceDiagram
 
     Browser->>Gateway: POST /prepare {url}
     activate Gateway
-    Gateway->>External: Download via httpx (through Smokescreen)
-    External-->>Gateway: content
+    Gateway->>External: POST /fetch to the extraction service (through Smokescreen)
+    External-->>Gateway: content, streamed
     Note over Gateway: Cache by URL hash
     Gateway-->>Browser: {hash, metadata, uncached_pages}
     deactivate Gateway

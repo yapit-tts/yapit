@@ -69,10 +69,12 @@ def test_a_request_signature_matches_cloudflares_signer():
     )
 
 
-def test_a_self_hosted_instance_without_a_key_sends_requests_unsigned(monkeypatch):
+async def test_a_self_hosted_instance_without_a_key_signs_nothing(monkeypatch):
     monkeypatch.setattr(web_bot_auth, "_key", load_signing_key(rfc_9421_private_key(), "https://yapit.md"))
     web_bot_auth.init_web_bot_auth("", "http://localhost")
-    assert web_bot_auth.signature_headers("https://example.com/") == {}
+    async with signer_client() as client:
+        response = await client.post("/sign", json={"authority": "example.com"})
+    assert response.json() == {}
 
 
 async def test_the_signer_signs_the_authority_the_extraction_service_names(monkeypatch):
