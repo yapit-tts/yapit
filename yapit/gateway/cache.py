@@ -63,8 +63,8 @@ class Cache(abc.ABC):
         """Return the cache_ref for `key`, or None if missing."""
 
     @abc.abstractmethod
-    async def retrieve_data(self, key: str) -> bytes | None:
-        """Return raw bytes for `key`, or None if missing."""
+    async def retrieve_data(self, key: str, *, max_age_s: float | None = None) -> bytes | None:
+        """Return raw bytes for `key`, or None if missing or stored more than `max_age_s` ago."""
 
     @abc.abstractmethod
     async def delete(self, key: str) -> bool:
@@ -245,9 +245,10 @@ class SqliteCache(Cache):
     async def retrieve_ref(self, key: str) -> str | None:
         return key if await self.exists(key) else None
 
-    async def retrieve_data(self, key: str) -> bytes | None:
+    async def retrieve_data(self, key: str, *, max_age_s: float | None = None) -> bytes | None:
+        stored_after = time.time() - max_age_s if max_age_s is not None else float("-inf")
         db = await self._get_reader()
-        async with db.execute("SELECT data FROM cache WHERE key=?", (key,)) as cursor:
+        async with db.execute("SELECT data FROM cache WHERE key=? AND created_at>=?", (key, stored_after)) as cursor:
             row = await cursor.fetchone()
         if row:
             self._lru_pending.add(key)

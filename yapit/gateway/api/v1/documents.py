@@ -494,8 +494,7 @@ async def prepare_document(
 
     url_hash = hashlib.sha256(url.encode()).hexdigest()
 
-    # Check URL cache first (same URL within TTL = no download needed)
-    cached_data = await file_cache.retrieve_data(url_hash)
+    cached_data = await file_cache.retrieve_data(url_hash, max_age_s=settings.link_max_age_s)
     if cached_data:
         cached_doc = CachedDocument.model_validate_json(cached_data)
         await log_event(
