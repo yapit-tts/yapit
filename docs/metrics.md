@@ -66,7 +66,7 @@ The files a user saves from a document's audio (`yapit/gateway/audio_export.py`)
 - `batch_job_submitted` / `batch_job_complete` / `batch_job_failed` — Gemini batch extraction lifecycle
 
 ### Billing
-- `stripe_webhook` — Stripe webhook processing (duration_ms, event_type, errors)
+- `stripe_webhook` — A Stripe webhook the gateway handled (duration_ms, `status_code` it answered: 200, or 500 when the handler failed, with `data.error`; `data.event_type`). Event types it ignores leave none.
 - `billing_sync_drift` — Background sync detected drift from Stripe
 - `billing_processed` — TTS billing consumer batch (duration_ms, text_length, data.events_count, data.users_count). Reconcile count(synthesis_complete) vs sum(data.events_count) to detect lost billing events.
 

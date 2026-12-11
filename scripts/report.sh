@@ -224,7 +224,7 @@ Event types:
 - `extraction_estimate`; `page_extraction_complete` and `page_extraction_error`, one per Gemini page call, with token counts
 - `api_rate_limit`: every 429 from an external API, before the retry (`data.api_name`, `retry_count`)
 - `error` and `warning`: failures and near-failures the gateway caught itself (`data.message`). An `error` can mean work was silently dropped, such as audio that was synthesized but never cached.
-- `stripe_webhook` (`duration_ms`, `data.event_type`, `status_code` 500 when the handler crashed; Stripe gives up at 20 s), `billing_sync_drift` (a missed webhook: `data.user_id`, `data.drift`), `billing_processed` (`duration_ms`, `text_length`, `data.events_count`, `data.users_count`)
+- `stripe_webhook` (`duration_ms`, `data.event_type`, `status_code` 200 when handled, 500 when the handler crashed; Stripe gives up at 20 s), `billing_sync_drift` (a missed webhook: `data.user_id`, `data.drift`), `billing_processed` (`duration_ms`, `text_length`, `data.events_count`, `data.users_count`)
 - `url_fetch` (`duration_ms`, `data.content_type`, `data.size_bytes`, or `data.error`)
 - `audio_export_built` (`user_id`, `data.format`, `data.seconds`, `data.bytes`), `audio_export_deleted_early` (a saved file the 5 GB bound deleted before its 24 hours: `data.bytes`, and `user_id` whose build needed the room), `audio_export_refused` (a build that found no room and failed: `user_id`, `data.reason` `larger_than_bound` or `no_room`, `data.bytes`, `data.while_building`), `audio_export_download_cut_off` (`data.bytes`)
 
