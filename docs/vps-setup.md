@@ -28,9 +28,7 @@ VPS (Hetzner)
 - **Type:** CX33 (4 vCPU, 8 GB RAM, 80 GB SSD). Hetzner's cost-optimized CX plans are often out of stock; the API's `server_types` endpoint says per location when one is orderable.
 - **Domain:** yapit.md
 - **Address:** scripts reach the VPS as `VPS_HOST=yapit-prod` (from `.env`), which the `yapit-prod` ssh alias in the dotfiles (`nix/home/common.nix`) maps to the Tailscale IP. The external workers connect by IP too: `WORKER_REDIS_URL` in `.env.sops` holds `redis://<tailscale-ip>:6379/0`, because pc runs Tailscale with `--accept-dns=false` and its containers cannot resolve MagicDNS names. The public IP is referenced only by the three Cloudflare A records.
-- **Swap:** 4 GB swapfile (`/swapfile`, swappiness 10) — Hetzner images ship without swap; the stack idles at ~3.5 GB, so this is OOM headroom, not working memory
-- **Docker log rotation:** `/etc/docker/daemon.json` — 50MB x 3 files per container
-- **`no-new-privileges: true`** in daemon.json — prevents privilege escalation via setuid binaries in all containers. Required because Swarm ignores per-service `security_opt`.
+- **OS:** NixOS since 2026-12-17. The whole host is `nixosConfigurations.yapit-prod` in max's [dotfiles flake](https://github.com/MaxWolf-01/dotfiles): `nix/nixos/yapit-prod/configuration.nix`, on top of `nix/nixos/hetzner-vps.nix`, which it shares with Jarvis's server. Swap, Docker and its daemon settings (log rotation, `no-new-privileges`, which Swarm needs because it ignores per-service `security_opt`), sshd, the host firewall and the firewall sync timer are declared there; a change to them is a commit there and `deploy yapit-prod`, never an edit on the box. Anyone self-hosting needs only a Linux host with Docker: the sections from Swarm on apply to any of them.
 
 **Deploy log:** `/opt/yapit/deploys.log` on the VPS. Every `deploy.sh` run appends one line to it, from whichever checkout or machine ran it; `report.sh` reads it under DEPLOYS, whose heading in that script says what a line holds.
 
@@ -38,51 +36,32 @@ VPS (Hetzner)
 
 ## Initial Setup
 
-### 1. System Prep
+A new server is installed from the flake with nixos-anywhere, which wipes its disk: everything under `/opt/yapit` and in the Docker volumes moves off it first and back afterwards.
 
-```bash
-ssh root@<VPS_IP>
-apt update && apt upgrade -y
-apt install -y sqlite3 jq rsync  # sqlite3: metrics DB access; jq: firewall sync script
-# hcloud CLI (firewall sync) — manual binary install:
-curl -sL https://github.com/hetznercloud/cli/releases/latest/download/hcloud-linux-amd64.tar.gz | tar xz -C /usr/local/bin hcloud
-# Swapfile (Hetzner images have none):
-fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
-echo "/swapfile none swap sw 0 0" >> /etc/fstab
-echo "vm.swappiness=10" > /etc/sysctl.d/99-swappiness.conf && sysctl -w vm.swappiness=10
-```
-
-### 2. Install Docker
-
-```bash
-curl -fsSL https://get.docker.com | sh
-```
-
-### 3. Initialize Swarm + Network
+### 1. Initialize Swarm + Network
 
 ```bash
 docker swarm init --advertise-addr <public-ipv4>  # the box has a Tailscale IP too, so swarm asks which
 docker network create --driver overlay --attachable yapit-network
 ```
 
-### 4. Create Directories
+### 2. Create Directories
 
 ```bash
 mkdir -p /opt/yapit/traefik/dynamic /opt/yapit/traefik/certs /opt/yapit/deploy
 ```
 
-### 5. Tailscale, then the firewall
+### 3. Tailscale, then the firewall
 
-`firewall-1` has no port 22, so a new server is created without it and gets it only once Tailscale ssh works.
+`firewall-1` has no port 22, so a new server is created without it and gets it only once Tailscale ssh works. The flake runs Tailscale with `--accept-dns=false`; a fresh node logs in once (an install that carries over `/var/lib/tailscale` is already the same node):
 
 ```bash
-curl -fsSL https://tailscale.com/install.sh | sh
-tailscale up --hostname=yapit-prod --accept-dns=false --advertise-tags=tag:server
+tailscale up --hostname=yapit-prod --advertise-tags=tag:server
 ```
 
 `tailscale up` prints a login URL. The tailnet has Tailnet Lock on, so the new node stays locked out after login until a node with a trusted key (max's laptop) signs it: `tailscale lock status` on the new node prints the `tailscale lock sign …` command to run there. `tag:server` disables key expiry. If the name `yapit-prod` is still held by the old server, Tailscale assigns `yapit-prod-1` and keeps it; rename the machine in the admin console.
 
-Then attach `firewall-1` to the server (Hetzner console or `hcloud firewall apply-to-resource`) and add the firewall sync cron (see Firewall below).
+Then attach `firewall-1` to the server (Hetzner console or `hcloud firewall apply-to-resource`); the firewall sync timer starts with the system (see Firewall below).
 
 ## Cloudflare Setup
 
@@ -177,19 +156,13 @@ ssh yapit-prod 'cd /opt/yapit/traefik && docker compose -p edge -f compose.yml u
 
 ### SSH
 
-Config at `/etc/ssh/sshd_config.d/hardening.conf`:
-```
-PasswordAuthentication no
-X11Forwarding no
-```
-
-Key-only auth. X11 forwarding disabled (headless server, no GUI needed).
+Key only, root by key, no X11 forwarding: `services.openssh` in the dotfiles' `hetzner-vps.nix`.
 
 ### Firewall
 
-**One layer:** the Hetzner Cloud Firewall. UFW is installed and inactive (see below).
+**Two layers:** the Hetzner Cloud Firewall in front, and the host's own behind it, so one wrong Hetzner rule opens nothing.
 
-**Hetzner Cloud Firewall (`firewall-1`)** — managed automatically by `scripts/sync-cf-firewall.sh` (hourly cron). Do not hand-edit rules in Console — next cron run overwrites them.
+**Hetzner Cloud Firewall (`firewall-1`)** — managed automatically by `scripts/sync-cf-firewall.sh` (hourly timer). Do not hand-edit rules in Console — the next run overwrites them.
 
 | Port | Source | Description |
 |------|--------|-------------|
@@ -204,12 +177,10 @@ Script: fetches CF IPs from `api.cloudflare.com/client/v4/ips`, validates, atomi
 VPS paths:
 - Script: `/opt/yapit/sync-cf-firewall.sh` (synced automatically by `deploy.sh`)
 - Env (token, firewall name, ALERT_* email settings): `/opt/yapit/.env.firewall` (mode 600). The token is `_HCLOUD_TOKEN` in `.env.sops`.
-- Log: `/var/log/cf-firewall-sync.log`
-- Cron: `0 * * * *` (hourly) — **created manually** (`crontab -e`), deploy.sh only syncs the script; on a fresh server the crontab entry must be added by hand
+- Log: the journal, `journalctl -u sync-cf-firewall`
+- Schedule: `sync-cf-firewall.timer`, hourly, declared in the dotfiles flake; deploy.sh only syncs the script
 
-**UFW:** No rules (SSH removed). Hetzner firewall is the real gate, Docker bypasses UFW anyway.
-
-Tailscale traffic bypasses UFW (uses its own tun interface + routing rules).
+**Host firewall:** NixOS's firewall drops everything arriving on the public interface, with `tailscale0` trusted. Docker's published ports bypass it, so a second filter in Docker's `DOCKER-USER` chain (the dotfiles' `nix/nixos/docker-public-filter.nix`) lets only 80 and 443 reach a container from the public interface. Redis and Swarm's other published ports answer on the tailnet alone.
 
 ## Gotchas
 
@@ -253,7 +224,7 @@ ports:
     mode: host
 ```
 
-**Security model:** the Hetzner firewall blocks external access to these ports; workers reach them over Tailscale.
+**Security model:** the host's `DOCKER-USER` filter and the Hetzner firewall both keep these ports off the public interface (Firewall, above); workers reach them over Tailscale.
 
 ### Container IP caching after redeploy
 
