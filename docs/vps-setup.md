@@ -131,7 +131,7 @@ An upload may take up to 15 minutes to arrive: the `readTimeout` of the `websecu
 
 | Hop | What bounds an upload |
 |-----|-----------------------|
-| Cloudflare | Streams the body to Traefik, buffering only a prefix (Request Body Buffering "Standard"); its [connection limits](https://developers.cloudflare.com/fundamentals/reference/connection-limits/) name no total time for a request body, and the 125 s Proxy Read Timeout (a 524) waits on the origin's response |
+| Cloudflare | Buffers the whole body of `/api/v1/documents/prepare/upload` before sending it on, by the dashboard Configuration Rule "Buffer document uploads" (`http.request.uri.path eq "/api/v1/documents/prepare/upload"`, Request Body Buffering = Full). Its 125 s Proxy Read Timeout runs from the start of the request, so without the rule an upload taking over about two minutes gets a 524 while the body is still streaming. The rule exists only in the dashboard |
 | Traefik | `readTimeout: 15m`, the whole request |
 | nginx | `client_body_timeout` 60 s (default) between two reads of the body; buffers the whole body before passing it on |
 | uvicorn | Receives the body from nginx at local speed |
