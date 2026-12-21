@@ -79,6 +79,7 @@ async def _check_processing_set(
     max_retries: int,
 ) -> None:
     entries = await redis.hgetall(processing_key)
+    worker_id = processing_key.decode().split(":", 2)[2]
     now = time.time()
 
     for job_id_bytes, entry_json in entries.items():
@@ -95,7 +96,7 @@ async def _check_processing_set(
         dlq_key = entry["dlq_key"]
         queue_type, model_slug = parse_queue_name(queue_name)
 
-        logger.bind(job_id=job_id, queue_type=queue_type, model_slug=model_slug).warning(
+        logger.bind(job_id=job_id, queue_type=queue_type, model_slug=model_slug, worker_id=worker_id).warning(
             f"Job stuck for {age:.1f}s, retry_count={retry_count}"
         )
 
@@ -126,6 +127,7 @@ async def _check_processing_set(
                 "job_dlq",
                 queue_type=queue_type,
                 model_slug=model_slug,
+                worker_id=worker_id,
                 retry_count=retry_count,
                 data={"job_id": job_id, "stuck_seconds": age},
             )
@@ -137,6 +139,7 @@ async def _check_processing_set(
                 "job_requeued",
                 queue_type=queue_type,
                 model_slug=model_slug,
+                worker_id=worker_id,
                 retry_count=retry_count + 1,
                 data={"job_id": job_id, "stuck_seconds": age},
             )

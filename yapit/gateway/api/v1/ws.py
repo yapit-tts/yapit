@@ -34,7 +34,7 @@ from yapit.gateway.deps import get_model, get_voice
 from yapit.gateway.domain_models import Document, readable_by
 from yapit.gateway.exceptions import ResourceNotFoundError
 from yapit.gateway.metrics import log_error, log_event
-from yapit.gateway.synthesis import CachedResult, ErrorResult, request_synthesis
+from yapit.gateway.synthesis import CachedResult, ErrorResult, record_evicted, request_synthesis
 
 router = APIRouter(tags=["websocket"])
 
@@ -349,6 +349,8 @@ async def _handle_cursor_moved(
     # (not yet pulled by a worker). Without this, future requests for the same
     # variant see "already processing" but nobody is.
     removed = [(jid, job) for (jid, _, job), was_removed in zip(has_job, zrem_results) if was_removed]
+    for _, job in removed:
+        record_evicted(job, "cursor_moved")
     if removed:
         async with redis.pipeline() as pipe:
             for _, job in removed:

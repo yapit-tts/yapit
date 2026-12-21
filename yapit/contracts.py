@@ -201,4 +201,5 @@ class YoloResult(BaseModel):
     page_height: int | None
     worker_id: str
     processing_time_ms: int
+    queue_wait_ms: int | None = None  # None from a worker older than the field, and on a result the gateway made
     error: str | None = None

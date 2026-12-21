@@ -144,6 +144,7 @@ def request_credentials(
 
 
 async def identify_caller(
+    request: Request,
     response: Response,
     settings: Annotated[Settings, Depends(get_settings)],
     db: Annotated[AsyncSession, Depends(get_db_session)],
@@ -159,6 +160,8 @@ async def identify_caller(
         )
     if caller.session_renewed and caller.session_expires is not None and credentials.session_token:
         set_session_cookie(response, credentials.session_token, caller.session_expires, settings)
+    if caller.user is not None:
+        request.state.user_id = caller.user.id
     return caller
 
 

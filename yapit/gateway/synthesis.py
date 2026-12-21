@@ -27,7 +27,7 @@ from yapit.contracts import (
 from yapit.gateway.cache import Cache
 from yapit.gateway.domain_models import BlockVariant, TTSModel, UsageType, Voice
 from yapit.gateway.exceptions import UsageLimitExceededError
-from yapit.gateway.metrics import log_event
+from yapit.gateway.metrics import log_event, record_event
 from yapit.gateway.usage import check_usage_limit
 from yapit.queue import QueueConfig, push_job
 
@@ -246,6 +246,24 @@ async def _queue_job(
     )
 
     return QueuedResult(variant_hash=variant_hash, job_id=job_id_str)
+
+
+EvictionReason = Literal["cursor_moved", "audio_job_cancelled"]
+
+
+def record_evicted(job: SynthesisJob, reason: EvictionReason) -> None:
+    """Record a queued job taken off the queue on purpose, so it does not read as a dropped one."""
+    record_event(
+        "synthesis_evicted",
+        variant_hash=job.variant_hash,
+        model_slug=job.model_slug,
+        voice_slug=job.voice_slug,
+        user_id=job.user_id,
+        document_id=str(job.document_id),
+        block_idx=job.block_idx,
+        queue_type="tts",
+        data={"job_id": str(job.job_id), "reason": reason},
+    )
 
 
 async def synthesize_and_wait(

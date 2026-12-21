@@ -21,17 +21,23 @@ Why this exists: Swarm deploys race the gateway (`update_config: start-first`) a
 - `synthesis_queued` — Job pushed to queue (queue_depth, queue_type)
 - `synthesis_complete` — Worker finished (queue_wait_ms, worker_id, queue_type)
 - `synthesis_error` — Synthesis failed
+- `synthesis_evicted` — A queued job taken off the queue on purpose before a worker pulled it, so it has no `synthesis_complete` (user_id, document_id, block_idx, variant_hash, `data.job_id`, `data.reason`)
+  - `data.reason` `cursor_moved`: playback jumped away from the blocks it had asked for
+  - `data.reason` `audio_job_cancelled`: the audio job awaiting it was cancelled or replaced
 
 ### Reliability
-- `job_requeued` — Visibility timeout fired, job re-queued
-- `job_dlq` — Job exceeded max retries, moved to dead letter queue
+- `job_requeued` — Visibility timeout fired, job re-queued (`worker_id` that held it, retry_count, `data.stuck_seconds`)
+- `job_dlq` — Job exceeded max retries, moved to dead letter queue (`worker_id` that held it last)
 
 ### Liveness
+- `gateway_started` — Once per gateway process, at startup, to match a restart to a line in the VPS deploy log (`data.commit`, `data.container`)
+  - `data.commit`: the `GIT_COMMIT` the image was built from, `unknown` for a local build. CI tags each gateway image `ghcr.io/yapit-tts/gateway:<commit>`, so it names the image too.
+  - `data.container`: the hostname, which in Docker is the container id
 - `heartbeat` — Written by the metrics writer after `HEARTBEAT_INTERVAL_S` without any other write (and on its first idle tick). No other fields; the freshness check's only input.
 
 ### Detection (YOLO)
 - `detection_queued` — Detection job pushed (queue_depth)
-- `detection_complete` / `detection_error` — Worker results (worker_id, processing_time)
+- `detection_complete` / `detection_error` — Worker results (worker_id, `worker_latency_ms` its processing time, `queue_wait_ms` from push or requeue to the worker taking it)
 
 ### Document Extraction
 - `document_extraction_complete` — Emitted for every document extraction (all paths). `processor_slug` identifies the method: `pymupdf`, `epub`, `passthrough`, `defuddle:static`, `defuddle:static-bot`, `defuddle:playwright`, `defuddle:playwright-styled`, `gemini`. Has `duration_ms` (top-level column), `data.chars`, `data.images`, `data.pages`.
@@ -64,7 +70,7 @@ The files a user saves from a document's audio (`yapit/gateway/audio_export.py`)
 - `batch_job_submitted` / `batch_job_complete` / `batch_job_failed` — Gemini batch extraction lifecycle
 
 ### Billing
-- `stripe_webhook` — Stripe webhook processing (duration_ms, event_type, errors)
+- `stripe_webhook` — A Stripe webhook the gateway handled (duration_ms, `status_code` it answered: 200, or 500 when the handler failed, with `data.error`; `data.event_type`). Event types it ignores leave none.
 - `billing_sync_drift` — Background sync detected drift from Stripe
 - `billing_processed` — TTS billing consumer batch (duration_ms, text_length, data.events_count, data.users_count). Reconcile count(synthesis_complete) vs sum(data.events_count) to detect lost billing events.
 

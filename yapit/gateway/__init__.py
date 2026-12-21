@@ -1,5 +1,6 @@
 import asyncio
 import datetime as dt
+import socket
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 import redis.asyncio as redis
 import uvicorn
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 from loguru import logger
@@ -42,11 +44,13 @@ from yapit.gateway.domain_models import Document, UsageLog, UserPreferences
 from yapit.gateway.exceptions import APIError
 from yapit.gateway.logging_config import (
     RequestContextMiddleware,
+    api_error_handler,
     configure_logging,
     unhandled_exception_handler,
+    validation_error_handler,
 )
 from yapit.gateway.markdown.transformer import DocumentTransformer
-from yapit.gateway.metrics import init_metrics_db, start_metrics_writer, stop_metrics_writer
+from yapit.gateway.metrics import init_metrics_db, record_event, start_metrics_writer, stop_metrics_writer
 from yapit.gateway.openai_tts_adapter import OpenAITTSAdapter
 from yapit.gateway.ops_alert import send_ops_alert
 from yapit.gateway.rate_limit import limiter
@@ -63,6 +67,7 @@ MAX_RETRIES = 3
 USAGE_LOG_RETENTION_DAYS = 31
 GUEST_DOC_TTL_DAYS = 30
 EXTRACTION_PROMPT_PATH = Path(__file__).parent / "document" / "prompts" / "extraction.txt"
+VERSION_FILE = Path("/app/version.txt")  # written by the Dockerfile from the GIT_COMMIT build arg
 
 
 @asynccontextmanager
@@ -72,6 +77,7 @@ async def lifespan(app: FastAPI):
 
     await init_metrics_db(settings.metrics_database_url)
     await start_metrics_writer()
+    record_startup()
 
     init_db(settings)
     await prepare_database(settings)
@@ -288,6 +294,18 @@ async def lifespan(app: FastAPI):
     await app.state.redis_client.aclose()
 
 
+def running_commit() -> str:
+    try:
+        return VERSION_FILE.read_text().strip()
+    except FileNotFoundError:
+        return "unknown"
+
+
+def record_startup() -> None:
+    """Record which code this process runs; in Docker the hostname is the container id, which names its image."""
+    record_event("gateway_started", data={"commit": running_commit(), "container": socket.gethostname()})
+
+
 async def _cache_maintenance_task(caches: list[Cache]) -> None:
     """Background task to vacuum caches if bloated."""
     await asyncio.sleep(60)
@@ -404,14 +422,8 @@ def create_app(
             status_code=429, content={"detail": "Too many requests. Please wait a moment and try again."}
         )
 
-    @app.exception_handler(APIError)
-    async def api_error_handler(request: Request, exc: APIError):
-        if exc.status_code >= 500:
-            logger.exception(f"API error: {exc}")
-        else:
-            logger.warning(f"API error: {exc}")
-        return JSONResponse(status_code=exc.status_code, content=exc.to_dict())
-
+    app.exception_handler(APIError)(api_error_handler)
+    app.exception_handler(RequestValidationError)(validation_error_handler)
     app.add_exception_handler(Exception, unhandled_exception_handler)
 
     for r in v1_routers:
@@ -424,12 +436,7 @@ def create_app(
 
     @app.get("/version")
     async def version():
-        try:
-            with open("/app/version.txt") as f:
-                commit = f.read().strip()
-        except FileNotFoundError:
-            commit = "unknown"
-        return {"commit": commit}
+        return {"commit": running_commit()}
 
     @app.get("/v1/extraction-prompt")
     async def extraction_prompt():

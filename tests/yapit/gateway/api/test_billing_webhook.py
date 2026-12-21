@@ -288,7 +288,7 @@ async def test_webhook_dispatches_supported_event_and_logs_success(client, app, 
 
     log_event.assert_awaited_once()
     kwargs = log_event.await_args.kwargs
-    assert kwargs.get("status_code") is None
+    assert kwargs["status_code"] == 200
     assert kwargs["data"]["event_type"] == "invoice.payment_failed"
 
 

@@ -260,6 +260,7 @@ async def run_worker(redis_url: str, worker_id: str) -> None:
 
             job = YoloJob.model_validate_json(pulled.raw_job)
             start_time = time.time()
+            queue_wait_ms = int((start_time - pulled.queued_at) * 1000)
 
             await track_processing(
                 client,
@@ -283,6 +284,7 @@ async def run_worker(redis_url: str, worker_id: str) -> None:
                     page_height=height,
                     worker_id=worker_id,
                     processing_time_ms=processing_time_ms,
+                    queue_wait_ms=queue_wait_ms,
                 )
                 logger.info(f"Job {job.job_id}: {processing_time_ms}ms, {len(figures)} figures")
 
@@ -297,6 +299,7 @@ async def run_worker(redis_url: str, worker_id: str) -> None:
                     page_height=None,
                     worker_id=worker_id,
                     processing_time_ms=processing_time_ms,
+                    queue_wait_ms=queue_wait_ms,
                     error=str(e),
                 )
 

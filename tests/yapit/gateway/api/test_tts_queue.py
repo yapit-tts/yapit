@@ -46,10 +46,8 @@ class StuckAdapter(SynthAdapter):
         raise AssertionError("never synthesizes")
 
 
-async def test_a_retried_job_keeps_its_late_score(app, _test_settings):
-    redis = app.state.redis_client
-    late = time.time() + 120
-    job = SynthesisJob(
+def synthesis_job() -> SynthesisJob:
+    return SynthesisJob(
         job_id=uuid.uuid4(),
         variant_hash="job-block",
         user_id="reader",
@@ -60,18 +58,46 @@ async def test_a_retried_job_keeps_its_late_score(app, _test_settings):
         usage_multiplier=1.0,
         synthesis_parameters=SynthesisParameters(model="kokoro", voice="af_heart", text="A block."),
     )
-    await push_job(redis, CONFIG, str(job.job_id), job.model_dump_json().encode(), score=late)
 
+
+async def requeue_from_a_stuck_worker(redis, redis_url: str, job: SynthesisJob, score: float, max_retries: int = 3):
+    await push_job(redis, CONFIG, str(job.job_id), job.model_dump_json().encode(), score=score)
     adapter = StuckAdapter()
-    worker = asyncio.create_task(run_tts_worker(_test_settings.redis_url, "kokoro", adapter, "stuck-worker"))
+    worker = asyncio.create_task(run_tts_worker(redis_url, "kokoro", adapter, "stuck-worker"))
     try:
         await asyncio.wait_for(adapter.took_a_job.wait(), timeout=10)
-        await _scan_processing_sets(redis, "tts:processing:*", TTS_JOBS, visibility_timeout_s=0, max_retries=3)
+        await _scan_processing_sets(
+            redis, "tts:processing:*", TTS_JOBS, visibility_timeout_s=0, max_retries=max_retries
+        )
     finally:
         worker.cancel()
         await asyncio.gather(worker, return_exceptions=True)
 
+
+async def test_a_retried_job_keeps_its_late_score(app, _test_settings):
+    redis = app.state.redis_client
+    late = time.time() + 120
+    job = synthesis_job()
+
+    await requeue_from_a_stuck_worker(redis, _test_settings.redis_url, job, late)
+
     assert await redis.zscore(QUEUE, str(job.job_id)) == late
+
+
+async def test_a_requeue_names_the_worker_that_held_the_job(app, _test_settings, metrics_events):
+    await requeue_from_a_stuck_worker(app.state.redis_client, _test_settings.redis_url, synthesis_job(), time.time())
+
+    [requeued] = [e for e in metrics_events() if e["event_type"] == "job_requeued"]
+    assert requeued["worker_id"] == "stuck-worker"
+
+
+async def test_a_job_sent_to_the_dlq_names_the_worker_that_held_it(app, _test_settings, metrics_events):
+    await requeue_from_a_stuck_worker(
+        app.state.redis_client, _test_settings.redis_url, synthesis_job(), time.time(), max_retries=0
+    )
+
+    [dead] = [e for e in metrics_events() if e["event_type"] == "job_dlq"]
+    assert dead["worker_id"] == "stuck-worker"
 
 
 def worker_result(job_id: uuid.UUID, variant_hash: str) -> WorkerResult:

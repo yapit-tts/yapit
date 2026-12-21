@@ -308,7 +308,7 @@ async def stripe_webhook(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Webhook handler error")
 
     duration_ms = int((time.monotonic() - start) * 1000)
-    await log_event("stripe_webhook", duration_ms=duration_ms, data={"event_type": event.type})
+    await log_event("stripe_webhook", status_code=200, duration_ms=duration_ms, data={"event_type": event.type})
     return {"status": "ok"}
 
 

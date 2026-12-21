@@ -391,6 +391,20 @@ async def test_cancel_takes_the_jobs_waiting_blocks_off_the_queue(client, kokoro
     assert (job["status"], job["cached_blocks"]) == ("cancelled", 1)
 
 
+async def test_cancel_records_each_block_it_takes_off_the_queue_as_evicted(client, kokoro, pipeline, metrics_events):
+    document_id = await create_document(client, 50)
+    await start(client, document_id, 0, 49)
+    await pipeline.feed()
+    queued = {job.block_idx for job in await pipeline.queued_jobs()}
+    assert queued
+
+    await client.delete(f"/v1/documents/{document_id}/audio-job")
+
+    evicted = [e for e in metrics_events() if e["event_type"] == "synthesis_evicted"]
+    assert {e["block_idx"] for e in evicted} == queued
+    assert {(e["document_id"], e["data"]["reason"]) for e in evicted} == {(str(document_id), "audio_job_cancelled")}
+
+
 async def billed_documents(redis) -> set[uuid.UUID]:
     entries = await redis.xrange(TTS_BILLING_STREAM)
     return {uuid.UUID(json.loads(fields[b"data"])["document_id"]) for _, fields in entries}
@@ -481,7 +495,11 @@ async def test_a_cancel_just_after_the_top_up_checks_its_job_takes_the_block_off
     assert (job["status"], job["cached_blocks"]) == ("cancelled", 0)
 
 
-async def test_cancel_leaves_a_block_a_listener_waits_on(client, kokoro, pipeline, app, settings):
+def evicted_blocks(events: list[dict]) -> list[int]:
+    return sorted(e["block_idx"] for e in events if e["event_type"] == "synthesis_evicted")
+
+
+async def test_cancel_leaves_a_block_a_listener_waits_on(client, kokoro, pipeline, app, settings, metrics_events):
     document_id = await create_document(client, 50)
     await start(client, document_id, 0, 49)
     await pipeline.feed()
@@ -490,9 +508,10 @@ async def test_cancel_leaves_a_block_a_listener_waits_on(client, kokoro, pipelin
     await client.delete(f"/v1/documents/{document_id}/audio-job")
 
     assert [job.block_idx for job in await pipeline.queued_jobs()] == [7]
+    assert 7 not in evicted_blocks(metrics_events())
 
 
-async def test_cancel_leaves_the_blocks_another_users_job_awaits(client, kokoro, pipeline, app):
+async def test_cancel_leaves_the_blocks_another_users_job_awaits(client, kokoro, pipeline, app, metrics_events):
     document_id = await create_document(client, 10)
     await client.patch(f"/v1/documents/{document_id}", json={"is_public": True})
     await start(client, document_id, 0, 9)
@@ -501,6 +520,7 @@ async def test_cancel_leaves_the_blocks_another_users_job_awaits(client, kokoro,
     await pipeline.feed()
 
     await client.delete(f"/v1/documents/{document_id}/audio-job")
+    assert evicted_blocks(metrics_events()) == []
     await pipeline.run()
 
     assert len(pipeline.synthesized) == 10
@@ -526,7 +546,9 @@ async def test_two_jobs_over_the_same_blocks_synthesize_and_bill_each_block_once
             assert (await client.get(f"/v1/documents/{document_id}/audio-job")).json()["status"] == "done"
 
 
-async def test_a_cursor_move_leaves_a_block_a_job_awaits_in_the_queue(client, kokoro, pipeline, app, settings):
+async def test_a_cursor_move_leaves_a_block_a_job_awaits_in_the_queue(
+    client, kokoro, pipeline, app, settings, metrics_events
+):
     document_id = await create_document(client, 30)
     await listen(app, settings, document_id, block_idx=3)
     await start(client, document_id, 0, 9)
@@ -541,8 +563,30 @@ async def test_a_cursor_move_leaves_a_block_a_job_awaits_in_the_queue(client, ko
     pending = TTS_PENDING.format(user_id=DEFAULT_TEST_USER.id, document_id=document_id)
     assert not await app.state.redis_client.exists(pending)
     assert 3 in [job.block_idx for job in await pipeline.queued_jobs()]
+    assert 3 not in evicted_blocks(metrics_events())
     await pipeline.run()
     assert (await client.get(f"/v1/documents/{document_id}/audio-job")).json()["cached_blocks"] == 10
+
+
+async def test_a_cursor_move_records_each_block_it_takes_off_the_queue_as_evicted_and_not_one_a_worker_took(
+    client, kokoro, pipeline, app, settings, metrics_events
+):
+    document_id = await create_document(client, 30)
+    for block_idx in (3, 4, 5):
+        await listen(app, settings, document_id, block_idx=block_idx)
+    taken = await pipeline.pull()
+    assert taken is not None
+
+    await _handle_cursor_moved(
+        WSCursorMoved(document_id=document_id, cursor=20),
+        DEFAULT_TEST_USER,
+        app.state.redis_client,
+    )
+
+    evicted = [e for e in metrics_events() if e["event_type"] == "synthesis_evicted"]
+    assert sorted((e["block_idx"], e["data"]["reason"]) for e in evicted) == [
+        (block_idx, "cursor_moved") for block_idx in (3, 4, 5) if block_idx != taken.block_idx
+    ]
 
 
 async def test_a_job_whose_queued_blocks_were_lost_with_the_gateway_queues_them_again(client, kokoro, pipeline, app):
