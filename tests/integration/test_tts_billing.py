@@ -6,8 +6,6 @@ never runs). If that code path changes significantly, consider adding a proper t
 with a subscribed user that checks UsagePeriod counters before/after cache hits.
 """
 
-import asyncio
-
 import pytest
 
 from tests.integration.conftest import (
@@ -19,8 +17,12 @@ from tests.integration.conftest import (
 
 
 @pytest.mark.asyncio
-async def test_tts_usage_limit_exceeded(regular_ws_client, regular_document):
+async def test_tts_usage_limit_exceeded(regular_client, regular_ws_client, regular_document):
     """Test that TTS fails via WS when user has no subscription (free tier)."""
+    subscription = (await regular_client.get("/v1/users/me/subscription")).json()
+    if subscription.get("billing_enabled") is False:
+        pytest.skip("BILLING_ENABLED is off on this stack, so a free-tier user may synthesize")
+
     document_id = regular_document["id"]
     block_idx = regular_document["blocks"][0]["idx"]
 
@@ -31,10 +33,7 @@ async def test_tts_usage_limit_exceeded(regular_ws_client, regular_document):
         voice="af_heart",
     )
 
-    await asyncio.sleep(0.5)  # Wait for message
-
-    error_msgs = [m for m in regular_ws_client.messages if m.get("status") == "error"]
-    assert len(error_msgs) > 0, "If you set BILLING_ENABLED=false for dev, this test is expected to fail."
+    assert await regular_ws_client.wait_for_status(block_idx, "error", timeout=10.0) is not None
 
 
 @pytest.mark.asyncio
