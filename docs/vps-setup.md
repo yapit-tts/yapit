@@ -329,12 +329,12 @@ ssh root@yapit-prod 'docker exec $(docker ps -qf "name=yapit_postgres") psql -U 
 ### Rollback
 
 ```bash
-# Quick rollback
-ssh root@yapit-prod "docker service rollback yapit_gateway"
-
-# Rollback to specific commit
-GIT_COMMIT=<old_sha> ./scripts/deploy.sh
+ssh root@yapit-prod "docker service rollback <service>"  # e.g. yapit_gateway
 ```
+
+This takes one service back exactly one deploy, to the image digest and config it had before the last one; a second run returns it to the newer deploy.
+The gateway cannot go back past a deploy that migrated the database: the older image does not know the new revision and fails at startup.
+`deploy.sh` cannot restore an older deploy: `docker-compose.prod.yml` names every yapit image `:latest`, and no deploy records the digests it ran.
 
 ### Traefik Recovery
 
