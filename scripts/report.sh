@@ -316,35 +316,32 @@ echo "Running Claude analysis..."
 
 # The agent runs on this machine, so its reach is set here. It works in a clone
 # of this checkout with the synced data linked in, outside the checkout, so no
-# .env, which holds prod secrets, is in it or above it: --restricted keeps Read, Grep and Glob inside that directory and
-# refuses every write, and Claude Code refuses a Bash command whose paths leave
-# it, so a recursive grep or jq has no .env to find. Commands naming one are
-# denied besides. Bash runs only the commands allowed below; jq is kept from the
-# environment, and DuckDB's -safe mode shuts it out of every file but the
-# database, of the environment and of extensions. Every run is logged by model-runs.
+# .env, which holds prod secrets, is in it or above it, and the tracked .env.*
+# files are taken out of it. It reads that directory alone, writes nowhere, and
+# runs only the commands allowed below, those naming a .env refused besides. jq
+# is kept from the environment, and DuckDB's -safe mode shuts it out of every
+# file but the database, of the environment and of extensions.
 RUN_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}"
 mkdir -p "$RUN_CACHE"
 RUN_DIR=$(mktemp -d "$RUN_CACHE/yapit-report-run.XXXXXX")
 git clone -q --shared "$PROJECT_DIR" "$RUN_DIR"
+rm -f "$RUN_DIR"/.env*
 # Hard links where the cache shares the checkout's filesystem, a copy where not.
 cp -al "$PROJECT_DIR/data" "$RUN_DIR/data" 2>/dev/null \
     || { rm -rf "$RUN_DIR/data" && cp -a "$PROJECT_DIR/data" "$RUN_DIR/data"; }
 
 run_analysis() {
     cd "$RUN_DIR"
-    CLAUDECODE= model-runs run --site yapit-health-report --timeout 1800 --json -- \
-        claude -p --model opus --effort high --system-prompt "$PROMPT" \
-        --setting-sources "" --strict-mcp-config --disable-slash-commands \
-        --settings '{"autoMemoryEnabled": false}' --restricted \
-        --tools "Read,Grep,Glob,Bash" \
-        --allowedTools "Bash(duckdb -readonly -safe data/metrics.duckdb *)" \
-            "Bash(duckdb -csv -readonly -safe data/metrics.duckdb *)" \
-            "Bash(duckdb -json -readonly -safe data/metrics.duckdb *)" \
-            "Bash(jq *)" "Bash(grep *)" "Bash(scripts/gateway_log.py *)" \
-            "Bash(git log)" "Bash(git log *)" "Bash(git show *)" \
-        --disallowedTools "Read(./.env*)" "Bash(*.env*)" "Bash(jq *env*)" "Bash(jq *ENV*)" \
-            "Bash(git *--output*)" \
-        --permission-mode manual --permission-prompts none \
+    model-runs run --site yapit-health-report --timeout 1800 --json \
+        --model opus --effort high --system-prompt "$PROMPT" \
+        --inherit nothing --apart --reads "$RUN_DIR" \
+        --command "duckdb -readonly -safe data/metrics.duckdb *" \
+        --command "duckdb -csv -readonly -safe data/metrics.duckdb *" \
+        --command "duckdb -json -readonly -safe data/metrics.duckdb *" \
+        --command "jq *" --command "grep *" --command "scripts/gateway_log.py *" \
+        --command "git log" --command "git log *" --command "git show *" \
+        --refuse "*.env*" --refuse "jq *env*" --refuse "jq *ENV*" \
+        --refuse "git *--output*" \
         <<<"$EXTRA_CONTEXT" 2>>"$REPORT_DIR/claude-stderr.log"
 }
 
@@ -357,9 +354,9 @@ fi
 
 output=""
 for attempt in 1 2 3; do
-    if output=$(run_analysis); then
-        break
-    fi
+    output=$(run_analysis) && break
+    # The reason a run failed is on stderr, in its answer, or, for one out of time, only in its status.
+    { echo "attempt $attempt exited $?"; printf '%s' "$output" | jq -rR '(fromjson? | .result?) // .'; } >>"$REPORT_DIR/claude-stderr.log"
     output=""
     echo "Claude analysis failed (attempt ${attempt}/3)"
     if [[ "$attempt" -lt 3 ]]; then
@@ -376,7 +373,7 @@ if [[ -z "$output" ]]; then
     exit 1
 fi
 
-# model-runs --json prints claude's result object
+# model-runs --json prints the run's result object
 result_event=$(echo "$output" | jq -c 'select(.type == "result")' 2>/dev/null || echo '{}')
 session_id=$(echo "$result_event" | jq -r '.session_id // "unknown"')
 result=$(echo "$result_event" | jq -r '.result // "No result"')
