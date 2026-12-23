@@ -317,10 +317,10 @@ echo "Running Claude analysis..."
 # The agent runs on this machine, so its reach is set here. It works in a clone
 # of this checkout with the synced data linked in, outside the checkout, so no
 # .env, which holds prod secrets, is in it or above it, and the tracked .env.*
-# files are taken out of it. It reads that directory alone, writes nowhere, and
-# runs only the commands allowed below, those naming a .env refused besides. jq
-# is kept from the environment, and DuckDB's -safe mode shuts it out of every
-# file but the database, of the environment and of extensions.
+# files at its root are taken out of it. It reads that directory alone, writes
+# nowhere, and runs only the commands allowed below, those naming a .env refused
+# besides. jq is kept from the environment, and DuckDB's -safe mode shuts it out
+# of every file but the database, of the environment and of extensions.
 RUN_CACHE="${XDG_CACHE_HOME:-$HOME/.cache}"
 mkdir -p "$RUN_CACHE"
 RUN_DIR=$(mktemp -d "$RUN_CACHE/yapit-report-run.XXXXXX")
@@ -356,7 +356,7 @@ output=""
 for attempt in 1 2 3; do
     output=$(run_analysis) && break
     # The reason a run failed is on stderr, in its answer, or, for one out of time, only in its status.
-    { echo "attempt $attempt exited $?"; printf '%s' "$output" | jq -rR '(fromjson? | .result?) // .'; } >>"$REPORT_DIR/claude-stderr.log"
+    { echo "attempt $attempt exited $?"; printf '%s' "$output" | jq -rR '(fromjson? | .result? // (.errors? | arrays | join("; ")) // .subtype?) // .'; } >>"$REPORT_DIR/claude-stderr.log"
     output=""
     echo "Claude analysis failed (attempt ${attempt}/3)"
     if [[ "$attempt" -lt 3 ]]; then
