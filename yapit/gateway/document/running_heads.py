@@ -3,32 +3,44 @@
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
-from itertools import pairwise
+from collections.abc import Iterable, Mapping
+from itertools import chain, pairwise
 from typing import NamedTuple
 
 NEIGHBOURS = 10  # pages before and after that say what a page here usually prints
 _MARGIN = 0.15  # of the page height, at the top and at the bottom
 _SAME_HEIGHT = 4.0  # pt
-_MAX_DEPTH = 3  # rows of furniture on one edge
+_MAX_DEPTH = 3  # rows of running lines on one edge
+_KEPT_UP = 5  # pages of the thirteen around that count on with the page
 _LARGER = 1.15  # times the size of body text, from which a line is a heading of the page's own
 
 _ROMAN = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
 _INTEGER = re.compile(r"(?<![\d.,])\d{1,4}(?![\d]|[.,]\d)")
 _SAYS_PAGE = re.compile(r"\b(page|seite|p[aá]gina)\b|\d\s*(of|von|de|sur|/)\s*\d", re.IGNORECASE)
-_CAPTION = re.compile(r"\W*(fig|figure|table|box|algorithm|listing|exercise|theorem|abb|tab)\w*\.?\s*\d", re.IGNORECASE)
+_AROUND_A_PAGE_NUMBER = re.compile(r"\W*(pp?|s)?\W*#\W*((of|von|de|sur)?\W*\d+)?\W*", re.IGNORECASE)
+# What a page numbers besides itself.
+_LABEL = re.compile(
+    r"\W*(fig|tab|abb|box|algorithm|listing|exercise|theorem|example|question|problem|task|step|day|week|lesson"
+    r"|beispiel|übung|aufgabe|frage|tag|woche|lektion)\w*\.?\s*\d",
+    re.IGNORECASE,
+)
 
 
 class Line(NamedTuple):
     text: str
+    left: float
     bottom: float
     size: float
 
 
 class Page(NamedTuple):
-    lines: Sequence[Line]
+    blocks: list[list[Line]]
     width: float
     height: float
+
+
+Position = tuple[int, int]
+"""A line's block on the page, and its place in the block."""
 
 
 class _Numbering(NamedTuple):
@@ -56,7 +68,7 @@ class _Numberings(NamedTuple):
 class _Row(NamedTuple):
     """The lines printed at one height: a page number at the left, a title at the right."""
 
-    positions: list[int]
+    positions: list[Position]
     lines: list[Line]
 
     @property
@@ -70,26 +82,33 @@ class _Text(NamedTuple):
     is_blank: bool
     """No letter or digit: a bar or a dot between a title and its number."""
     is_page_number: bool
-    is_title: bool
+    may_repeat: bool
+    """Whether to take the text for a running line where other pages print it too."""
 
 
 class _EdgeRow(NamedTuple):
     bottom: float
     texts: list[_Text]
     has_page_number: bool
+    is_number_alone: bool
+    """Nothing but the page's number, in a numbering whose pages print it with nothing beside it."""
+
+    @property
+    def others(self) -> list[_Text]:
+        return [text for text in self.texts if not (text.is_blank or text.is_page_number)]
 
 
-def running_lines(pages: Mapping[int, Page]) -> dict[int, set[int]]:
-    """The positions of each page's lines that are page furniture, by page index.
+def running_lines(pages: Mapping[int, Page]) -> dict[int, set[Position]]:
+    """Where each page, by index, prints a running line.
 
-    A row counts only where the pages around it vouch for it: rows stand at its height on most of
-    them, and each of its texts is the page's own number or repeats nearby. Rows are taken from the
-    edge inwards, so nothing behind a line of body text is reached. In doubt a line is body text.
+    A row of text counts only where the pages around it vouch for it: each of its texts is the page's
+    own number, or stands at the same height on pages nearby. Rows are taken from the edge inwards, so
+    nothing behind a line of body text is reached. In doubt a line is body text.
     """
-    rows = {idx: _rows(page.lines) for idx, page in pages.items()}
+    rows = {idx: _rows(page) for idx, page in pages.items()}
     numberings = _numberings(rows)
     heading_size = _LARGER * _body_size(pages.values())
-    found: dict[int, set[int]] = {idx: set() for idx in pages}
+    found: dict[int, set[Position]] = {idx: set() for idx in pages}
     for from_top in (True, False):
         candidates = {idx: page_rows if from_top else page_rows[::-1] for idx, page_rows in rows.items()}
         for depth in range(_MAX_DEPTH):
@@ -98,14 +117,16 @@ def running_lines(pages: Mapping[int, Page]) -> dict[int, set[int]]:
                 for idx, page_rows in candidates.items()
                 if len(page_rows) > depth
             }
-            taken = [
+            printed_on = _pages_by_pattern(at_edge)
+            running = [
                 idx
                 for idx, row in at_edge.items()
-                if _in_margin(row, pages[idx], from_top) and _is_furniture(idx, at_edge, pages)
+                if _in_margin(row, pages[idx], from_top) and _is_running(idx, at_edge, pages, printed_on)
             ]
-            for idx in taken:
+            running = _without_first_table_header(running, at_edge)
+            for idx in running:
                 found[idx].update(candidates[idx][depth].positions)
-            candidates = {idx: candidates[idx] for idx in taken}
+            candidates = {idx: candidates[idx] for idx in running}
     return found
 
 
@@ -113,64 +134,86 @@ def _in_margin(row: _EdgeRow, page: Page, from_top: bool) -> bool:
     return row.bottom < _MARGIN * page.height if from_top else row.bottom > (1 - _MARGIN) * page.height
 
 
-def _is_furniture(idx: int, at_edge: Mapping[int, _EdgeRow], pages: Mapping[int, Page]) -> bool:
+def _is_running(
+    idx: int, at_edge: Mapping[int, _EdgeRow], pages: Mapping[int, Page], printed_on: Mapping[str, list[float]]
+) -> bool:
     row = at_edge[idx]
-    window = [j for j in range(idx - NEIGHBOURS, idx + NEIGHBOURS + 1) if j != idx and j in pages and pages[j].lines]
-    near = {j: at_edge[j] for j in window if j in at_edge and _same_height(at_edge[j], row)}
-    if 2 * len(near) < len(window) or all(text.is_blank for text in row.texts):
+    if all(text.is_blank for text in row.texts) or not all(text.may_repeat for text in row.others):
         return False
+    if row.is_number_alone:
+        # Where a chapter opens, the page number often moves from the head to the foot.
+        return True
 
+    window = [j for j in range(idx - NEIGHBOURS, idx + NEIGHBOURS + 1) if j != idx and j in pages and pages[j].blocks]
+    near = {j: at_edge[j] for j in window if j in at_edge and abs(at_edge[j].bottom - row.bottom) < _SAME_HEIGHT}
+    if 2 * len(near) < len(window):
+        return False
     if not row.has_page_number:
-        # Body text can start at the height of a head: then most rows there are different.
+        # Body text can start at the height of a running head: then most rows there are different.
         patterns = Counter(tuple(text.pattern for text in other.texts) for other in near.values())
         if sum(count for count in patterns.values() if count > 1) < 0.6 * len(near):
             return False
 
-    titles = [text for text in row.texts if not (text.is_blank or text.is_page_number)]
     if pages[idx].width > pages[idx].height:
         # The title of a slide repeats on the slides that go on with it; a deck's footer is on them all.
-        return all(title.is_title and 2 * _pages_with(title, row, at_edge) >= len(pages) for title in titles)
+        return all(2 * _count_near(printed_on[text.pattern], row.bottom) >= len(pages) for text in row.others)
     needed = 1 if row.has_page_number else 4
-    return all(title.is_title and _repeats(idx, title, near, needed) for title in titles)
+    return all(_repeats(idx, text, near, needed) for text in row.others)
 
 
-def _repeats(idx: int, title: _Text, near: Mapping[int, _EdgeRow], needed: int) -> bool:
-    distances = [abs(j - idx) for j, other in near.items() if _prints(other, title)]
+def _repeats(idx: int, text: _Text, near: Mapping[int, _EdgeRow], needed: int) -> bool:
+    distances = [abs(j - idx) for j, other in near.items() if any(t.pattern == text.pattern for t in other.texts)]
     # Left and right pages often carry different heads, so the next one like it is two pages away.
     return len(distances) >= needed and min(distances) <= 2
 
 
-def _pages_with(title: _Text, row: _EdgeRow, at_edge: Mapping[int, _EdgeRow]) -> int:
-    return sum(_same_height(other, row) and _prints(other, title) for other in at_edge.values())
+def _pages_by_pattern(at_edge: Mapping[int, _EdgeRow]) -> dict[str, list[float]]:
+    """The heights each text is printed at, one for each page that has it, in order."""
+    heights: dict[str, list[float]] = {}
+    for row in at_edge.values():
+        for pattern in {text.pattern for text in row.texts}:
+            heights.setdefault(pattern, []).append(row.bottom)
+    return {pattern: sorted(bottoms) for pattern, bottoms in heights.items()}
 
 
-def _prints(row: _EdgeRow, title: _Text) -> bool:
-    return any(text.pattern == title.pattern for text in row.texts)
+def _count_near(heights: list[float], bottom: float) -> int:
+    return bisect_left(heights, bottom + _SAME_HEIGHT) - bisect_right(heights, bottom - _SAME_HEIGHT)
 
 
-def _same_height(a: _EdgeRow, b: _EdgeRow) -> bool:
-    return abs(a.bottom - b.bottom) < _SAME_HEIGHT
+def _without_first_table_header(running: list[int], at_edge: Mapping[int, _EdgeRow]) -> list[int]:
+    """The header of a table that runs over many pages looks like a running head; its first one names the columns."""
+    kept, seen = [], set()
+    for idx in sorted(running):
+        row = at_edge[idx]
+        header = tuple(text.pattern for text in row.others)
+        if len(header) >= 3 and not row.has_page_number and header not in seen:
+            seen.add(header)
+        else:
+            kept.append(idx)
+    return kept
 
 
 def _edge_row(idx: int, row: _Row, own: _Numberings, heading_size: float) -> _EdgeRow:
-    texts, has_page_number = [], False
+    texts, has_page_number, is_number_alone = [], False, True
     for line in row.lines:
         text = " ".join(line.text.split())
         number = _bare_number(text)
         numbering = number and _Numbering(number[0], number[1] - idx)
         pattern = _without_own_number(idx, text.lower(), own.of(text))
         has_page_number |= numbering in own.all or pattern != text.lower()
+        is_number_alone &= numbering in own.alone or re.search(r"\w", text) is None
+        is_alone = pattern != text.lower() and _AROUND_A_PAGE_NUMBER.fullmatch(pattern) is not None
         texts.append(
             _Text(
                 pattern=pattern,
                 is_blank=re.search(r"\w", text) is None,
-                is_page_number=numbering in own.all,
-                is_title=len(re.findall(r"[^\W\d_]", text)) >= 3
+                is_page_number=numbering in own.all or is_alone,
+                may_repeat=len(re.findall(r"[^\W\d_]", text)) >= 3
                 and line.size <= heading_size
-                and _CAPTION.match(text) is None,
+                and _LABEL.match(text) is None,
             )
         )
-    return _EdgeRow(row.bottom, texts, has_page_number)
+    return _EdgeRow(row.bottom, texts, has_page_number, has_page_number and is_number_alone)
 
 
 def _without_own_number(idx: int, text: str, own: frozenset[_Numbering]) -> str:
@@ -193,15 +236,16 @@ def _numberings(rows: Mapping[int, list[_Row]]) -> dict[int, _Numberings]:
 
 
 def _kept_up(printed: Mapping[int, set[_Numbering]]) -> dict[int, frozenset[_Numbering]]:
-    """The numberings common in the document that the pages around each page keep up."""
+    """The numberings that the pages around each page keep up."""
     pages_of: dict[_Numbering, list[int]] = {}
     for idx in sorted(printed):
         for numbering in printed[idx]:
             pages_of.setdefault(numbering, []).append(idx)
-    common = {numbering: on for numbering, on in pages_of.items() if len(on) >= max(5, 0.25 * len(printed))}
     return {
-        idx: frozenset(n for n, on in common.items() if bisect_right(on, idx + 6) - bisect_left(on, idx - 6) >= 5)
-        for idx in printed
+        idx: frozenset(
+            n for n in own if bisect_right(pages_of[n], idx + 6) - bisect_left(pages_of[n], idx - 6) >= _KEPT_UP
+        )
+        for idx, own in printed.items()
     }
 
 
@@ -220,7 +264,7 @@ def _body_size(pages: Iterable[Page]) -> float:
     """The median type size of the document's characters."""
     characters: Counter[float] = Counter()
     for page in pages:
-        for line in page.lines:
+        for line in chain.from_iterable(page.blocks):
             characters[round(line.size, 1)] += len(line.text)
     half, seen = sum(characters.values()) / 2, 0
     for size in sorted(characters):
@@ -230,11 +274,12 @@ def _body_size(pages: Iterable[Page]) -> float:
     return 0.0
 
 
-def _rows(lines: Sequence[Line]) -> list[_Row]:
+def _rows(page: Page) -> list[_Row]:
+    placed = [
+        ((b, i), line) for b, lines in enumerate(page.blocks) for i, line in enumerate(lines) if line.text.strip()
+    ]
     rows: list[_Row] = []
-    for position, line in sorted(enumerate(lines), key=lambda item: item[1].bottom):
-        if not line.text.strip():
-            continue
+    for position, line in sorted(placed, key=lambda item: item[1].bottom):
         if rows and abs(rows[-1].bottom - line.bottom) < _SAME_HEIGHT:
             rows[-1].positions.append(position)
             rows[-1].lines.append(line)

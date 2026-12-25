@@ -93,7 +93,7 @@ A fetched web page is extracted from the bytes fetched, which the gateway sends 
 
 PyMuPDF `get_text("dict")` per page — uses dict mode for structured data with direction vectors to filter rotated text (axis labels, watermarks). Image blocks are switched off (`TEXT_PRESERVE_IMAGES`), otherwise every page image is decoded into the result: a scanned book went from 312 s to under 1 s. Fast (<1s for 714-page textbooks), not cached. Each paragraph is escaped into markdown that displays and speaks what the page prints (`_as_markdown`); a paragraph indented by four spaces is left as it is, so a program listing becomes a silent code block.
 
-Running heads, running feet and page numbers are removed before paragraphs are formed (`running_heads.py`), so a sentence runs on over the page break. A line goes only where the pages around it print the same at that height, or it is the page's own number. In doubt it stays: a title larger than the body text, a slide's title and a document of a few pages are left alone.
+Running heads, running feet and page numbers are removed before paragraphs are formed (`running_heads.py`), so a sentence runs on over the page break. A line goes only where the pages around it print the same at that height, or it is the page's own number. The header of a table that runs over many pages is kept once. In doubt it stays: a title larger than the body text, a slide's title and a document of a few pages are left alone.
 
 Words hyphenated at a line end are put back together (`hyphenation.py`): the rest of the document decides whether the hyphen belongs to the word. `stitch_pages` does the same for a word split by a page break.
 

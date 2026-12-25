@@ -4,14 +4,14 @@ import asyncio
 import re
 import time
 from collections.abc import AsyncIterator, Sequence
-from itertools import count
+from itertools import chain
 
 import pymupdf
 from loguru import logger
 
 from yapit.contracts import MAX_DOCUMENT_PAGES
 from yapit.gateway.document.hyphenation import Hyphenation, rejoin_lines, runs_across
-from yapit.gateway.document.running_heads import NEIGHBOURS, Line, Page, running_lines
+from yapit.gateway.document.running_heads import NEIGHBOURS, Line, Page, Position, running_lines
 from yapit.gateway.document.types import ExtractedPage, PageResult, ProcessorConfig, cpu_executor
 
 config = ProcessorConfig(
@@ -33,53 +33,54 @@ _TEXT_FLAGS = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES & ~pymupdf.
 _SENTENCE_END = re.compile(r"[.!?:;\"”’)\]]$")
 
 
-def _read_blocks(page: pymupdf.Page) -> list[list[dict]]:
-    """The text blocks of a page, each as its lines, in dict mode with rotated text filtered.
+def _read_page(page: pymupdf.Page) -> Page:
+    """The text of a page as blocks of lines, with rotated text filtered.
 
     Uses get_text("dict") to access per-line direction vectors. Lines rotated more
     than ~60° from horizontal (|dx| < 0.5) are dropped — these are typically figure
     axis labels, rotated watermarks, or arXiv sidebar stamps.
     """
     blocks = [
-        [line for line in block["lines"] if abs(line.get("dir", (1, 0))[0]) >= 0.5]
+        [_read_line(line) for line in block["lines"] if abs(line.get("dir", (1, 0))[0]) >= 0.5]
         for block in page.get_text("dict", flags=_TEXT_FLAGS)["blocks"]
         if block["type"] == 0
     ]
+    return Page([lines for lines in blocks if lines], page.rect.width, page.rect.height)
+
+
+def _read_line(line: dict) -> Line:
+    left, _, _, bottom = line["bbox"]
+    return Line(
+        text="".join(span["text"] for span in line["spans"]),
+        left=left,
+        bottom=bottom,
+        size=max((span["size"] for span in line["spans"]), default=0),
+    )
+
+
+def _body_blocks(page: Page, running: set[Position]) -> list[list[Line]]:
+    blocks = [[line for i, line in enumerate(lines) if (b, i) not in running] for b, lines in enumerate(page.blocks)]
     return [lines for lines in blocks if lines]
 
 
-def _without_running_lines(doc: pymupdf.Document, pages: dict[int, list[list[dict]]]) -> dict[int, list[list[dict]]]:
-    running = running_lines({idx: _layout(doc[idx], blocks) for idx, blocks in pages.items()})
-    kept = {}
-    for idx, blocks in pages.items():
-        positions = count()
-        body = [[line for line in lines if next(positions) not in running[idx]] for lines in blocks]
-        kept[idx] = [lines for lines in body if lines]
-    return kept
-
-
-def _layout(page: pymupdf.Page, blocks: list[list[dict]]) -> Page:
-    lines = [Line(_line_text(line), line["bbox"][3], _type_size(line)) for lines in blocks for line in lines]
-    return Page(lines, page.rect.width, page.rect.height)
-
-
-def _paragraphs(blocks: list[list[dict]]) -> list[list[str]]:
-    joined: list[list[dict]] = []
+def _paragraphs(blocks: list[list[Line]]) -> list[list[str]]:
+    joined: list[list[Line]] = []
     for lines in blocks:
         if joined and _continues_sentence(joined[-1][-1], lines[0]):
             joined[-1].extend(lines)
         else:
             joined.append(list(lines))
-    return _merge_split_paragraphs([[_CONTROL_CHARS.sub("", _line_text(line)) for line in lines] for lines in joined])
+    return _merge_split_paragraphs([[_CONTROL_CHARS.sub("", line.text) for line in lines] for lines in joined])
 
 
 def _extract_pages(doc: pymupdf.Document, page_indices: Sequence[int]) -> list[tuple[int, str]]:
     # The pages around the ones asked for tell what a page here always prints, and how its split words are written.
     around = {n for idx in page_indices for n in range(idx - NEIGHBOURS, idx + NEIGHBOURS + 1) if 0 <= n < len(doc)}
-    blocks = {idx: _read_blocks(doc[idx]) for idx in sorted(around)}
-    pages = {idx: _paragraphs(body) for idx, body in _without_running_lines(doc, blocks).items()}
-    hyphenation = Hyphenation(lines for paragraphs in pages.values() for lines in paragraphs)
-    return [(idx, "\n\n".join(_as_markdown(lines, hyphenation) for lines in pages[idx])) for idx in page_indices]
+    pages = {idx: _read_page(doc[idx]) for idx in sorted(around)}
+    running = running_lines(pages)
+    paragraphs = {idx: _paragraphs(_body_blocks(page, running[idx])) for idx, page in pages.items()}
+    hyphenation = Hyphenation(chain.from_iterable(paragraphs.values()))
+    return [(idx, "\n\n".join(_as_markdown(lines, hyphenation) for lines in paragraphs[idx])) for idx in page_indices]
 
 
 def _merge_split_paragraphs(paragraphs: list[list[str]]) -> list[list[str]]:
@@ -129,7 +130,7 @@ def _escape(line: str, is_list: bool) -> str:
     return line.replace("<", "&lt;").replace(">", "&gt;")
 
 
-def _continues_sentence(prev: dict, line: dict) -> bool:
+def _continues_sentence(prev: Line, line: Line) -> bool:
     """Whether `line` carries on the sentence of `prev`, the line above it, across a block break.
 
     MuPDF opens a new block at any line that starts further right than the line above,
@@ -137,27 +138,18 @@ def _continues_sentence(prev: dict, line: dict) -> bool:
     breaks a sentence into two paragraphs, which TTS then reads as two. A real paragraph
     whose first line is indented ends the line above with a full stop and stays split.
     """
-    size = _type_size(prev)
-    if size <= 0:
+    if prev.size <= 0:
         return False
-    baseline_step = (line["bbox"][3] - prev["bbox"][3]) / size
-    indent = line["bbox"][0] - prev["bbox"][0]
+    baseline_step = (line.bottom - prev.bottom) / prev.size
+    indent = line.left - prev.left
     # One line further down, starting within a few ems of the line above: anything else
     # is a new column, a displayed equation or a sub/superscript.
     if not (0.8 < baseline_step < 1.6 and 0.5 < indent < 50):
         return False
-    before, after = _line_text(prev).rstrip(), _line_text(line).lstrip()
+    before, after = prev.text.rstrip(), line.text.lstrip()
     if not before or not after or _SENTENCE_END.search(before):
         return False
     return after[0].islower() or before[-1] in ",-–"
-
-
-def _type_size(line: dict) -> float:
-    return max((span["size"] for span in line["spans"]), default=0)
-
-
-def _line_text(line: dict) -> str:
-    return "".join(span["text"] for span in line["spans"])
 
 
 async def extract(content: bytes, pages: list[int] | None = None) -> AsyncIterator[PageResult]:
