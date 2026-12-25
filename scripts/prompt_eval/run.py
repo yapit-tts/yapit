@@ -435,9 +435,7 @@ async def run_pdf_extraction(
             )
 
         if page_results:
-            deduped = deduplicate_footnotes(page_results)
-            ordered = [deduped[i] for i in sorted(deduped.keys())]
-            stitched = stitch_pages(ordered)
+            stitched = stitch_pages(deduplicate_footnotes(page_results))
             (doc_dir / "stitched.md").write_text(stitched)
 
         if page_tokens:

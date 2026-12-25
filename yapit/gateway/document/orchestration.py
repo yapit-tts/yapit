@@ -182,7 +182,7 @@ def process_pages_to_document(
     """Transform extracted pages into structured document content."""
     page_markdowns = {idx: page.markdown for idx, page in pages.items()}
     deduped_markdowns = deduplicate_footnotes(page_markdowns)
-    extracted_text = "\n\n".join(deduped_markdowns[idx] for idx in sorted(deduped_markdowns.keys()))
+    extracted_text = stitch_pages(deduped_markdowns)
 
     ast = parse_markdown(extracted_text)
     structured_doc = transformer.transform(ast)
@@ -203,39 +203,51 @@ def process_pages_to_document(
     )
 
 
-def stitch_pages(page_texts: list[str]) -> str:
-    """Stitch page outputs into coherent document.
+_SENTENCE_END = re.compile(r"""[.!?:;]["'”’)\]*_]*$""")
+# A page that ends or starts on one of these is not in the middle of a paragraph:
+# heading, table, quote, image, footnote definition, fence, display math, list item.
+_NOT_PROSE = re.compile(r"#{1,6}\s|\||>|!\[|\[\^[^\]]+\]:|```|\$\$|[-*+]\s|\d+[.)]\s| {4}")
 
-    Heuristic: if page N ends without sentence-ending punctuation and page N+1
-    starts with lowercase, join with space (likely continuation). Otherwise
-    join with double newline.
+
+def stitch_pages(pages: dict[int, str]) -> str:
+    """Join pages, keyed by page index, into one document.
+
+    A paragraph that runs over a page break is joined with a space: the page ends without
+    sentence-ending punctuation and the page right after it starts with a lowercase letter.
+    Every other page starts a new paragraph.
     """
-    if not page_texts:
-        return ""
+    stitched = ""
+    previous_idx = None
+    for idx, text in sorted(pages.items()):
+        if not text.strip():
+            continue
+        text = text.strip("\n")
+        if previous_idx is not None:
+            stitched += " " if idx == previous_idx + 1 and _runs_on(stitched, text) else "\n\n"
+        stitched += text
+        previous_idx = idx
+    return stitched
 
-    sentence_enders = re.compile(r'[.!?:;"\'\)\]]$')
-    starts_lowercase = re.compile(r"^[a-z]")
 
-    result = [page_texts[0]]
+_PAGE_NUMBER_LINE = re.compile(r"^\s*\d+\s*$", re.MULTILINE)
+_INLINE_YAP_TAG = re.compile(r"</?yap-(?:show|speak)>")
 
-    for i in range(1, len(page_texts)):
-        prev_text = page_texts[i - 1].rstrip()
-        curr_text = page_texts[i].lstrip()
 
-        if prev_text and curr_text:
-            prev_ends_sentence = bool(sentence_enders.search(prev_text))
-            curr_starts_lower = bool(starts_lowercase.match(curr_text))
-
-            if not prev_ends_sentence and curr_starts_lower:
-                result.append(" ")
-            else:
-                result.append("\n\n")
-        else:
-            result.append("\n\n")
-
-        result.append(curr_text)
-
-    return "".join(result)
+def _runs_on(before: str, after: str) -> bool:
+    last_paragraph = _INLINE_YAP_TAG.sub("", before.rstrip().rsplit("\n\n", 1)[-1]).rstrip()
+    first_paragraph = _INLINE_YAP_TAG.sub("", after.split("\n\n", 1)[0])
+    # On the free path a page can end in a figure's labels or in its number, alone or beside
+    # a running foot, and start with a running head.
+    is_running_head = len(first_paragraph) < 40 and _SENTENCE_END.search(first_paragraph.rstrip()) is None
+    return (
+        len(last_paragraph.split()) >= 4
+        and _PAGE_NUMBER_LINE.search(last_paragraph) is None
+        and first_paragraph[:1].islower()
+        and not is_running_head
+        and _SENTENCE_END.search(last_paragraph) is None
+        and _NOT_PROSE.match(last_paragraph) is None
+        and not last_paragraph.endswith(("```", "$$", "|", ">"))
+    )
 
 
 _FOOTNOTE_REF_PATTERN = re.compile(r"\[\^([^\]]+)\](?!:)")

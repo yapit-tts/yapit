@@ -83,11 +83,15 @@ A fetched web page is extracted from the bytes fetched, which the gateway sends 
 - `resolve_relative_urls` converts `<img>` tags to `![alt](url)` syntax
 - **Gotcha:** `undici` (used by defuddle) through Smokescreen CONNECT tunnel can get different HTTP responses than curl/browsers (e.g. 200 vs 404 from SPAs). The CONNECT tunnel changes how some servers route requests
 
+## Page Stitching
+
+`stitch_pages` in `orchestration.py` joins the pages of every processor. A paragraph that runs over a page break is joined with a space, on the rule the extraction prompt describes to the model; any other page starts a new paragraph.
+
 ## Free PDF Extraction
 
 `yapit/gateway/document/processors/free_pdf.py`
 
-PyMuPDF `get_text("dict")` per page — uses dict mode for structured data with direction vectors to filter rotated text (axis labels, watermarks). Image blocks are switched off (`TEXT_PRESERVE_IMAGES`), otherwise every page image is decoded into the result: a scanned book went from 312 s to under 1 s. Fast (<1s for 714-page textbooks), not cached.
+PyMuPDF `get_text("dict")` per page — uses dict mode for structured data with direction vectors to filter rotated text (axis labels, watermarks). Image blocks are switched off (`TEXT_PRESERVE_IMAGES`), otherwise every page image is decoded into the result: a scanned book went from 312 s to under 1 s. Fast (<1s for 714-page textbooks), not cached. Each paragraph is escaped into markdown that displays and speaks what the page prints (`_as_markdown`); a paragraph indented by four spaces is left as it is, so a program listing becomes a silent code block.
 
 **Gotcha:** PyMuPDF holds the GIL for the whole of each C call, so running it in `cpu_executor` does not keep the event loop responsive — a 400 ms page call stalls every request for 400 ms. Keep per-call work small; a `ProcessPoolExecutor` is the escape hatch if a PDF class shows up that is slow per page.
 

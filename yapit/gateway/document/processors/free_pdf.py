@@ -24,7 +24,8 @@ config = ProcessorConfig(
 # Without this, dict mode decodes every image on the page into the result. Scanned
 # books (one full-page image per page) then cost ~400 ms/page instead of ~2 ms, and the
 # image blocks are discarded below anyway.
-_TEXT_FLAGS = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+# A ligature comes out as its letters, "fi" for "ﬁ".
+_TEXT_FLAGS = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES & ~pymupdf.TEXT_PRESERVE_LIGATURES
 
 _SENTENCE_END = re.compile(r"[.!?:;\"”’)\]]$")
 
@@ -48,10 +49,35 @@ def _extract_page(page: pymupdf.Page) -> str:
             blocks[-1].extend(lines)
         else:
             blocks.append(lines)
-    text = "\n\n".join("\n".join(_line_text(line) for line in lines) for lines in blocks)
-    # Escape angle brackets so markdown-it doesn't interpret extracted text
-    # (e.g. <EOS>, <pad> from figure labels) as HTML tags
-    return text.replace("\x00", "").replace("<", "&lt;").replace(">", "&gt;")
+    return "\n\n".join(_as_markdown([_line_text(line) for line in lines]) for lines in blocks)
+
+
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_INLINE_MARKUP = re.compile(r"[\\`*$]|(?<!\w)_|_(?!\w)|~(?=~)|(?<=\])[(:]")
+_HEADING_MARKUP = re.compile(r"^(\s*)(?==+\s*$|-+\s*$|#{1,6}(?:\s|$))")
+_CODE_INDENT = re.compile(r" {4}| {0,3}\t")
+
+
+def _as_markdown(lines: list[str]) -> str:
+    """The markdown that displays and speaks a PDF paragraph as it is printed.
+
+    Unescaped, two dollar amounts enclose a formula, which is silent, and a line holding only
+    "=" turns the paragraph above it into a heading. An indented paragraph is a program listing:
+    markdown reads it as code, where an escape would be displayed.
+    """
+    lines = [_CONTROL_CHARS.sub("", line) for line in "\n".join(lines).split("\n")]
+    in_code = True
+    result = []
+    for line in lines:
+        in_code = in_code and (not line.strip() or _CODE_INDENT.match(line) is not None)
+        result.append(line if in_code else _escape(line))
+    return "\n".join(result)
+
+
+def _escape(line: str) -> str:
+    line = _INLINE_MARKUP.sub(r"\\\g<0>", line)
+    line = _HEADING_MARKUP.sub(r"\1\\", line)
+    return line.replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _continues_sentence(prev: dict, line: dict) -> bool:

@@ -5,6 +5,8 @@ import pytest
 
 from yapit.gateway.document.pdf import estimate_document_tokens, is_scanned_page
 from yapit.gateway.document.processors import free_pdf
+from yapit.gateway.markdown import parse_markdown
+from yapit.gateway.markdown.transformer import DocumentTransformer
 
 A4_PT = (595, 842)
 LETTER_PT = (612, 792)
@@ -118,3 +120,40 @@ async def test_indented_first_line_after_a_full_stop_starts_a_paragraph():
         "This paragraph ends here.",
         "Another paragraph starts with an indent\nand continues on the next line.",
     ]
+
+
+async def _spoken(content: bytes) -> list[str]:
+    markdown = "\n\n".join(await _paragraphs(content))
+    return DocumentTransformer(max_block_chars=250).transform(parse_markdown(markdown)).get_audio_blocks()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "text",
+    [
+        "After one year, that $100 would grow to $101 in the bank.",
+        "Compute 2 * 3 * 4 with `tick` marks and a \\* backslash.",
+        "The _init_ hook and ~~two tildes~~ are plain text.",
+        "Evaluate f[x](y) at every point.",
+        "[12]: a reference, not a link definition.",
+        "Tokens such as <EOS> and <pad> are read.",
+        "# is the number sign",
+    ],
+)
+async def test_every_character_of_a_line_is_spoken(text: str):
+    assert await _spoken(_page_of_lines([(72, text)])) == [text]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", ["=", "---"])
+async def test_a_line_of_formula_debris_makes_no_heading(rule: str):
+    markdown = "\n\n".join(await _paragraphs(_page_of_lines([(72, "Rate of change"), (72, rule), (72, "of x")])))
+    blocks = DocumentTransformer(max_block_chars=250).transform(parse_markdown(markdown)).blocks
+    assert [block.type for block in blocks] == ["paragraph"]
+
+
+@pytest.mark.asyncio
+async def test_an_indented_listing_stays_code_as_printed():
+    markdown = "\n\n".join(await _paragraphs(_page_of_lines([(72, "    x = a * b * c  # <int>")])))
+    blocks = DocumentTransformer(max_block_chars=250).transform(parse_markdown(markdown)).blocks
+    assert [(block.type, getattr(block, "content", None)) for block in blocks] == [("code", "x = a * b * c  # <int>")]
