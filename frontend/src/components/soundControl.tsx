@@ -211,7 +211,7 @@ function BlockyProgressBar({ blockStates, currentBlock, onBlockClick, onBlockHov
         const isSeekTarget = seekPosition === idx && seekPosition !== currentBlock;
 
         let bgColor = 'bg-muted-warm/50';
-        if (state === 'synthesizing') bgColor = 'bg-yellow-500/40';
+        if (state === 'synthesizing') bgColor = 'bg-(--synthesizing-block)';
         else if (state === 'cached') bgColor = 'bg-muted';
 
         if (isCurrent || isSeekTarget) {
