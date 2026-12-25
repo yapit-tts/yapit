@@ -18,11 +18,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Loader2, ArrowLeft, Trash2, AlertTriangle, Calendar, Sun, Moon, Monitor, Code2, RotateCcw } from "lucide-react";
+import { Loader2, ArrowLeft, Trash2, AlertTriangle, Calendar, Settings, Code2, RotateCcw } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
-import { SectionHeading, SettingRow, darkThemes } from "@/components/settingsDialog";
+import { AppearanceSettings } from "@/components/appearanceSettings";
+import { SectionHeading, SettingRow } from "@/components/settingRow";
 import { AccountSettingsCard } from "@/components/auth/AccountSettingsCard";
-import { useSettings, useIsDark, type ContentWidth, type ScrollPosition, type Theme } from "@/hooks/useSettings";
+import { useSettings, type ContentWidth, type ScrollPosition } from "@/hooks/useSettings";
 import { useUserPreferences } from "@/hooks/useUserPreferences";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
@@ -54,7 +55,6 @@ const AccountPage = () => {
   const navigate = useNavigate();
   const { user, authEnabled } = useAuth();
   const { settings, setSettings } = useSettings();
-  const isDark = useIsDark();
   const isMobile = useIsMobile();
   const {
     autoImportSharedDocuments,
@@ -272,55 +272,7 @@ const AccountPage = () => {
           {/* Appearance */}
           <SectionHeading first>Appearance</SectionHeading>
           <div className="flex flex-col">
-            <SettingRow label="Theme" description="Light, dark, or match your system">
-              <div className="flex gap-1">
-                {([
-                  { value: "light" as Theme, icon: Sun, label: "Light" },
-                  { value: "dark" as Theme, icon: Moon, label: "Dark" },
-                  { value: "system" as Theme, icon: Monitor, label: "System" },
-                ] as const).map(({ value, icon: Icon, label }) => (
-                  <button
-                    key={value}
-                    onClick={() => setSettings({ theme: value })}
-                    className={cn(
-                      "px-2 py-1 text-xs rounded transition-colors flex items-center gap-1",
-                      settings.theme === value
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-muted hover:bg-muted/80 text-muted-foreground"
-                    )}
-                  >
-                    <Icon className="h-3 w-3" />
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </SettingRow>
-
-            {isDark && (
-              <SettingRow label="Dark theme">
-                <div className="flex gap-1.5">
-                  {darkThemes.map(({ value, label, bg, accent }) => (
-                    <button
-                      key={value}
-                      onClick={() => setSettings({ darkTheme: value })}
-                      className={cn(
-                        "relative flex items-center gap-1.5 px-2 py-1 text-xs rounded transition-colors",
-                        settings.darkTheme === value
-                          ? "ring-1 ring-primary"
-                          : "opacity-70 hover:opacity-100"
-                      )}
-                      style={{ backgroundColor: bg, color: "oklch(0.9 0.02 80)" }}
-                    >
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: accent }}
-                      />
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              </SettingRow>
-            )}
+            <AppearanceSettings label="Theme" />
           </div>
 
           {/* Reading */}

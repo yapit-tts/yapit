@@ -1,45 +1,17 @@
-import { useState, useEffect, useCallback, useContext, createContext, ReactNode } from "react";
+import {
+  useState,
+  useEffect,
+  useCallback,
+  useContext,
+  useSyncExternalStore,
+  createContext,
+  ReactNode,
+} from "react";
+import type { Scheme } from "@/lib/scheme";
+import { SETTINGS_KEY, loadSettings, readSettings, type AppSettings } from "@/lib/settings";
+import { resolveTheme, wearScheme, wornScheme } from "@/lib/wearScheme";
 
-export type ContentWidth = "narrow" | "medium" | "wide" | "full";
-export type ScrollPosition = "top" | "center" | "bottom";
-export type Theme = "light" | "dark" | "system";
-export type DarkTheme = "default" | "dusk" | "lavender";
-
-export interface AppSettings {
-  scrollOnRestore: boolean;
-  liveScrollTracking: boolean;
-  bionicReading: boolean;
-  contentWidth: ContentWidth;
-  scrollPosition: ScrollPosition;
-  theme: Theme;
-  darkTheme: DarkTheme;
-}
-
-const SETTINGS_KEY = "yapit-settings";
-
-const THEME_CLASSES = ["theme-dusk", "theme-lavender"] as const;
-
-const defaultSettings: AppSettings = {
-  scrollOnRestore: true,
-  liveScrollTracking: true,
-  bionicReading: false,
-  contentWidth: "medium",
-  scrollPosition: "top",
-  theme: "system",
-  darkTheme: "default",
-};
-
-function loadSettings(): AppSettings {
-  try {
-    const stored = localStorage.getItem(SETTINGS_KEY);
-    if (stored) {
-      return { ...defaultSettings, ...JSON.parse(stored) };
-    }
-  } catch (e) {
-    console.warn("Failed to load settings:", e);
-  }
-  return defaultSettings;
-}
+export type { AppSettings, ContentWidth, ScrollPosition, Theme, DarkTheme } from "@/lib/settings";
 
 function saveSettings(settings: AppSettings): void {
   try {
@@ -49,53 +21,49 @@ function saveSettings(settings: AppSettings): void {
   }
 }
 
-function resolveTheme(theme: Theme, systemDark: boolean): boolean {
-  if (theme === "system") return systemDark;
-  return theme === "dark";
+const SYSTEM_DARK = "(prefers-color-scheme: dark)";
+
+function subscribeSystemDark(onChange: () => void) {
+  const mq = window.matchMedia(SYSTEM_DARK);
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
+}
+
+export function useSystemDark(): boolean {
+  return useSyncExternalStore(subscribeSystemDark, () => window.matchMedia(SYSTEM_DARK).matches);
 }
 
 interface SettingsContextValue {
   settings: AppSettings;
   setSettings: (updates: Partial<AppSettings>) => void;
+  /** Shows a scheme in this tab without keeping it; null, or choosing another theme, ends that. */
+  previewScheme: (scheme: Scheme | null) => void;
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
   const [settings, setSettingsState] = useState<AppSettings>(loadSettings);
+  const [preview, previewScheme] = useState<Scheme | null>(null);
+  const systemDark = useSystemDark();
 
   // Sync across tabs
   useEffect(() => {
     const handler = (e: StorageEvent) => {
       if (e.key === SETTINGS_KEY && e.newValue) {
-        setSettingsState({ ...defaultSettings, ...JSON.parse(e.newValue) });
+        setSettingsState(readSettings(e.newValue));
       }
     };
     window.addEventListener("storage", handler);
     return () => window.removeEventListener("storage", handler);
   }, []);
 
-  // Apply theme to document
   useEffect(() => {
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => {
-      const dark = resolveTheme(settings.theme, mq.matches);
-      document.documentElement.classList.toggle("dark", dark);
-      document.documentElement.classList.remove(...THEME_CLASSES);
-      if (dark && settings.darkTheme !== "default") {
-        document.documentElement.classList.add(`theme-${settings.darkTheme}`);
-      }
-    };
-
-    apply();
-
-    if (settings.theme === "system") {
-      mq.addEventListener("change", apply);
-      return () => mq.removeEventListener("change", apply);
-    }
-  }, [settings.theme, settings.darkTheme]);
+    wearScheme(document.documentElement, preview ?? wornScheme(settings, systemDark));
+  }, [preview, settings, systemDark]);
 
   const setSettings = useCallback((updates: Partial<AppSettings>) => {
+    if (updates.theme || updates.darkTheme || updates.wearCustom !== undefined) previewScheme(null);
     setSettingsState((prev) => {
       const next = { ...prev, ...updates };
       saveSettings(next);
@@ -104,7 +72,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <SettingsContext.Provider value={{ settings, setSettings }}>
+    <SettingsContext.Provider value={{ settings, setSettings, previewScheme }}>
       {children}
     </SettingsContext.Provider>
   );
@@ -118,18 +86,8 @@ export function useSettings() {
   return context;
 }
 
+/** Whether the settings show a dark scheme; a preview does not count. */
 export function useIsDark(): boolean {
   const { settings } = useSettings();
-  const [systemDark, setSystemDark] = useState(
-    () => window.matchMedia("(prefers-color-scheme: dark)").matches
-  );
-
-  useEffect(() => {
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const handler = (e: MediaQueryListEvent) => setSystemDark(e.matches);
-    mq.addEventListener("change", handler);
-    return () => mq.removeEventListener("change", handler);
-  }, []);
-
-  return resolveTheme(settings.theme, systemDark);
+  return resolveTheme(settings.theme, useSystemDark());
 }
