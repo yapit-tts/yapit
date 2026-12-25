@@ -2,11 +2,13 @@
 
 import re
 from collections.abc import AsyncIterator
+from itertools import pairwise
 
 from loguru import logger
 
 from yapit.gateway.cache import Cache
 from yapit.gateway.db import create_session
+from yapit.gateway.document.hyphenation import Hyphenation
 from yapit.gateway.document.types import (
     DocumentExtractionResult,
     ExtractedPage,
@@ -214,19 +216,24 @@ def stitch_pages(pages: dict[int, str]) -> str:
 
     A paragraph that runs over a page break is joined with a space: the page ends without
     sentence-ending punctuation and the page right after it starts with a lowercase letter.
+    A word split by the break is put back together.
     Every other page starts a new paragraph.
     """
-    stitched = ""
-    previous_idx = None
-    for idx, text in sorted(pages.items()):
-        if not text.strip():
+    ordered = [(idx, text.strip("\n")) for idx, text in sorted(pages.items()) if text.strip()]
+    hyphenation = Hyphenation([[line for _, text in ordered for line in text.split("\n") if line.strip()]])
+    parts = [text for _, text in ordered[:1]]
+    for (previous_idx, previous), (idx, text) in pairwise(ordered):
+        if idx != previous_idx + 1 or not _runs_on(previous, text):
+            parts += ["\n\n", text]
             continue
-        text = text.strip("\n")
-        if previous_idx is not None:
-            stitched += " " if idx == previous_idx + 1 and _runs_on(stitched, text) else "\n\n"
-        stitched += text
-        previous_idx = idx
-    return stitched
+        head, newline, last_line = parts[-1].rpartition("\n")
+        whole = hyphenation.rejoin(last_line, text)
+        if whole is None:
+            parts += [" ", text]
+        else:
+            parts[-1] = head + newline + whole
+            parts.append(text.lstrip()[len(text.split(maxsplit=1)[0]) :])
+    return "".join(parts)
 
 
 _PAGE_NUMBER_LINE = re.compile(r"^\s*\d+\s*$", re.MULTILINE)

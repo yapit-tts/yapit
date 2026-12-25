@@ -157,3 +157,19 @@ async def test_an_indented_listing_stays_code_as_printed():
     markdown = "\n\n".join(await _paragraphs(_page_of_lines([(72, "    x = a * b * c  # <int>")])))
     blocks = DocumentTransformer(max_block_chars=250).transform(parse_markdown(markdown)).blocks
     assert [(block.type, getattr(block, "content", None)) for block in blocks] == [("code", "x = a * b * c  # <int>")]
+
+
+@pytest.mark.asyncio
+async def test_a_word_split_between_paragraphs_is_spoken_whole():
+    """An OCR layer makes every printed line a block of its own."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=A4_PT[0], height=A4_PT[1])
+    for i, text in enumerate(["to unpack their privi-", "lege, as others do.", "Their privilege is theirs."]):
+        page.insert_text((72, 100 + 40 * i), text)
+    assert await _spoken(doc.tobytes()) == ["to unpack their privilege, as others do.", "Their privilege is theirs."]
+
+
+@pytest.mark.asyncio
+async def test_a_listing_keeps_its_line_end_hyphens():
+    markdown = "\n\n".join(await _paragraphs(_page_of_lines([(72, "    total = first-"), (72, "    second")])))
+    assert markdown == "    total = first-\n    second"

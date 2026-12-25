@@ -63,3 +63,8 @@ def test_pages_the_reader_did_not_pick_consecutively_are_not_joined():
 
 def test_blank_pages_leave_no_trace():
     assert stitch_pages({0: "One.", 1: " \n", 2: "Two."}) == "One.\n\nTwo."
+
+
+def test_a_word_split_by_the_page_break_is_put_back_together():
+    pages = {0: "The architectures differ.\n\nBut the same architec-", 1: "tures are used."}
+    assert stitch_pages(pages) == "The architectures differ.\n\nBut the same architectures are used."

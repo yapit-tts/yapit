@@ -93,6 +93,8 @@ A fetched web page is extracted from the bytes fetched, which the gateway sends 
 
 PyMuPDF `get_text("dict")` per page — uses dict mode for structured data with direction vectors to filter rotated text (axis labels, watermarks). Image blocks are switched off (`TEXT_PRESERVE_IMAGES`), otherwise every page image is decoded into the result: a scanned book went from 312 s to under 1 s. Fast (<1s for 714-page textbooks), not cached. Each paragraph is escaped into markdown that displays and speaks what the page prints (`_as_markdown`); a paragraph indented by four spaces is left as it is, so a program listing becomes a silent code block.
 
+Words hyphenated at a line end are put back together (`hyphenation.py`): the rest of the document decides whether the hyphen belongs to the word. `stitch_pages` does the same for a word split by a page break.
+
 **Gotcha:** PyMuPDF holds the GIL for the whole of each C call, so running it in `cpu_executor` does not keep the event loop responsive — a 400 ms page call stalls every request for 400 ms. Keep per-call work small; a `ProcessPoolExecutor` is the escape hatch if a PDF class shows up that is slow per page.
 
 **Gotcha:** `get_text("text")` extracts all text indiscriminately — body text, figure labels, annotations. Papers with embedded text in figures (e.g., attention heatmaps) produce garbage.
@@ -373,6 +375,7 @@ To add a new AI backend: subclass `VisionExtractor`, implement `_call_api_for_pa
 | `gateway/document/processors/gemini.py` | `GeminiExtractor` — Gemini API + batch support |
 | `gateway/document/processors/openai_compat.py` | `OpenAIExtractor` — OpenAI-compatible API, PDF→PNG rendering |
 | `gateway/document/processors/free_pdf.py` | Free PDF extraction (PyMuPDF) |
+| `gateway/document/hyphenation.py` | Puts words split at a line end back together |
 | `gateway/document/website.py` | Website extraction (defuddle service client wrapper) |
 | `gateway/document/defuddle_client.py` | HTTP client to defuddle container |
 | `gateway/document/yolo_client.py` | YOLO queue client |
