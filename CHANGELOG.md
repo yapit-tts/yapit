@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.2.0 — 2026-12-25
 
 * Free PDF extraction now speaks words hyphenated at a line end whole: "architec-" and "tures" become "architectures", while "well-developed" keeps its hyphen. The rest of the document decides which it is. This also covers scans with a text layer, column breaks and page breaks.  #105
 * Fixed free PDF extraction skipping text between two dollar amounts, which was taken for a formula and so never read aloud. Lines of "=" or "-" no longer turn the text above them into a heading, and ligatures ("ﬁ") come out as letters.
