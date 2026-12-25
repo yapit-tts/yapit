@@ -4,12 +4,14 @@ import asyncio
 import re
 import time
 from collections.abc import AsyncIterator, Sequence
+from itertools import count
 
 import pymupdf
 from loguru import logger
 
 from yapit.contracts import MAX_DOCUMENT_PAGES
 from yapit.gateway.document.hyphenation import Hyphenation, rejoin_lines, runs_across
+from yapit.gateway.document.running_heads import Line, Page, running_lines
 from yapit.gateway.document.types import ExtractedPage, PageResult, ProcessorConfig, cpu_executor
 
 config = ProcessorConfig(
@@ -31,34 +33,54 @@ _TEXT_FLAGS = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES & ~pymupdf.
 _SENTENCE_END = re.compile(r"[.!?:;\"”’)\]]$")
 
 
-def _read_paragraphs(page: pymupdf.Page) -> list[list[str]]:
-    """The paragraphs of a page, each as its printed lines, in dict mode with rotated text filtered.
+def _read_blocks(page: pymupdf.Page) -> list[list[dict]]:
+    """The text blocks of a page, each as its lines, in dict mode with rotated text filtered.
 
     Uses get_text("dict") to access per-line direction vectors. Lines rotated more
     than ~60° from horizontal (|dx| < 0.5) are dropped — these are typically figure
     axis labels, rotated watermarks, or arXiv sidebar stamps.
     """
-    d = page.get_text("dict", flags=_TEXT_FLAGS)
-    blocks: list[list[dict]] = []
-    for block in d["blocks"]:
-        if block["type"] != 0:
-            continue
-        lines = [line for line in block["lines"] if abs(line.get("dir", (1, 0))[0]) >= 0.5]
-        if not lines:
-            continue
-        if blocks and _continues_sentence(blocks[-1][-1], lines[0]):
-            blocks[-1].extend(lines)
+    blocks = [
+        [line for line in block["lines"] if abs(line.get("dir", (1, 0))[0]) >= 0.5]
+        for block in page.get_text("dict", flags=_TEXT_FLAGS)["blocks"]
+        if block["type"] == 0
+    ]
+    return [lines for lines in blocks if lines]
+
+
+def _without_running_lines(doc: pymupdf.Document, pages: dict[int, list[list[dict]]]) -> dict[int, list[list[dict]]]:
+    running = running_lines({idx: _layout(doc[idx], blocks) for idx, blocks in pages.items()})
+    kept = {}
+    for idx, blocks in pages.items():
+        positions = count()
+        body = [[line for line in lines if next(positions) not in running[idx]] for lines in blocks]
+        kept[idx] = [lines for lines in body if lines]
+    return kept
+
+
+def _layout(page: pymupdf.Page, blocks: list[list[dict]]) -> Page:
+    lines = [Line(_line_text(line), line["bbox"][3], _type_size(line)) for lines in blocks for line in lines]
+    return Page(lines, page.rect.width, page.rect.height)
+
+
+def _paragraphs(blocks: list[list[dict]]) -> list[list[str]]:
+    joined: list[list[dict]] = []
+    for lines in blocks:
+        if joined and _continues_sentence(joined[-1][-1], lines[0]):
+            joined[-1].extend(lines)
         else:
-            blocks.append(lines)
-    return [[_CONTROL_CHARS.sub("", _line_text(line)) for line in lines] for lines in blocks]
+            joined.append(list(lines))
+    return _merge_split_paragraphs([[_CONTROL_CHARS.sub("", _line_text(line)) for line in lines] for lines in joined])
 
 
 def _extract_pages(doc: pymupdf.Document, page_indices: Sequence[int]) -> list[tuple[int, str]]:
-    pages = [_merge_split_paragraphs(_read_paragraphs(doc[idx])) for idx in page_indices]
-    hyphenation = Hyphenation(lines for paragraphs in pages for lines in paragraphs)
+    blocks = {idx: _read_blocks(doc[idx]) for idx in page_indices}
+    body = _without_running_lines(doc, blocks)
+    pages = {idx: _paragraphs(page_blocks) for idx, page_blocks in body.items()}
+    hyphenation = Hyphenation(lines for paragraphs in pages.values() for lines in paragraphs)
     return [
         (idx, "\n\n".join(_as_markdown(lines, hyphenation) for lines in paragraphs))
-        for idx, paragraphs in zip(page_indices, pages, strict=True)
+        for idx, paragraphs in pages.items()
     ]
 
 
@@ -117,7 +139,7 @@ def _continues_sentence(prev: dict, line: dict) -> bool:
     breaks a sentence into two paragraphs, which TTS then reads as two. A real paragraph
     whose first line is indented ends the line above with a full stop and stays split.
     """
-    size = max((span["size"] for span in prev["spans"]), default=0)
+    size = _type_size(prev)
     if size <= 0:
         return False
     baseline_step = (line["bbox"][3] - prev["bbox"][3]) / size
@@ -130,6 +152,10 @@ def _continues_sentence(prev: dict, line: dict) -> bool:
     if not before or not after or _SENTENCE_END.search(before):
         return False
     return after[0].islower() or before[-1] in ",-–"
+
+
+def _type_size(line: dict) -> float:
+    return max((span["size"] for span in line["spans"]), default=0)
 
 
 def _line_text(line: dict) -> str:

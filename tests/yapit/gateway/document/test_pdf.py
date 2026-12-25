@@ -216,3 +216,20 @@ async def test_a_sentence_and_its_split_word_run_over_a_page_break(hyphen: str):
         "The price rose by $5 and the architecture cost $6 to the city.",
         "The architecture stands.",
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_sentence_runs_on_past_the_running_heads():
+    doc = pymupdf.open()
+    for number in range(12):
+        page = doc.new_page(width=A4_PT[0], height=A4_PT[1])
+        page.insert_text((72, 40), "The Vocabulary of Change")
+        page.insert_text((500, 40), str(number + 145))
+        page.insert_text((72, 200), f"this is where sentence {number} ends. And here a new one")
+        page.insert_text((72, 214), "begins that will only end when the reader has turned to")
+    pages = {r.page_idx: r.page async for r in free_pdf.extract(doc.tobytes()) if r.page is not None}
+    processed = process_pages_to_document(pages, DocumentTransformer(max_block_chars=250))
+    spoken = " ".join(StructuredDocument.model_validate_json(processed.structured_content).get_audio_blocks())
+    assert "Vocabulary" not in spoken
+    assert "when the reader has turned to this is where sentence 5 ends." in spoken
+    assert "145" not in spoken
