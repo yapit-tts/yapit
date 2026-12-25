@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* Free PDF extraction now leaves out page numbers and the titles printed on every page, which were read aloud in the middle of sentences. A sentence that crosses such a page break is read as one. Lines it is not sure about stay, and so do slide titles.
+
 ## v1.2.0 — 2026-12-25
 
 * Free PDF extraction now speaks words hyphenated at a line end whole: "architec-" and "tures" become "architectures", while "well-developed" keeps its hyphen. The rest of the document decides which it is. This also covers scans with a text layer, column breaks and page breaks.  #105

@@ -1,5 +1,7 @@
 """Tests for PDF page analysis and the free extraction path: scanned pages, paragraph breaks."""
 
+import re
+
 import pymupdf
 import pytest
 
@@ -216,3 +218,29 @@ async def test_a_sentence_and_its_split_word_run_over_a_page_break(hyphen: str):
         "The price rose by $5 and the architecture cost $6 to the city.",
         "The architecture stands.",
     ]
+
+
+def _book_with_running_heads() -> bytes:
+    doc = pymupdf.open()
+    for number in range(30):
+        page = doc.new_page(width=A4_PT[0], height=A4_PT[1])
+        page.insert_text((72, 40), "The Vocabulary of Change")
+        page.insert_text((500, 40), str(number + 145))
+        page.insert_text((72, 200), f"this is where sentence {number} ends. And here a new one")
+        page.insert_text((72, 214), "begins that will only end when the reader has turned to")
+        page.insert_text((72, 812), "A Publisher, London")
+    return doc.tobytes()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selected", [None, [10, 11, 12]])
+async def test_a_sentence_runs_on_past_the_running_heads(selected: list[int] | None):
+    results = [result async for result in free_pdf.extract(_book_with_running_heads(), selected)]
+    pages = {result.page_idx: result.page for result in results if result.page is not None}
+    assert list(pages) == (selected or list(range(30)))
+    processed = process_pages_to_document(pages, DocumentTransformer(max_block_chars=250))
+    spoken = " ".join(StructuredDocument.model_validate_json(processed.structured_content).get_audio_blocks())
+    assert "when the reader has turned to this is where sentence 12 ends." in spoken
+    assert "Vocabulary" not in spoken
+    assert "Publisher" not in spoken
+    assert re.findall(r"\b1[4-7]\d\b", spoken) == []
