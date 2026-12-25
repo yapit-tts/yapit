@@ -118,6 +118,16 @@ it("what is missing is listed by name", () => {
   expect(readScheme("hello").refused).toHaveLength(1);
 });
 
+it("a sentence that mentions a mode after the scheme does not change it", () => {
+  const said = `${ANSWER}\n\nA calm light mode: dark text on white.`;
+  expect(readScheme(said).scheme?.mode).toBe("light");
+  expect(readScheme(`${ANSWER}\nmode: dark`).scheme?.mode).toBe("dark");
+});
+
+it("text on the accent warns when it is faint", () => {
+  expect(readScheme(withLine("on-primary", "#0055AB")).faint).toEqual([expect.stringContaining("on `primary`")]);
+});
+
 it("faint text warns and still gives the scheme", () => {
   // #767676 on white is 4.54:1 and #777777 is 4.48:1 (WebAIM's published examples).
   const onWhite = (quiet: string) =>
@@ -158,6 +168,13 @@ describe("what storage gives back", () => {
     ]) {
       expect(checkScheme(value)).toBeNull();
     }
+  });
+
+  it("refuses a colour of any length at once", () => {
+    const began = performance.now();
+    const long = `rgb(${"1".repeat(100_000)}x 0 0)`;
+    expect(checkScheme({ mode: "light", colours: { ...COLOURS, text: long } })).toBeNull();
+    expect(performance.now() - began).toBeLessThan(500);
   });
 
   it("loses names off the table", () => {

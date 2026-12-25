@@ -11,8 +11,12 @@ const HEX = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i;
 const FUNCTION = /^(rgba?|hsla?|oklch)\(([^()]*)\)$/i;
 const NUMBER = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|deg)?$/i;
 
+/** NUMBER takes quadratic time on a long run of digits. */
+const MAX_COLOUR_LENGTH = 200;
+
 /** Reads hex, rgb(), hsl() or oklch() with plain numbers in it; null for anything else. */
 export function readColour(text: string): Colour | "see-through" | null {
+  if (text.length > MAX_COLOUR_LENGTH) return null;
   const trimmed = text.trim();
   if (HEX.test(trimmed)) return readHex(trimmed.slice(1).toLowerCase());
 

@@ -18,7 +18,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Loader2, ArrowLeft, Trash2, AlertTriangle, Calendar, Settings, Code2, RotateCcw } from "lucide-react";
+import { Loader2, ArrowLeft, Trash2, AlertTriangle, Calendar, Code2, RotateCcw } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { AppearanceSettings } from "@/components/appearanceSettings";
 import { SectionHeading, SettingRow } from "@/components/settingRow";

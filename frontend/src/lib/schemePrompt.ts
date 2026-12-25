@@ -40,9 +40,9 @@ A scheme sets its mode, dark or light, and these colours:
 ${COLOUR_NAMES.map((name) => `| ${name} | ${SCHEME_COLOURS[name]} |`).join("\n")}
 
 Contrast, as WCAG measures it:
-- text: at least ${TEXT_CONTRAST.text}:1 on ${backdrops}
-- text-quiet: at least ${TEXT_CONTRAST["text-quiet"]}:1 on ${backdrops}
-- on-primary has to be easy to read on primary
+- text: at least ${TEXT_CONTRAST.text.least}:1 on ${backdrops}
+- text-quiet: at least ${TEXT_CONTRAST["text-quiet"].least}:1 on ${backdrops}
+- on-primary: at least ${TEXT_CONTRAST["on-primary"].least}:1 on primary
 - surface, sidebar and highlight stay close to background, each still just distinguishable from it
 
 This is one of Yapit's own schemes, in the format to answer in:
@@ -51,7 +51,7 @@ This is one of Yapit's own schemes, in the format to answer in:
 ${writeScheme(EXAMPLE_SCHEME)}
 \`\`\`
 
-Answer with one code block like it: the mode and every name in the table, one per line. Each colour is hex, rgb(), hsl() or oklch() with plain numbers and no transparency. Leave out var(), calc(), gradients and colour names.
+Answer with one code block like it: the mode and every name in the table, one per line. Each colour is hex, rgb(), hsl() or oklch() with plain numbers and no transparency, with nothing after it on the line. Leave out var(), calc(), gradients and colour names.
 
 I will paste your answer into Yapit. If it reports a problem, I will send you what it says; answer with the whole scheme again.
 `;

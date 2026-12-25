@@ -25,9 +25,13 @@ export interface Scheme {
   colours: Record<ColourName, string>;
 }
 
-/** The lowest contrast each text colour may have on each of TEXT_BACKDROPS. */
-export const TEXT_CONTRAST = { text: 7, "text-quiet": 4.5 } as const;
 export const TEXT_BACKDROPS = ["background", "surface", "sidebar"] as const;
+/** The lowest contrast each text colour may have on each colour it sits on. */
+export const TEXT_CONTRAST = {
+  text: { least: 7, on: TEXT_BACKDROPS },
+  "text-quiet": { least: 4.5, on: TEXT_BACKDROPS },
+  "on-primary": { least: 4.5, on: ["primary"] },
+} as const;
 
 export const MAX_PASTE_LENGTH = 10_000;
 
@@ -44,7 +48,7 @@ const COLOUR_VALUE = new RegExp(
   `^(#[\\da-f]+|[a-z]+\\([^()]*\\))\\s*(?:$|,|//|(?:--)?(?:${NAMES})\\s*:)`,
   "i",
 );
-const MODE_VALUE = /^(dark|light)\b/i;
+const MODE_VALUE = new RegExp(`^(dark|light)\\s*(?:$|,|//|(?:--)?(?:${NAMES})\\s*:)`, "i");
 
 /**
  * Finds a scheme's `name: value` pairs wherever they stand in the text.
@@ -123,8 +127,8 @@ export function writeScheme({ mode, colours }: Scheme): string {
 }
 
 function findFaint(colours: Map<ColourName, Colour>): string[] {
-  return Object.entries(TEXT_CONTRAST).flatMap(([name, least]) =>
-    TEXT_BACKDROPS.flatMap((backdrop) => {
+  return Object.entries(TEXT_CONTRAST).flatMap(([name, { least, on }]) =>
+    on.flatMap((backdrop) => {
       const ratio = contrast(colours.get(name as ColourName)!, colours.get(backdrop)!);
       if (ratio >= least) return [];
       // Rounded down, so a miss never reads as the ratio it missed.
