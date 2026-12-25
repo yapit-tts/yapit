@@ -3,12 +3,13 @@
 import asyncio
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 
 import pymupdf
 from loguru import logger
 
 from yapit.contracts import MAX_DOCUMENT_PAGES
+from yapit.gateway.document.hyphenation import Hyphenation, rejoin_lines, runs_across
 from yapit.gateway.document.types import ExtractedPage, PageResult, ProcessorConfig, cpu_executor
 
 config = ProcessorConfig(
@@ -24,13 +25,14 @@ config = ProcessorConfig(
 # Without this, dict mode decodes every image on the page into the result. Scanned
 # books (one full-page image per page) then cost ~400 ms/page instead of ~2 ms, and the
 # image blocks are discarded below anyway.
-_TEXT_FLAGS = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+# A ligature comes out as its letters, "fi" for "ﬁ".
+_TEXT_FLAGS = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES & ~pymupdf.TEXT_PRESERVE_LIGATURES
 
 _SENTENCE_END = re.compile(r"[.!?:;\"”’)\]]$")
 
 
-def _extract_page(page: pymupdf.Page) -> str:
-    """Extract text from a single page using dict mode with rotated text filtering.
+def _read_paragraphs(page: pymupdf.Page) -> list[list[str]]:
+    """The paragraphs of a page, each as its printed lines, in dict mode with rotated text filtered.
 
     Uses get_text("dict") to access per-line direction vectors. Lines rotated more
     than ~60° from horizontal (|dx| < 0.5) are dropped — these are typically figure
@@ -48,10 +50,63 @@ def _extract_page(page: pymupdf.Page) -> str:
             blocks[-1].extend(lines)
         else:
             blocks.append(lines)
-    text = "\n\n".join("\n".join(_line_text(line) for line in lines) for lines in blocks)
-    # Escape angle brackets so markdown-it doesn't interpret extracted text
-    # (e.g. <EOS>, <pad> from figure labels) as HTML tags
-    return text.replace("\x00", "").replace("<", "&lt;").replace(">", "&gt;")
+    return [[_CONTROL_CHARS.sub("", _line_text(line)) for line in lines] for lines in blocks]
+
+
+def _extract_pages(doc: pymupdf.Document, page_indices: Sequence[int]) -> list[tuple[int, str]]:
+    pages = [_merge_split_paragraphs(_read_paragraphs(doc[idx])) for idx in page_indices]
+    hyphenation = Hyphenation(lines for paragraphs in pages for lines in paragraphs)
+    return [
+        (idx, "\n\n".join(_as_markdown(lines, hyphenation) for lines in paragraphs))
+        for idx, paragraphs in zip(page_indices, pages, strict=True)
+    ]
+
+
+def _merge_split_paragraphs(paragraphs: list[list[str]]) -> list[list[str]]:
+    """Paragraphs with those joined that a word runs across: a column break, or a scan whose every line is a block."""
+    merged: list[list[str]] = []
+    for lines in paragraphs:
+        if merged and runs_across(merged[-1][-1], lines[0]):
+            merged[-1].extend(lines)
+        else:
+            merged.append(list(lines))
+    return merged
+
+
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_INLINE_MARKUP = re.compile(r"[\\`*$]|(?<![^\W_])_|_(?![^\W_])|~(?=~)|(?<=\])[(:]|&(?=#?\w+;)")
+# A heading, a heading's underline, a rule, or the row of dashes that makes a table of the lines around it.
+_LINE_MARKUP = re.compile(r"^(\s*)(?=(?:#{1,6}(?:\s.*)?|=+\s*|[-|:\s]*-[-|:\s]*)$)")
+_LIST_MARKER = re.compile(r"^(\s*\d{0,9})([-+.)])(?=\s|$)")
+_CODE_INDENT = re.compile(r" {4}| {0,3}\t")
+
+
+def _as_markdown(lines: list[str], hyphenation: Hyphenation) -> str:
+    """The markdown that displays and speaks a PDF paragraph as it is printed.
+
+    Unescaped, two dollar amounts enclose a formula, which is silent, and a line holding only
+    "=" turns the paragraph above it into a heading. One line that starts like a list item
+    ("1986. A year") is none, where two are a list. An indented paragraph is a program listing:
+    markdown reads it as code, where an escape would be displayed.
+    """
+    if _CODE_INDENT.match(lines[0]) is None:
+        lines = rejoin_lines(lines, hyphenation)
+    is_list = _LIST_MARKER.match(lines[0]) is not None and sum(map(bool, map(_LIST_MARKER.match, lines))) > 1
+    in_code = True
+    result = []
+    for line in lines:
+        in_code = in_code and (not line.strip() or _CODE_INDENT.match(line) is not None)
+        result.append(line if in_code else _escape(line, is_list))
+    return "\n".join(result)
+
+
+def _escape(line: str, is_list: bool) -> str:
+    line = _INLINE_MARKUP.sub(r"\\\g<0>", line)
+    if _LINE_MARKUP.match(line):
+        line = _LINE_MARKUP.sub(r"\1\\", line)
+    elif not is_list:
+        line = _LIST_MARKER.sub(r"\1\\\2", line)
+    return line.replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _continues_sentence(prev: dict, line: dict) -> bool:
@@ -86,8 +141,7 @@ async def extract(content: bytes, pages: list[int] | None = None) -> AsyncIterat
 
     def _extract() -> list[tuple[int, str]]:
         doc = pymupdf.open(stream=content, filetype="pdf")
-        page_indices = pages if pages else list(range(len(doc)))
-        results = [(idx, _extract_page(doc[idx])) for idx in page_indices]
+        results = _extract_pages(doc, pages if pages else range(len(doc)))
         doc.close()
         return results
 
