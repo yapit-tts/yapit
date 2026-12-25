@@ -11,7 +11,7 @@ from loguru import logger
 
 from yapit.contracts import MAX_DOCUMENT_PAGES
 from yapit.gateway.document.hyphenation import Hyphenation, rejoin_lines, runs_across
-from yapit.gateway.document.running_heads import Line, Page, running_lines
+from yapit.gateway.document.running_heads import NEIGHBOURS, Line, Page, running_lines
 from yapit.gateway.document.types import ExtractedPage, PageResult, ProcessorConfig, cpu_executor
 
 config = ProcessorConfig(
@@ -74,14 +74,12 @@ def _paragraphs(blocks: list[list[dict]]) -> list[list[str]]:
 
 
 def _extract_pages(doc: pymupdf.Document, page_indices: Sequence[int]) -> list[tuple[int, str]]:
-    blocks = {idx: _read_blocks(doc[idx]) for idx in page_indices}
-    body = _without_running_lines(doc, blocks)
-    pages = {idx: _paragraphs(page_blocks) for idx, page_blocks in body.items()}
+    # The pages around the ones asked for tell what a page here always prints, and how its split words are written.
+    around = {n for idx in page_indices for n in range(idx - NEIGHBOURS, idx + NEIGHBOURS + 1) if 0 <= n < len(doc)}
+    blocks = {idx: _read_blocks(doc[idx]) for idx in sorted(around)}
+    pages = {idx: _paragraphs(body) for idx, body in _without_running_lines(doc, blocks).items()}
     hyphenation = Hyphenation(lines for paragraphs in pages.values() for lines in paragraphs)
-    return [
-        (idx, "\n\n".join(_as_markdown(lines, hyphenation) for lines in paragraphs))
-        for idx, paragraphs in pages.items()
-    ]
+    return [(idx, "\n\n".join(_as_markdown(lines, hyphenation) for lines in pages[idx])) for idx in page_indices]
 
 
 def _merge_split_paragraphs(paragraphs: list[list[str]]) -> list[list[str]]:

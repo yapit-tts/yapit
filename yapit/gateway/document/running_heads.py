@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from itertools import pairwise
 from typing import NamedTuple
 
-_NEIGHBOURS = 10  # pages before and after that say what a page here usually prints
+NEIGHBOURS = 10  # pages before and after that say what a page here usually prints
 _MARGIN = 0.15  # of the page height, at the top and at the bottom
 _SAME_HEIGHT = 4.0  # pt
 _MAX_DEPTH = 3  # rows of furniture on one edge
@@ -15,6 +15,7 @@ _LARGER = 1.15  # times the size of body text, from which a line is a heading of
 
 _ROMAN = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
 _INTEGER = re.compile(r"(?<![\d.,])\d{1,4}(?![\d]|[.,]\d)")
+_SAYS_PAGE = re.compile(r"\b(page|seite|p[aá]gina)\b|\d\s*(of|von|de|sur|/)\s*\d", re.IGNORECASE)
 _CAPTION = re.compile(r"\W*(fig|figure|table|box|algorithm|listing|exercise|theorem|abb|tab)\w*\.?\s*\d", re.IGNORECASE)
 
 
@@ -35,6 +36,21 @@ class _Numbering(NamedTuple):
 
     is_roman: bool
     offset: int
+
+
+class _Numberings(NamedTuple):
+    """The numberings a page is part of."""
+
+    all: frozenset[_Numbering]
+    alone: frozenset[_Numbering]
+    """Those printed as a number with nothing beside it."""
+
+    def of(self, text: str) -> frozenset[_Numbering]:
+        """The numberings a number inside `text` can belong to.
+
+        "Day 3" on the third page counts days where the page prints its own number too.
+        """
+        return self.all if not self.alone or _SAYS_PAGE.search(text) else self.alone
 
 
 class _Row(NamedTuple):
@@ -80,7 +96,7 @@ def running_lines(pages: Mapping[int, Page]) -> dict[int, set[int]]:
             at_edge = {
                 idx: _edge_row(idx, page_rows[depth], numberings[idx], heading_size)
                 for idx, page_rows in candidates.items()
-                if len(page_rows) > depth + 1
+                if len(page_rows) > depth
             }
             taken = [
                 idx
@@ -99,7 +115,7 @@ def _in_margin(row: _EdgeRow, page: Page, from_top: bool) -> bool:
 
 def _is_furniture(idx: int, at_edge: Mapping[int, _EdgeRow], pages: Mapping[int, Page]) -> bool:
     row = at_edge[idx]
-    window = [j for j in range(idx - _NEIGHBOURS, idx + _NEIGHBOURS + 1) if j != idx and j in pages and pages[j].lines]
+    window = [j for j in range(idx - NEIGHBOURS, idx + NEIGHBOURS + 1) if j != idx and j in pages and pages[j].lines]
     near = {j: at_edge[j] for j in window if j in at_edge and _same_height(at_edge[j], row)}
     if 2 * len(near) < len(window) or all(text.is_blank for text in row.texts):
         return False
@@ -136,19 +152,19 @@ def _same_height(a: _EdgeRow, b: _EdgeRow) -> bool:
     return abs(a.bottom - b.bottom) < _SAME_HEIGHT
 
 
-def _edge_row(idx: int, row: _Row, own: frozenset[_Numbering], heading_size: float) -> _EdgeRow:
+def _edge_row(idx: int, row: _Row, own: _Numberings, heading_size: float) -> _EdgeRow:
     texts, has_page_number = [], False
     for line in row.lines:
         text = " ".join(line.text.split())
         number = _bare_number(text)
         numbering = number and _Numbering(number[0], number[1] - idx)
-        pattern = _without_own_number(idx, text.lower(), own)
-        has_page_number |= numbering in own or pattern != text.lower()
+        pattern = _without_own_number(idx, text.lower(), own.of(text))
+        has_page_number |= numbering in own.all or pattern != text.lower()
         texts.append(
             _Text(
                 pattern=pattern,
                 is_blank=re.search(r"\w", text) is None,
-                is_page_number=numbering in own,
+                is_page_number=numbering in own.all,
                 is_title=len(re.findall(r"[^\W\d_]", text)) >= 3
                 and line.size <= heading_size
                 and _CAPTION.match(text) is None,
@@ -165,21 +181,27 @@ def _without_own_number(idx: int, text: str, own: frozenset[_Numbering]) -> str:
     return text
 
 
-def _numberings(rows: Mapping[int, list[_Row]]) -> dict[int, frozenset[_Numbering]]:
-    """The numberings each page is part of: common in the document, and kept up by the pages around it."""
+def _numberings(rows: Mapping[int, list[_Row]]) -> dict[int, _Numberings]:
+    printed, alone = {}, {}
+    for idx, page_rows in rows.items():
+        texts = [line.text for row in page_rows[:2] + page_rows[-2:] for line in row.lines]
+        numbers = {number for text in texts if (number := _bare_number(text)) is not None}
+        alone[idx] = {_Numbering(is_roman, number - idx) for is_roman, number in numbers}
+        printed[idx] = alone[idx] | {_Numbering(False, int(n) - idx) for text in texts for n in _INTEGER.findall(text)}
+    all_kept_up, alone_kept_up = _kept_up(printed), _kept_up(alone)
+    return {idx: _Numberings(all_kept_up[idx], alone_kept_up[idx]) for idx in rows}
+
+
+def _kept_up(printed: Mapping[int, set[_Numbering]]) -> dict[int, frozenset[_Numbering]]:
+    """The numberings common in the document that the pages around each page keep up."""
     pages_of: dict[_Numbering, list[int]] = {}
-    for idx in sorted(rows):
-        printed = set()
-        for line in (line for row in rows[idx][:2] + rows[idx][-2:] for line in row.lines):
-            printed |= {_Numbering(False, int(digits) - idx) for digits in _INTEGER.findall(line.text)}
-            if (number := _bare_number(line.text)) is not None:
-                printed.add(_Numbering(number[0], number[1] - idx))
-        for numbering in printed:
+    for idx in sorted(printed):
+        for numbering in printed[idx]:
             pages_of.setdefault(numbering, []).append(idx)
-    common = {numbering: on for numbering, on in pages_of.items() if len(on) >= max(5, 0.25 * len(rows))}
+    common = {numbering: on for numbering, on in pages_of.items() if len(on) >= max(5, 0.25 * len(printed))}
     return {
         idx: frozenset(n for n, on in common.items() if bisect_right(on, idx + 6) - bisect_left(on, idx - 6) >= 5)
-        for idx in rows
+        for idx in printed
     }
 
 

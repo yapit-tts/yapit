@@ -33,7 +33,7 @@ def _book(
 
 def test_a_title_and_page_number_on_facing_pages():
     def head(idx: int) -> list[str]:
-        return ["Infinite Powers", str(idx + 131)] if idx % 2 else [str(idx + 131), "The Vocabulary of Change"]
+        return ["Infinite Powers", "|", str(idx + 131)] if idx % 2 else [str(idx + 131), "The Vocabulary of Change"]
 
     pages = _book(head)
     assert _removed(pages) == {idx: head(idx) for idx in pages}
@@ -54,14 +54,22 @@ def test_roman_page_numbers():
 
 
 def test_a_notice_on_every_page_without_a_number():
-    pages = _book(lambda idx: [], lambda idx: ["Published as a conference paper at ICLR 2026"])
-    assert all(_removed(pages).values())
+    notice = "Published as a conference paper at ICLR 2026"
+    pages = _book(lambda idx: [], lambda idx: [notice])
+    assert _removed(pages) == {idx: [notice] for idx in pages}
+
+
+def test_two_rows_in_the_foot():
+    pages = _book(lambda idx: [], lambda idx: [str(idx + 1)])
+    for idx, page in pages.items():
+        pages[idx] = page._replace(lines=[*page.lines, Line("A Publisher, London", 825, 7.0)])
+    assert _removed(pages) == {idx: [str(idx + 1), "A Publisher, London"] for idx in pages}
 
 
 def test_a_number_that_is_not_the_pages_own_stays():
     """The first line of page 7 is a formula's 3."""
     pages = _book(lambda idx: ["3"] if idx == 7 else [str(idx + 100)])
-    assert _removed(pages)[7] == []
+    assert _removed(pages) == {idx: [] if idx == 7 else [str(idx + 100)] for idx in pages}
 
 
 def test_a_label_whose_number_changes_stays():
@@ -70,9 +78,34 @@ def test_a_label_whose_number_changes_stays():
     assert not any(_removed(pages).values())
 
 
+def test_a_label_that_counts_up_beside_a_page_number_stays():
+    pages = _book(lambda idx: [f"Day {idx + 1}"], lambda idx: [str(idx + 15)])
+    assert _removed(pages) == {idx: [str(idx + 15)] for idx in pages}
+
+
+def test_a_page_count_beside_another_page_number_goes():
+    pages = _book(lambda idx: [f"Page {idx + 1} of 20"], lambda idx: [str(idx + 1015)])
+    assert _removed(pages) == {idx: [f"Page {idx + 1} of 20", str(idx + 1015)] for idx in pages}
+
+
+@pytest.mark.parametrize("labels", [["(a)", "(b)", "107"], ["107", "a line of the text"]])
+def test_text_beside_the_pages_own_number_stays(labels: list[str]):
+    def head(idx: int) -> list[str]:
+        return labels if idx == 7 else [str(idx + 100), "A Title"]
+
+    pages = _book(head)
+    assert _removed(pages) == {idx: [] if idx == 7 else head(idx) for idx in pages}
+
+
+def test_a_page_number_alone_on_a_page_of_figures():
+    pages = _book(lambda idx: [], lambda idx: [str(idx + 100)])
+    pages[7] = pages[7]._replace(lines=pages[7].lines[-1:])
+    assert _removed(pages)[7] == ["107"]
+
+
 def test_a_caption_at_the_height_of_the_heads_stays():
     pages = _book(lambda idx: ["Table 9.1"] if 5 <= idx <= 9 else ["The Critical Point"])
-    assert [_removed(pages)[idx] for idx in range(5, 10)] == [[]] * 5
+    assert _removed(pages) == {idx: [] if 5 <= idx <= 9 else ["The Critical Point"] for idx in pages}
 
 
 def test_text_that_starts_at_one_height_by_chance_stays():
@@ -103,7 +136,7 @@ def test_nothing_behind_a_line_of_body_text_is_removed():
     assert not any(_removed(pages).values())
 
 
-@pytest.mark.parametrize("count", [1, 2, 3])
+@pytest.mark.parametrize("count", [1, 4])
 def test_a_document_of_a_few_pages_is_left_alone(count: int):
     pages = {idx: _page(head=["A Title"], foot=[str(idx + 1)], idx=idx) for idx in range(count)}
     assert not any(_removed(pages).values())
