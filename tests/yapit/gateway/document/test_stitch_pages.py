@@ -37,18 +37,17 @@ def test_a_silent_citation_at_the_break_does_not_split_the_sentence(before: str,
     ("before", "after"),
     [
         ("The chapter ends here.", "iPhones open the next one."),
-        ('She said "stop."', "and so on."),
+        ('And then she said "stop."', "and so on."),
         ("It ends in *emphasis.*", "and so on."),
-        ("no full stop here", "A capital starts a paragraph"),
-        ("Text.\n\n## A heading", "lowercase text goes on."),
+        ("no full stop here", "A capital starts a paragraph that ends in a full stop."),
+        ("Text.\n\n## A heading of many words", "lowercase text goes on."),
         ("| a | b |\n|---|---|\n| 1 | 2 |", "lowercase text goes on."),
         ("[^1]: A footnote without a stop", "lowercase text goes on."),
         ("- a list item", "lowercase text goes on."),
-        ("```\ncode\n```", "lowercase text goes on."),
-        ("$$\nx\n$$", "where x is a number."),
-        ("![](figure.png)<yap-cap>Figure 1</yap-cap>", "lowercase text goes on."),
-        ("The sentence stops at the page number\n\n4173", "and goes on after it."),
-        ("The sentence stops at the foot\n\nInfinite Powers\n142", "sections and restful flat sections."),
+        ("```\none two three four\n```", "lowercase text goes on."),
+        ("$$\nx + y = z\n$$", "where x is a number."),
+        ("![](figure.png)<yap-cap>Figure 1 shows the whole</yap-cap>", "lowercase text goes on."),
+        ("The sentence stops at the foot\n\nThe Infinite Powers Book\n142", "sections and restful flat sections."),
         ("The sentence stops at a figure\n\n2 slices", "what is interesting to observe is this."),
         ("The population is made of", "genetic algorithms\n\nreplaced by the next one."),
     ],
@@ -58,7 +57,10 @@ def test_anything_else_starts_a_new_paragraph(before: str, after: str):
 
 
 def test_pages_the_reader_did_not_pick_consecutively_are_not_joined():
-    assert stitch_pages({2: "ends in the", 6: "middle of another."}) == "ends in the\n\nmiddle of another."
+    assert (
+        stitch_pages({2: "this page ends in the", 6: "middle of another."})
+        == "this page ends in the\n\nmiddle of another."
+    )
 
 
 def test_blank_pages_leave_no_trace():

@@ -25,7 +25,10 @@ def test_a_word_written_out_elsewhere_loses_the_hyphen():
 
 
 def test_a_compound_written_elsewhere_keeps_it():
-    assert _rejoined(["a well-", "developed theory"], "It is well-developed.") == "a well-developed\ntheory"
+    assert (
+        _in_document_that_splits_words(["a well-", "developed theory"], "It is well-developed.")
+        == "a well-developed\ntheory"
+    )
 
 
 def test_the_commoner_spelling_decides():
@@ -84,7 +87,7 @@ def test_names_and_addresses_keep_their_hyphen(lines: list[str], expected: str):
     assert _in_document_that_splits_words(lines) == expected
 
 
-@pytest.mark.parametrize("line", ["a dash -", "a range 3-", "x -", ""])
+@pytest.mark.parametrize("line", ["a dash -", "a range 3-", "x -", "the idea--", "the idea---", ""])
 def test_a_line_that_ends_in_no_word_is_left_alone(line: str):
     assert _in_document_that_splits_words([line, "more text"]) == f"{line}\nmore text"
 

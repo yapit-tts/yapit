@@ -3,9 +3,11 @@
 import pymupdf
 import pytest
 
+from yapit.gateway.document.orchestration import process_pages_to_document
 from yapit.gateway.document.pdf import estimate_document_tokens, is_scanned_page
 from yapit.gateway.document.processors import free_pdf
 from yapit.gateway.markdown import parse_markdown
+from yapit.gateway.markdown.models import StructuredDocument
 from yapit.gateway.markdown.transformer import DocumentTransformer
 
 A4_PT = (595, 842)
@@ -138,6 +140,10 @@ async def _spoken(content: bytes) -> list[str]:
         "[12]: a reference, not a link definition.",
         "Tokens such as <EOS> and <pad> are read.",
         "# is the number sign",
+        "The __init__ method runs first.",
+        "1986. A year to remember in the annals.",
+        "- 5 degrees was the reading",
+        "The entity &amp; and &copy; are printed so.",
     ],
 )
 async def test_every_character_of_a_line_is_spoken(text: str):
@@ -173,3 +179,40 @@ async def test_a_word_split_between_paragraphs_is_spoken_whole():
 async def test_a_listing_keeps_its_line_end_hyphens():
     markdown = "\n\n".join(await _paragraphs(_page_of_lines([(72, "    total = first-"), (72, "    second")])))
     assert markdown == "    total = first-\n    second"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rule", ["--- | ---", "- - -", ":--|--:"])
+async def test_dashes_between_lines_silence_nothing(rule: str):
+    assert await _spoken(_page_of_lines([(72, "A | B"), (72, rule), (72, "1 | 2")])) == [f"A | B {rule} 1 | 2"]
+
+
+@pytest.mark.asyncio
+async def test_a_printed_list_stays_a_list():
+    assert await _spoken(_page_of_lines([(72, "1. First"), (72, "2. Second")])) == ["First", "Second"]
+
+
+@pytest.mark.asyncio
+async def test_a_ligature_is_spoken_as_its_letters():
+    assert await _spoken(_page_of_lines([(72, "the e\ufb03cient \ufb01nal \ufb02ow")])) == ["the efficient final flow"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hyphen", ["-", "\u00ad"])
+async def test_a_sentence_and_its_split_word_run_over_a_page_break(hyphen: str):
+    doc = pymupdf.open()
+    lines = [
+        f"The price rose by $5 and the archi{hyphen}",
+        "tecture cost $6 to the city.",
+        "The archi\u00adtecture stands.",
+    ]
+    for line in lines:
+        writer = pymupdf.TextWriter(doc.new_page().rect)
+        writer.append((72, 100), line)
+        writer.write_text(doc[-1])
+    pages = {r.page_idx: r.page async for r in free_pdf.extract(doc.tobytes()) if r.page is not None}
+    processed = process_pages_to_document(pages, DocumentTransformer(max_block_chars=250))
+    assert StructuredDocument.model_validate_json(processed.structured_content).get_audio_blocks() == [
+        "The price rose by $5 and the architecture cost $6 to the city.",
+        "The architecture stands.",
+    ]

@@ -9,7 +9,7 @@ from typing import NamedTuple
 SOFT_HYPHEN = "\u00ad"
 
 _WORD = re.compile(r"[^\W\d_]+(?:[-\u2010][^\W\d_]+)*")
-_FIRST_HALF = re.compile(rf"(\S*?)([^\W\d_]{{2,}})([-\u2010{SOFT_HYPHEN}]+)\s*$")
+_FIRST_HALF = re.compile(rf"(\S*?)([^\W\d_]{{2,}})([-\u2010]?{SOFT_HYPHEN}+[-\u2010]?|[-\u2010])\s*$")
 _SECOND_HALF = re.compile(r"\s*([^\W\d_]+)(\S*)")
 # "pre- and post-war": the hyphen stands for the rest of a compound that comes later.
 _CONJUNCTIONS = frozenset(["and", "or", "nor", "to", "but", "und", "oder", "bis", "et", "ou", "y", "o", "e"])
@@ -92,14 +92,20 @@ class Hyphenation:
         return "" if whole >= compound else "-"
 
     def _count(self, line: str) -> None:
-        for word in _WORD.findall(line.lower().replace("\u2010", "-")):
+        for word in _WORD.findall(without_soft_hyphens(line).lower().replace("\u2010", "-")):
             parts = word.split("-")
             self._words.update(parts)
             self._words.update(f"{a}-{b}" for a, b in pairwise(parts))
 
 
-def without_soft_hyphens(line: str) -> str:
-    return re.sub(rf"-{SOFT_HYPHEN}[-\u2010]?", "-", line).replace(SOFT_HYPHEN, "")
+def without_soft_hyphens(text: str) -> str:
+    return re.sub(rf"-{SOFT_HYPHEN}+[-\u2010]?", "-", text).replace(SOFT_HYPHEN, "")
+
+
+def runs_across(before: str, after: str) -> bool:
+    """Whether a word is split between two paragraphs, which takes more than between two lines of one."""
+    split = _Split.between(before, after)
+    return split is not None and len(split.second) > 1 and split.second.islower()
 
 
 def rejoin_lines(lines: list[str], hyphenation: Hyphenation) -> list[str]:

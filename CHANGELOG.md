@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+* Free PDF extraction now speaks words hyphenated at a line end whole: "architec-" and "tures" become "architectures", while "well-developed" keeps its hyphen. The rest of the document decides which it is. This also covers scans with a text layer, column breaks and page breaks.  #105
+* Fixed free PDF extraction skipping text between two dollar amounts, which was taken for a formula and so never read aloud. Lines of "=" or "-" no longer turn the text above them into a heading, and ligatures ("ﬁ") come out as letters.
+* A sentence that runs over a page break is now read as one, with free extraction and with AI Transform; before, every page started a new paragraph. Documents added before this release keep the old text until added again.
+* Fixed PDFs over 1,500 pages never opening after extraction, with nothing shown.
+* A dollar amount on a web page is no longer read as math, so text between two prices is shown and spoken.
+* Updated defuddle 0.19.6 → 0.19.13. Images wrapped in a link show as images, and a caption that only repeats its image's description is read once.
+* Charts in web pages keep the colours, dashes and fonts the site gives them, and drawn canvases show as images.
+* Fixed links and images on web pages that broke on a title, on parentheses in the address, or on brackets inside a formula.
+* A link pasted again is fetched anew once the stored copy is older than `LINK_MAX_AGE_S` (10 minutes on a selfhost) instead of showing the old copy forever.
+* Fixed playback jumping over a block when you seek while it is being synthesized. Error messages now name the failure that stopped playback.
+* Holding Ctrl (Cmd on a Mac) shows each control's keyboard shortcut beside it, and Ctrl+Enter in the home textbox starts listening.
+* Every link is now downloaded by the extraction service, so `robots.txt`, the user agent and the request signatures apply to PDFs and other files as they did to web pages.
+* Postgres, TimescaleDB and Redis images are pinned by digest, so a database restarts only when a release changes its image.
+
 ## v1.1.0 — 2026-11-24
 
 * Added **Generate in background**: the audio-file button in a document's header (or `g`) opens a panel where you tick sections and a server voice, and the server generates their audio whether or not a tab stays open. Playback of those sections then starts without waiting, at any speed. A listener's block is always taken before a job's, each user runs one job at a time, and the playback bar shows the job's progress. It needs a voice that runs on the server; audio made in the browser is not kept.  #102

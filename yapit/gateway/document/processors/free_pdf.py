@@ -9,7 +9,7 @@ import pymupdf
 from loguru import logger
 
 from yapit.contracts import MAX_DOCUMENT_PAGES
-from yapit.gateway.document.hyphenation import SOFT_HYPHEN, Hyphenation, rejoin_lines, without_soft_hyphens
+from yapit.gateway.document.hyphenation import Hyphenation, rejoin_lines, runs_across
 from yapit.gateway.document.types import ExtractedPage, PageResult, ProcessorConfig, cpu_executor
 
 config = ProcessorConfig(
@@ -66,18 +66,18 @@ def _merge_split_paragraphs(paragraphs: list[list[str]]) -> list[list[str]]:
     """Paragraphs with those joined that a word runs across: a column break, or a scan whose every line is a block."""
     merged: list[list[str]] = []
     for lines in paragraphs:
-        if merged and _SPLIT_WORD.search(merged[-1][-1]) and _LOWERCASE_WORD.match(lines[0]):
+        if merged and runs_across(merged[-1][-1], lines[0]):
             merged[-1].extend(lines)
         else:
             merged.append(list(lines))
     return merged
 
 
-_SPLIT_WORD = re.compile(rf"[^\W\d_]{{2}}[-\u2010{SOFT_HYPHEN}]+\s*$")
-_LOWERCASE_WORD = re.compile(r"\s*[^\W\d_A-Z]{2}")
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
-_INLINE_MARKUP = re.compile(r"[\\`*$]|(?<!\w)_|_(?!\w)|~(?=~)|(?<=\])[(:]")
-_HEADING_MARKUP = re.compile(r"^(\s*)(?==+\s*$|-+\s*$|#{1,6}(?:\s|$))")
+_INLINE_MARKUP = re.compile(r"[\\`*$]|(?<![^\W_])_|_(?![^\W_])|~(?=~)|(?<=\])[(:]|&(?=#?\w+;)")
+# A heading, a heading's underline, a rule, or the row of dashes that makes a table of the lines around it.
+_LINE_MARKUP = re.compile(r"^(\s*)(?=(?:#{1,6}(?:\s.*)?|=+\s*|[-|:\s]*-[-|:\s]*)$)")
+_LIST_MARKER = re.compile(r"^(\s*\d{0,9})([-+.)])(?=\s|$)")
 _CODE_INDENT = re.compile(r" {4}| {0,3}\t")
 
 
@@ -85,22 +85,27 @@ def _as_markdown(lines: list[str], hyphenation: Hyphenation) -> str:
     """The markdown that displays and speaks a PDF paragraph as it is printed.
 
     Unescaped, two dollar amounts enclose a formula, which is silent, and a line holding only
-    "=" turns the paragraph above it into a heading. An indented paragraph is a program listing:
+    "=" turns the paragraph above it into a heading. One line that starts like a list item
+    ("1986. A year") is none, where two are a list. An indented paragraph is a program listing:
     markdown reads it as code, where an escape would be displayed.
     """
     if _CODE_INDENT.match(lines[0]) is None:
-        lines = [without_soft_hyphens(line) for line in rejoin_lines(lines, hyphenation)]
+        lines = rejoin_lines(lines, hyphenation)
+    is_list = _LIST_MARKER.match(lines[0]) is not None and sum(map(bool, map(_LIST_MARKER.match, lines))) > 1
     in_code = True
     result = []
     for line in lines:
         in_code = in_code and (not line.strip() or _CODE_INDENT.match(line) is not None)
-        result.append(line if in_code else _escape(line))
+        result.append(line if in_code else _escape(line, is_list))
     return "\n".join(result)
 
 
-def _escape(line: str) -> str:
+def _escape(line: str, is_list: bool) -> str:
     line = _INLINE_MARKUP.sub(r"\\\g<0>", line)
-    line = _HEADING_MARKUP.sub(r"\1\\", line)
+    if _LINE_MARKUP.match(line):
+        line = _LINE_MARKUP.sub(r"\1\\", line)
+    elif not is_list:
+        line = _LIST_MARKER.sub(r"\1\\\2", line)
     return line.replace("<", "&lt;").replace(">", "&gt;")
 
 

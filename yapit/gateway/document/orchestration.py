@@ -8,7 +8,7 @@ from loguru import logger
 
 from yapit.gateway.cache import Cache
 from yapit.gateway.db import create_session
-from yapit.gateway.document.hyphenation import Hyphenation
+from yapit.gateway.document.hyphenation import Hyphenation, without_soft_hyphens
 from yapit.gateway.document.types import (
     DocumentExtractionResult,
     ExtractedPage,
@@ -233,7 +233,7 @@ def stitch_pages(pages: dict[int, str]) -> str:
         else:
             parts[-1] = head + newline + whole
             parts.append(text.lstrip()[len(text.split(maxsplit=1)[0]) :])
-    return "".join(parts)
+    return without_soft_hyphens("".join(parts))
 
 
 _PAGE_NUMBER_LINE = re.compile(r"^\s*\d+\s*$", re.MULTILINE)
