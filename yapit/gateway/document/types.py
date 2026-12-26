@@ -159,14 +159,6 @@ class PreparedPage:
 
 
 @dataclass
-class ExtractedImage:
-    data: bytes
-    format: str
-    width: int
-    height: int
-
-
-@dataclass
 class PageEstimate:
     """Estimation result for a single page."""
 
