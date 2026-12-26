@@ -2,7 +2,6 @@
 
 import base64
 import io
-import re
 import shutil
 import threading
 import zipfile
@@ -298,13 +297,25 @@ class TestImages:
             ("drawing.svg", "OEBPS/drawing.svg"),
         ],
     )
-    @pytest.mark.parametrize("attributes", ['alt="see [1]"', 'alt="see [1]" width="300"', 'alt="see [1]" title="a"'])
     @pytest.mark.asyncio
-    async def test_image_in_the_zip_shows(self, src, name, attributes, tmp_path):
-        content = make_epub(f'<p><img src="{src}" {attributes}/></p>', files={name: b"the image"})
-        markdown, images = await convert(content, tmp_path)
-        assert list(images.values()) == [b"the image"]
-        assert re.fullmatch(r"# Chapter\n\n!\[see \\?\[1\\?\]\]\((.+)\)", markdown)[1] in images
+    async def test_image_in_the_zip_shows(self, src, name, tmp_path):
+        content = make_epub(f'<p><img src="{src}" alt="Alt"/></p>', files={name: b"the image"})
+        url = f"/images/book/0{Path(name).suffix}"
+        assert await convert(content, tmp_path) == (f"# Chapter\n\n![Alt]({url})", {url: b"the image"})
+
+    @pytest.mark.parametrize(
+        "attributes, alt",
+        [
+            ('alt="see [1]"', r"see \[1\]"),
+            ('alt="Alt" title="a &quot;title&quot;"', "Alt"),
+            ('alt="Alt" width="300"', "Alt"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_image_shows_whatever_its_attributes(self, attributes, alt, tmp_path):
+        content = make_epub(f'<p><img src="a.png" {attributes}/></p>', files={"OEBPS/a.png": b"the image"})
+        markdown, _images = await convert(content, tmp_path)
+        assert markdown == f"# Chapter\n\n![{alt}](/images/book/0.png)"
 
     @pytest.mark.asyncio
     async def test_image_written_into_the_text_shows(self, tmp_path):
