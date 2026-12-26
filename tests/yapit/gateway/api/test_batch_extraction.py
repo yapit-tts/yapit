@@ -88,11 +88,10 @@ TOKENS = {"promptTokenCount": 1000, "candidatesTokenCount": 200, "thoughtsTokenC
 def gemini(app, tmp_path):
     prompt = tmp_path / "prompt.txt"
     prompt.write_text("Extract this page.")
-    extractor = GeminiExtractor(
-        api_key="unused", redis=app.state.redis_client, image_storage=app.state.image_storage, prompt_path=prompt
-    )
     stand_in = Gemini()
-    extractor._client = stand_in
+    extractor = GeminiExtractor(
+        client=stand_in, redis=app.state.redis_client, image_storage=app.state.image_storage, prompt_path=prompt
+    )
     app.state.ai_extractor_config, app.state.ai_extractor = CONFIG, extractor
     yield stand_in
     app.state.ai_extractor_config = app.state.ai_extractor = None
@@ -218,9 +217,7 @@ async def test_pages_gemini_or_the_cache_lost_are_left_out(client, app, reader, 
     prepared = await _upload(client, 3)
     await cache(app, prepared.content_hash, 0)
     submitted = await submit(client, app, prepared)
-    writer = await app.state.extraction_cache._get_writer()
-    await writer.execute("DELETE FROM cache")
-    await writer.commit()
+    await app.state.extraction_cache.delete(CONFIG.extraction_cache_key(prepared.content_hash, 0, None))
 
     gemini.finish({"key": "page_1", "error": {"code": 13}}, page(2), {"response": page(0)["response"]})
     await poller.poll()
@@ -389,18 +386,20 @@ async def test_a_batch_whose_results_cannot_be_read_says_it_failed(client, app, 
     assert await get_reservation(app.state.redis_client, reader.id, submitted["content_hash"]) is None
 
 
-async def test_the_poller_asks_every_fifteen_seconds_and_through_an_outage(app, gemini, poller, monkeypatch):
-    polls: list[str] = []
+async def test_the_poller_asks_every_fifteen_seconds_and_through_an_outage(
+    client, app, reader, gemini, poller, monkeypatch
+):
+    await submit(client, app)
     waits: list[float] = []
     enough = asyncio.Event()
+    smembers = app.state.redis_client.smembers
 
-    async def poll() -> None:
-        polls.append("poll")
-        if len(polls) == 2:
-            raise ConnectionError("redis is down")
+    async def is_down(_key: str) -> set[bytes]:
+        raise ConnectionError("redis is down")
 
     async def sleep(seconds: float) -> None:
         waits.append(seconds)
+        monkeypatch.setattr(app.state.redis_client, "smembers", is_down if len(waits) == 1 else smembers)
         if len(waits) == 3:
             enough.set()
             await asyncio.Event().wait()
@@ -408,13 +407,11 @@ async def test_the_poller_asks_every_fifteen_seconds_and_through_an_outage(app, 
     stood_in = SimpleNamespace(sleep=sleep, create_task=asyncio.create_task, wait=asyncio.wait)
     monkeypatch.setattr(batch_poller, "asyncio", stood_in)
     monkeypatch.setattr("yapit.gateway.backoff.asyncio", stood_in)
-    monkeypatch.setattr(poller, "poll", poll)
 
     await poller.start()
     await asyncio.wait_for(enough.wait(), 5)
     await poller.stop()
 
-    assert len(polls) == 3
+    assert gemini.polls == 2
     assert (waits[0], waits[2]) == (15, 15)
     assert waits[1] > 0
-    assert poller._task.cancelled()

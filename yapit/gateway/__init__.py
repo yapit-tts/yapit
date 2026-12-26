@@ -14,6 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
+from google import genai
 from loguru import logger
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -119,7 +120,7 @@ async def lifespan(app: FastAPI):
     if settings.ai_processor == "gemini":
         app.state.ai_extractor_config = create_gemini_config()
         app.state.ai_extractor = GeminiExtractor(
-            api_key=settings.google_api_key,
+            client=genai.Client(api_key=settings.google_api_key),
             redis=app.state.redis_client,
             image_storage=app.state.image_storage,
             prompt_path=EXTRACTION_PROMPT_PATH,
@@ -132,8 +133,7 @@ async def lifespan(app: FastAPI):
         assert settings.ai_processor_model, "AI_PROCESSOR_MODEL required for openai processor"
         app.state.ai_extractor_config = create_openai_config(settings.ai_processor_model)
         app.state.ai_extractor = OpenAIExtractor(
-            base_url=settings.ai_processor_base_url,
-            api_key=settings.ai_processor_api_key,
+            client=openai.AsyncOpenAI(base_url=settings.ai_processor_base_url, api_key=settings.ai_processor_api_key),
             model=settings.ai_processor_model,
             prompt_path=EXTRACTION_PROMPT_PATH,
             redis=app.state.redis_client,

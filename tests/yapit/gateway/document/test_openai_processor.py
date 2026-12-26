@@ -24,8 +24,7 @@ def api(tmp_path, monkeypatch):
     """The API: answers the queued responses in turn, and keeps the requests and the waits between them."""
     prompt = tmp_path / "prompt.txt"
     prompt.write_text("Extract this page.")
-    extractor = OpenAIExtractor("http://vllm/v1", "key", "qwen", prompt, None, LocalImageStorage(tmp_path))
-    api = SimpleNamespace(responses=[], requests=[], waits=[], extractor=extractor)
+    api = SimpleNamespace(responses=[], requests=[], waits=[], alarms=[])
 
     def respond(request: httpx.Request) -> httpx.Response:
         api.requests.append(json.loads(request.content))
@@ -37,10 +36,12 @@ def api(tmp_path, monkeypatch):
     async def sleep(seconds: float) -> None:
         api.waits.append(seconds)
 
+    async def alarm() -> None:
+        api.alarms.append("out of credit")
+
     http_client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-    extractor._client = openai.AsyncOpenAI(
-        base_url="http://vllm/v1", api_key="key", http_client=http_client, max_retries=0
-    )
+    client = openai.AsyncOpenAI(base_url="http://vllm/v1", api_key="key", http_client=http_client, max_retries=0)
+    api.extractor = OpenAIExtractor(client, "qwen", prompt, None, LocalImageStorage(tmp_path), on_out_of_credit=alarm)
     real = openai_compat.asyncio
     monkeypatch.setattr(openai_compat, "asyncio", SimpleNamespace(sleep=sleep, get_running_loop=real.get_running_loop))
     return api
@@ -131,14 +132,8 @@ def test_two_models_do_not_share_what_they_extracted():
 
 
 async def test_an_api_out_of_credit_is_told_from_a_failing_one(api):
-    alarms = []
-
-    async def alarm() -> None:
-        alarms.append("out of credit")
-
-    api.extractor._on_out_of_credit = alarm
     api.responses = [httpx.Response(402, json={"error": {"code": "insufficient_quota"}}), httpx.Response(400)]
 
     assert (await extract_page(api)).error_status == 402
     assert (await extract_page(api)).error_status == 400
-    assert alarms == ["out of credit"]
+    assert api.alarms == ["out of credit"]

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types
 
@@ -49,7 +50,7 @@ def extractor(tmp_path):
     prompt_path = Path(__file__).parents[4] / "yapit" / "gateway" / "document" / "prompts" / "extraction.txt"
 
     return GeminiExtractor(
-        api_key=api_key,
+        client=genai.Client(api_key=api_key),
         redis=mock_redis,
         image_storage=image_storage,
         prompt_path=prompt_path,
@@ -178,15 +179,13 @@ def mock_extractor(tmp_path):
     image_storage = LocalImageStorage(tmp_path / "images")
     prompt_path = Path(__file__).parents[4] / "yapit" / "gateway" / "document" / "prompts" / "extraction.txt"
 
-    with patch("yapit.gateway.document.processors.gemini.genai.Client"):
-        extractor = GeminiExtractor(
-            api_key="fake-key-for-testing",
-            redis=mock_redis,
-            image_storage=image_storage,
-            prompt_path=prompt_path,
-            resolution="low",
-        )
-    return extractor
+    return GeminiExtractor(
+        client=Mock(),
+        redis=mock_redis,
+        image_storage=image_storage,
+        prompt_path=prompt_path,
+        resolution="low",
+    )
 
 
 class TestRetryBehavior:
