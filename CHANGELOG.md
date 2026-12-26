@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.3.0 — 2026-12-26
 
 * **Security:** an uploaded EPUB could make the server read image files from its own disk and fetch addresses on its internal network, and show them to the uploader. EPUBs are now converted sandboxed, with images taken only from the book itself. Every release up to v1.2.1 is affected, so selfhosts should update.
 * When two readers submit the same large PDF for batch extraction at the same time, each now gets their document. Before, the first one's status page stopped working and their document never arrived.
