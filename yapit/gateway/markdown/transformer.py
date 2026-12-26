@@ -1174,6 +1174,8 @@ class DocumentTransformer:
                     processor = InlineProcessor()
                     tts = processor.process(children)
                     segments.append((False, tts, transform_inline_to_ast(children)))
+                    if item_ast:
+                        item_ast.append(TextContent(content=" "))
                     item_ast.extend(transform_inline_to_ast(children))
 
                 elif child.type in ("bullet_list", "ordered_list"):

@@ -312,3 +312,18 @@ def test_a_numbered_equation_is_shown_and_says_its_annotation():
     assert [block.type for block in doc.blocks] == ["paragraph", "math"]
     assert doc.blocks[1].content == "x = 1"
     assert doc.get_audio_blocks() == ["Text", "x is one"]
+
+
+@pytest.mark.parametrize("item", ["- First.\n\n  Second.", "- First.\n\n  Second.\n  - Third."])
+def test_paragraphs_of_a_list_item_are_shown_apart(item):
+    [block] = transform(item).blocks
+
+    shown = "".join(node.content for node in block.items[0].ast if node.type == "text")
+    assert shown.strip() == "First. Second."
+
+
+def test_a_long_list_item_of_two_paragraphs_shows_what_it_says():
+    [block] = transform("- " + "One word. " * 5 + "\n\n  " + "Two words. " * 5, max_block_chars=30).blocks
+
+    for chunk in block.items[0].audio_chunks:
+        assert "".join(node.content for node in chunk.ast).strip() == chunk.text
