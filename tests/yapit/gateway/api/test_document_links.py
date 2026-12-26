@@ -46,7 +46,7 @@ async def test_the_formats_on_offer_without_and_with_ai(client, app, ai_extracto
     assert "image/tiff" not in without["formats"]
     assert ".tif" not in without["accept"]
     assert with_ai["formats"]["application/pdf"] == {"free": True, "ai": True, "has_pages": True, "batch": True}
-    assert with_ai["formats"]["image/tiff"] == {"free": False, "ai": True, "has_pages": False, "batch": True}
+    assert with_ai["formats"]["image/tiff"] == {"free": False, "ai": True, "has_pages": False, "batch": False}
     assert {"image/tiff", ".tif", ".tiff", ".epub"} <= set(with_ai["accept"].split(","))
 
 

@@ -188,9 +188,10 @@ MIME_EXTENSIONS: dict[str, list[str]] = {
 
 @public_router.get("/supported-formats")
 async def get_supported_formats(ai_config: AiExtractorConfigDep) -> SupportedFormatsResponse:
-    batch = ai_config.supports_batch if ai_config else False
     formats: dict[str, FormatInfo] = {
-        "application/pdf": FormatInfo(free=True, ai=bool(ai_config), has_pages=True, batch=batch),
+        "application/pdf": FormatInfo(
+            free=True, ai=bool(ai_config), has_pages=True, batch=bool(ai_config and ai_config.supports_batch)
+        ),
         "application/epub+zip": FormatInfo(free=True, ai=False, has_pages=False, batch=False),
         "text/html": FormatInfo(free=True, ai=False, has_pages=False, batch=False),
         "text/plain": FormatInfo(free=True, ai=False, has_pages=False, batch=False),
@@ -200,7 +201,7 @@ async def get_supported_formats(ai_config: AiExtractorConfigDep) -> SupportedFor
     if ai_config:
         for mime_type in ai_config.supported_mime_types:
             if mime_type not in formats:
-                formats[mime_type] = FormatInfo(free=False, ai=True, has_pages=False, batch=batch)
+                formats[mime_type] = FormatInfo(free=False, ai=True, has_pages=False, batch=False)
 
     all_mimes = sorted(formats)
     all_exts = sorted({ext for m in formats for ext in MIME_EXTENSIONS.get(m, [])})
