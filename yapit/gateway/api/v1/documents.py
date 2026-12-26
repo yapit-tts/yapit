@@ -1769,7 +1769,13 @@ def _extract_document_info(content: bytes, content_type: str) -> tuple[int, str 
     """
     title = None
     if content_type.lower() == "application/pdf":
-        with pymupdf.open(stream=content, filetype="pdf") as pdf:
+        try:
+            pdf = pymupdf.open(stream=content, filetype="pdf")
+        except pymupdf.FileDataError as e:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"Invalid PDF file: {e}"
+            ) from e
+        with pdf:
             total_pages = len(pdf)
             if pdf.metadata and pdf.metadata.get("title"):
                 title = pdf.metadata["title"]

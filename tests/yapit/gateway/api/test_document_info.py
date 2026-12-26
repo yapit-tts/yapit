@@ -69,3 +69,12 @@ class TestExtractDocumentInfo:
 
         with pytest.raises(HTTPException, match="Unsupported content type for metadata extraction: application/json"):
             _extract_document_info(content, "application/json")
+
+
+async def test_a_pdf_that_cannot_be_opened_is_refused(client):
+    response = await client.post(
+        "/v1/documents/prepare/upload", files={"file": ("report.pdf", b"%PDF-1.7 cut off", "application/pdf")}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"].startswith("Invalid PDF file")
