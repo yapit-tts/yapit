@@ -291,7 +291,7 @@ def push_unseen(_test_settings):
 
 
 class StandingStill:
-    """The real Redis, with `calls` made in place of the commands they are named after."""
+    """The real Redis or cache, with `calls` made in place of the methods they are named after."""
 
     def __init__(self, client, **calls):
         self.client = client
