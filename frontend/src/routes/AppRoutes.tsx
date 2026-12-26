@@ -1,11 +1,12 @@
-import { lazy, Suspense } from "react";
-import { Navigate, Routes, Route } from "react-router";
+import { lazy, Suspense, useLayoutEffect } from "react";
+import { Navigate, Routes, Route, useLocation } from "react-router";
 import { Loader2 } from "lucide-react";
 import MainLayout from "../layouts/MainLayout";
 import TextInputPage from "@/pages/TextInputPage";
 import UrlCatchAllPage from "@/pages/UrlCatchAllPage";
 import { useAuth } from "@/hooks/useAuthUser";
 import { ChunkErrorBoundary } from "@/components/ChunkErrorBoundary";
+import { titleOf } from "@/publicPages";
 
 const PlaybackPage = lazy(() => import("@/pages/PlaybackPage"));
 const SubscriptionPage = lazy(() => import("@/pages/SubscriptionPage"));
@@ -39,6 +40,11 @@ function Lazy({ children }: { children: React.ReactNode }) {
 
 const AppRoutes = () => {
 	const { authEnabled } = useAuth();
+	const { pathname } = useLocation();
+	// A layout effect, so that a page's own title (PlaybackPage sets the document's) comes after it
+	useLayoutEffect(() => {
+		document.title = titleOf(pathname);
+	}, [pathname]);
 	return (
 	<Routes>
 		{authEnabled && (

@@ -25,6 +25,7 @@ cd frontend && npm run dev  # Start frontend separately
 
 - `make test-local` — basic tests (no API keys needed)
 - `make test` — full suite (needs API keys)
+- `make test-serving` — what the frontend image's nginx answers to each kind of reader (needs docker); part of both of the above
 - `make check` — type checking (backend: ty, frontend: tsc + eslint)
 
 **Running tests:** `uv run pytest tests/...` just works — `tests/conftest.py` auto-loads `.env.dev` via python-dotenv.

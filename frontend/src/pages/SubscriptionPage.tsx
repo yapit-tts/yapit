@@ -68,10 +68,11 @@ const tipLink = (text: string, hash: string) => (
   <a href={`/tips#${hash}`} className="underline decoration-dotted underline-offset-2 decoration-muted-foreground/50 hover:decoration-foreground">{text}</a>
 );
 
-const PLAN_FEATURES: Partial<Record<PlanTier, React.ReactNode[]>> = {
-  free: [tipLink("Kokoro TTS (local, English)", "local-tts"), "50 MB of documents (~250)*"],
-  voice: ["Unlimited Kokoro TTS (server)", "500 MB of documents (~2,500)*", "Cancel anytime during trial"],
-  basic: ["Unlimited Kokoro TTS (server)", "500 MB of documents (~2,500)*", tipLink("~500 AI-transformed pages*", "ai-transform"), tipLink("Unused quota accumulates**", "billing"), "Cancel anytime during trial"],
+/** What the page says of each plan it sells; prices and trials come from the API. */
+const PLANS: Partial<Record<PlanTier, { name: string; features: React.ReactNode[] }>> = {
+  free: { name: "Free", features: [tipLink("Kokoro TTS (local, English)", "local-tts"), "50 MB of documents (~250)*"] },
+  voice: { name: "Voice", features: ["Unlimited Kokoro TTS (server)", "500 MB of documents (~2,500)*", "Cancel anytime during trial"] },
+  basic: { name: "Basic", features: ["Unlimited Kokoro TTS (server)", "500 MB of documents (~2,500)*", tipLink("~500 AI-transformed pages*", "ai-transform"), tipLink("Unused quota accumulates**", "billing"), "Cancel anytime during trial"] },
 };
 
 const SubscriptionPage = () => {
@@ -81,7 +82,7 @@ const SubscriptionPage = () => {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [subscription, setSubscription] = useState<UsageSummary | null>(null);
   const [interval, setInterval] = useState<BillingInterval>("monthly");
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(!import.meta.env.SSR);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
   useEffect(() => {
@@ -183,10 +184,6 @@ const SubscriptionPage = () => {
     );
   }
 
-  const sortedPlans = [...plans].sort(
-    (a, b) => TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier)
-  );
-
   return (
     <div className="max-w-[1120px] mx-auto py-8 px-6">
       <Button variant="ghost" className="mb-8" onClick={() => navigate(-1)}>
@@ -280,27 +277,28 @@ const SubscriptionPage = () => {
       )}
 
       <div className="grid grid-cols-1 min-[1060px]:grid-cols-3 gap-6">
-        {sortedPlans.map((plan) => {
-          const isCurrent = plan.tier === currentTier;
-          const isUpgrade = TIER_ORDER.indexOf(plan.tier) > TIER_ORDER.indexOf(currentTier);
-          const features = PLAN_FEATURES[plan.tier];
-          if (!features) return null;
+        {TIER_ORDER.map((tier) => {
+          const plan = plans.find((p) => p.tier === tier);
+          const text = PLANS[tier];
+          if (!text || !(plan || import.meta.env.SSR)) return null;
+          const isCurrent = tier === currentTier;
+          const isUpgrade = TIER_ORDER.indexOf(tier) > TIER_ORDER.indexOf(currentTier);
 
           return (
             <Card
-              key={plan.tier}
+              key={tier}
               className={isCurrent ? "border-primary/50 bg-primary/5" : ""}
             >
               <CardHeader className="pb-4">
                 <div className="flex items-center justify-between">
-                  <CardTitle className="text-xl">{plan.name}</CardTitle>
+                  <CardTitle className="text-xl">{text.name}</CardTitle>
                   {isCurrent && (
                     <span className="text-sm bg-primary text-primary-foreground px-2.5 py-1 rounded-full">
                       Current
                     </span>
                   )}
                 </div>
-                <div className="mt-3">
+                {plan && <div className="mt-3">
                   {plan.price_cents_monthly === 0 ? (
                     <>
                       <span className="text-4xl font-bold">€0</span>
@@ -318,12 +316,12 @@ const SubscriptionPage = () => {
                       </div>
                     </>
                   )}
-                </div>
+                </div>}
               </CardHeader>
 
               <CardContent className="flex-1">
                 <ul className="space-y-3">
-                  {features.map((feature, idx) => (
+                  {text.features.map((feature, idx) => (
                     <li key={idx} className="flex items-start gap-2.5">
                       <Check className="h-5 w-5 text-primary shrink-0 mt-0.5" />
                       <span>{feature}</span>
@@ -332,7 +330,7 @@ const SubscriptionPage = () => {
                 </ul>
               </CardContent>
 
-              <CardFooter>
+              {plan && <CardFooter>
                 {plan.tier === "free" ? (
                   <Button variant="outline" className="w-full dark:border-muted-foreground/25" disabled>
                     {isCurrent ? "Current Plan" : "Free"}
@@ -367,7 +365,7 @@ const SubscriptionPage = () => {
                     )}
                   </Button>
                 )}
-              </CardFooter>
+              </CardFooter>}
             </Card>
           );
         })}

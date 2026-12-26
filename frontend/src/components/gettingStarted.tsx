@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Link } from "react-router";
 import { X } from "lucide-react";
 import { SHOWCASE_DOCS } from "@/config/showcase";
@@ -6,11 +6,7 @@ import { SHOWCASE_DOCS } from "@/config/showcase";
 const DISMISSED_KEY = "yapit_getting_started_dismissed";
 
 export function GettingStarted() {
-  const [dismissed, setDismissed] = useState(true); // Start hidden to prevent flash
-
-  useEffect(() => {
-    setDismissed(localStorage.getItem(DISMISSED_KEY) === "true");
-  }, []);
+  const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED_KEY) === "true");
 
   const handleDismiss = () => {
     localStorage.setItem(DISMISSED_KEY, "true");

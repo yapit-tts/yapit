@@ -86,15 +86,26 @@ dev-user:
 dev-token:
 	@uv run python scripts/create_user.py 2>/dev/null
 
-test: test-unit test-frontend test-extraction test-integration
+test: test-unit test-frontend test-serving test-extraction test-integration
 
-test-local: test-unit test-frontend test-extraction test-integration-local
+test-local: test-unit test-frontend test-serving test-extraction test-integration-local
 
 test-unit:
-	uv run pytest tests --ignore=tests/integration -v -m "not gemini and not live"
+	uv run pytest tests --ignore=tests/integration --ignore=tests/serving -v -m "not gemini and not live"
 
 test-frontend:
 	npm test --prefix frontend
+
+# What the frontend image's nginx answers to each kind of reader, for the hosted image and for the selfhost one.
+test-serving:
+	$(MAKE) -j2 frontend-test-image frontend-test-image-selfhost
+	uv run pytest tests/serving -v
+
+frontend-test-image:
+	docker build -t yapit-frontend-test frontend
+
+frontend-test-image-selfhost:
+	docker build -t yapit-frontend-test-selfhost --build-arg VITE_ENV_FILE=.env.selfhost frontend
 
 # The extraction service's tests run in its own image, against the Chromium it ships, with no network:
 # the web they fetch is a stub inside the test process.
