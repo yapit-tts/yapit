@@ -13,7 +13,6 @@ from yapit.gateway.api.v1 import documents
 from yapit.gateway.document.processors import epub
 
 from ..document.test_epub_book import book
-from ..document.test_epub_processor import needs_pandoc
 from .test_document_links import upload
 from .test_documents import poll_for_document
 
@@ -59,7 +58,7 @@ async def others_served(client):
 async def refusal(client, prepared: dict) -> str | None:
     accepted = await client.post("/v1/documents/document", json={"hash": prepared["hash"]})
     assert accepted.status_code == 202, accepted.text
-    return (await poll_for_document(client, accepted.json()["extraction_id"], timeout=60)).error
+    return (await poll_for_document(client, accepted.json()["extraction_id"])).error
 
 
 @pytest.fixture
@@ -107,7 +106,6 @@ async def test_an_upload_past_its_limits_is_refused(client, as_test_user, monkey
     assert (response.status_code, response.json()["detail"]) == (422, detail)
 
 
-@needs_pandoc
 @pytest.mark.usefixtures("one_thread_for_documents")
 async def test_a_book_whose_markdown_takes_minutes_to_structure_stalls_nobody_and_is_refused(
     client, as_test_user, monkeypatch

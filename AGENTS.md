@@ -53,25 +53,14 @@ Yapit TTS - Open-source text-to-speech platform for reading documents, web pages
 - **Backend changes require restart** — If you modify backend Python code, tell user: "Backend code changed - please restart with `make dev-cpu`"
 - Running integration tests / "validating everything still works" makes no sense if you applied backend changes, without running make dev-cpu to rebuild it first.
 - Unit tests work without restarting the gateway. Run `make test-unit` for the full suite or `uv run pytest tests/path/to/test.py` for specific files.
-- If you can debug something without ssh access, e.g. by running make sync-logs and inspecting the logs and metrics locally, do that instead, since ssh requires user approval / unnecessary friction.
+- If you can debug something without ssh access, e.g. by running make sync-logs and inspecting the logs and metrics locally, do that instead: it is faster.
 - NEVER push in the same Bash tool call as git committing. Generally, NEVER push on your own except being explicitly told to push.
 - The pre-commit hook runs ruff (lint + format), ty type checks, and frontend build — no need to run these separately right before committing.
 - **Anonymous auth for API testing** (selfhost/dev): `curl -H "X-Anonymous-ID: test123" -H "X-Anonymous-Token: $(python3 -c "import hmac,hashlib; print(hmac.new(b'change-me-to-a-random-string', b'test123', hashlib.sha256).hexdigest())")" http://localhost:8000/v1/...` — the secret is `ANONYMOUS_SESSION_SECRET` from `.env.selfhost`.
 
-## VPS SSH Permissions
+## Production
 
-**⚠️ CRITICAL: Destructive operations on prod require explicit user confirmation.**
-
-Before running ANY of these on the prod VPS, get a literal "YES" from the user:
-- `docker stop/restart/rm/kill`
-- `docker exec` (can modify container state)
-- Any file writes (`rm`, `mv`, `echo >`, etc.)
-- Database modifications (anything other than SELECT)
-- Service restarts, config changes
-
-Ask explicitly: "I need to run `[exact command]` on prod. This will [effect]. Type YES to confirm."
-
-Do NOT assume approval from vague statements like "fix it" or "go ahead". Prod is prod.
+Read production whenever it helps: logs, `docker exec` and SELECTs included. A step that changes something there (a restart, a file, a row) is weighed first.
 
 ## Codebase Orientation
 

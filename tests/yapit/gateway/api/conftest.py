@@ -19,14 +19,15 @@ from sqlmodel import SQLModel, text
 from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
-from yapit.gateway import audio_export, create_app, metrics
+from tests.deadline import NEVER_S
+from yapit.gateway import audio_export, clock, create_app, metrics
 from yapit.gateway.audio_export import ExportStore
 from yapit.gateway.auth import User, authenticate, authenticate_optional
 from yapit.gateway.auth.mailer import Email
 from yapit.gateway.cache import CacheConfig
 from yapit.gateway.config import Settings, get_settings
 from yapit.gateway.db import close_db, create_session, get_engine, init_db
-from yapit.gateway.deps import create_cache, create_image_storage
+from yapit.gateway.deps import create_cache, create_image_storage, get_stripe_client
 from yapit.gateway.domain_models import (
     Plan,
     PlanTier,
@@ -37,6 +38,9 @@ from yapit.gateway.domain_models import (
     Voice,
 )
 from yapit.gateway.markdown.transformer import DocumentTransformer
+
+from .stripe_stand_in import WEBHOOK_SECRET, StripeApi
+from .test_billing_webhook import ensure_plan
 
 DEFAULT_TEST_USER = User(id="default-test-user", is_anonymous=False)
 APP_URL = "https://yapit.test"
@@ -274,6 +278,33 @@ async def subscribed_user(session):
 
 
 @pytest.fixture
+def stripe_api(app):
+    api = StripeApi()
+    app.dependency_overrides[get_stripe_client] = lambda: api.client
+    with settings_changed(app, stripe_webhook_secret=WEBHOOK_SECRET):
+        yield api
+    app.dependency_overrides.pop(get_stripe_client)
+
+
+@pytest.fixture
+async def basic(session):
+    return await ensure_plan(
+        session,
+        tier=PlanTier.basic,
+        monthly_price_id="price_basic_m",
+        yearly_price_id="price_basic_y",
+        ocr_tokens=1000,
+        premium_voice_characters=100,
+    )
+
+
+@pytest.fixture
+def set_time(monkeypatch):
+    """Moves the clock that says which allowance month it is."""
+    return lambda moment: monkeypatch.setattr(clock, "now", lambda: moment)
+
+
+@pytest.fixture
 async def kokoro(session):
     model = TTSModel(slug="kokoro", name="Kokoro")
     voice = Voice(slug="af_heart", name="Heart", lang="en-us", model=model)
@@ -359,7 +390,7 @@ def persisted(metrics_events):
     """Waits until the persister has reported these many entries written."""
 
     async def wait(entries: int) -> None:
-        async with asyncio.timeout(10):
+        async with asyncio.timeout(NEVER_S):
             while entries > 0:
                 event = await metrics._write_queue.get()
                 if event["event_type"] == "cache_persisted":

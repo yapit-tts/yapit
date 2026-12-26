@@ -40,6 +40,7 @@ dependencies = [
   "av~=18.1.1",
   "webauthn~=3.0.1",
   "cryptography~=50.0.2",
+  "pypandoc-binary~=1.17",
 ]
 
 [project.optional-dependencies]

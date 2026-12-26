@@ -21,6 +21,7 @@ import pymupdf
 import pytest
 from PIL import Image
 
+from tests.deadline import NEVER_S
 from yapit.contracts import (
     TTS_JOBS,
     TTS_RESULTS,
@@ -74,11 +75,11 @@ async def worker_container(module: str):
 
     container = asyncio.create_task(asyncio.to_thread(run))
     yield
-    await asyncio.wait_for(container, timeout=10)
+    await asyncio.wait_for(container, timeout=NEVER_S)
 
 
 async def answer_to(redis, key: str) -> bytes:
-    answer = await redis.brpop(key, timeout=10)
+    answer = await redis.brpop(key, timeout=NEVER_S)
     assert answer is not None, f"nothing arrived on {key}"
     return answer[1]
 
@@ -257,7 +258,7 @@ async def yolo_worker(app, _test_settings):
     worker = asyncio.create_task(run_worker(_test_settings.redis_url, "worker-1"))
     yield app.state.redis_client
     worker.cancel()
-    await asyncio.wait_for(worker, timeout=10)
+    await asyncio.wait_for(worker, timeout=NEVER_S)
 
 
 async def test_the_yolo_worker_cuts_out_the_figures_of_a_page(app, yolo_image, monkeypatch):

@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel as PydanticModel
 from pydantic import field_validator
-from sqlalchemy import Index, LargeBinary, UniqueConstraint
+from sqlalchemy import Index, LargeBinary, UniqueConstraint, false
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.types import JSON
 from sqlmodel import TEXT, Column, DateTime, Field, Relationship, SQLModel
@@ -292,7 +292,7 @@ class UserSubscription(SQLModel, table=True):
     stripe_customer_id: str | None = Field(default=None, index=True)
     stripe_subscription_id: str | None = Field(default=None, unique=True, index=True)
 
-    # Current billing period (for usage tracking)
+    # Stripe's billing period, a month or a year; yapit.gateway.allowance splits it into the months limits are for
     current_period_start: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     current_period_end: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
 
@@ -316,6 +316,7 @@ class UserSubscription(SQLModel, table=True):
     # Rollover: unused subscription tokens/chars carried forward (capped)
     rollover_tokens: int = Field(default=0)  # Capped at 10M
     rollover_voice_chars: int = Field(default=0)  # Capped at 1M
+    # The last renewal carried over before UsagePeriod.carried_by_renewal recorded it; nothing writes it any more
     last_rollover_invoice_id: str | None = Field(default=None)
 
     # Purchased: from token/voice packs (uncapped, persists after cancellation)
@@ -335,7 +336,7 @@ class UserSubscription(SQLModel, table=True):
 
 
 class UsagePeriod(SQLModel, table=True):
-    """Usage counters for a billing period."""
+    """Usage counters for an allowance month."""
 
     id: int | None = Field(default=None, primary_key=True)
     user_id: str = Field(index=True)
@@ -348,6 +349,9 @@ class UsagePeriod(SQLModel, table=True):
     server_kokoro_characters: int = Field(default=0)
     premium_voice_characters: int = Field(default=0)
     ocr_tokens: int = Field(default=0)  # Token equivalents consumed this period
+
+    # This was the last month of its billing period, and the paid renewal has carried over what it left
+    carried_by_renewal: bool = Field(default=False, sa_column_kwargs={"server_default": false()})
 
     __table_args__ = (
         UniqueConstraint("user_id", "period_start", name="uq_usage_period_user_period"),

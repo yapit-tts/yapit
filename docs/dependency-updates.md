@@ -43,6 +43,17 @@ uv run --no-project --with av==<version> python -c "import av, pathlib, re; prin
 
 Then time an MP3 build before and after the update with `experiments/audio_export_benchmark.py --format mp3`; its checks also say whether the file kept its duration, chapters and level.
 
+## Pandoc
+
+The gateway converts EPUBs with the pandoc binary inside the `pypandoc_binary` wheel, so `uv.lock` holds its version and hash for the image, CI and every checkout.
+A pypandoc release has its own version number and carries one pandoc release, often not the newest. This prints which:
+
+```
+uv run --no-project --with pypandoc_binary==<version> python -c "import pathlib, pypandoc, subprocess; subprocess.run([pathlib.Path(pypandoc.__file__).parent / 'files/pandoc', '--version'])"
+```
+
+`tests/yapit/gateway/document/test_epub_processor.py` holds what a book may reach through it ([[security]]). Before an update, also convert a few real EPUBs with both versions and compare the markdown and images.
+
 ## Adding New Dependencies
 
 The dev environment installs every dependency group, so code can import a package its image never gets. `tests/yapit/test_image_imports.py` fails on that, for the gateway and each worker image, against the lock its Dockerfile installs from; a dependency of the gateway goes in `[project] dependencies`, not a dependency group.

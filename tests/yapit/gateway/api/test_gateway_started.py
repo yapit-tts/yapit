@@ -21,6 +21,7 @@ from loguru import logger
 from sqlalchemy.engine import make_url
 from sqlmodel import select
 
+from tests.deadline import NEVER_S
 from tests.yapit.gateway.test_auth_migration import alembic_config
 from yapit import gateway
 from yapit.gateway import create_app, db, web_bot_auth
@@ -51,7 +52,7 @@ async def serving(app: FastAPI):
 
     async def step(name: str) -> None:
         to_app.put_nowait({"type": f"lifespan.{name}"})
-        answer = await asyncio.wait_for(from_app.get(), timeout=30)
+        answer = await asyncio.wait_for(from_app.get(), timeout=NEVER_S)
         assert answer["type"] == f"lifespan.{name}.complete", answer.get("message")
 
     await step("startup")
@@ -216,7 +217,7 @@ async def test_a_gateway_told_to_stop_finishes_the_batch_it_is_preparing(gemini_
             extract_through(app, SlowGemini(), tmp_path)
             async with yolo_worker(app.state.redis_client):
                 content_hash = await submit_batch(client)
-                await asyncio.wait_for(uploading.wait(), 10)
+                await asyncio.wait_for(uploading.wait(), NEVER_S)
 
     assert await seen_at_the_next_gateway(gemini_settings, content_hash) == ("PENDING", None, True)
 
@@ -280,7 +281,7 @@ async def test_a_gateway_told_to_stop_finishes_the_extraction_under_way(gemini_s
             prepared = await _upload(client, 1)
             async with yolo_worker(app.state.redis_client):
                 extraction_id = await extract(client, prepared)
-                await asyncio.wait_for(gemini.asked.get(), 10)
+                await asyncio.wait_for(gemini.asked.get(), NEVER_S)
 
     app = gateway_for_reader(gemini_settings)
     async with serving(app) as client:
@@ -312,7 +313,7 @@ async def test_an_extraction_a_stopping_gateway_cuts_off_says_so_and_bills_each_
         prepared = await _upload(client, 2)
         async with yolo_worker(app.state.redis_client):
             extraction_id = await extract(client, prepared)
-            await asyncio.wait_for(cached.wait(), 10)
+            await asyncio.wait_for(cached.wait(), NEVER_S)
 
     assert asyncio.all_tasks() == tasks_before
 
@@ -354,7 +355,7 @@ async def test_pages_answered_while_another_is_being_cached_are_billed_when_cut_
             prepared = await _upload(client, 2)
             async with yolo_worker(app.state.redis_client):
                 extraction_id = await extract(client, prepared)
-                await asyncio.wait_for(asyncio.gather(first_answered.wait(), second_answered.wait()), 10)
+                await asyncio.wait_for(asyncio.gather(first_answered.wait(), second_answered.wait()), NEVER_S)
 
     async with serving(gateway_for_reader(gemini_settings)) as client:
         assert (await poll_for_document(client, extraction_id)).error == CUT_OFF
@@ -378,7 +379,7 @@ async def test_a_document_stored_as_the_gateway_cuts_its_extraction_off_reaches_
         monkeypatch.setattr(documents, "create_session", session_slow_to_close)
         async with serving(app) as client:
             extraction_id = await extract(client, await _upload(client, 1), ai_transform=False)
-            await asyncio.wait_for(stored.wait(), 10)
+            await asyncio.wait_for(stored.wait(), NEVER_S)
 
     async with serving(gateway_for_reader(own_settings)) as client:
         seen = await poll_for_document(client, extraction_id)

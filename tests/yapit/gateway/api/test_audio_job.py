@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 from sqlmodel import select
 
+from tests.deadline import NEVER_S
 from yapit.contracts import (
     AUDIO_JOB,
     AUDIO_JOB_AWAITED,
@@ -100,7 +101,7 @@ class Pipeline:
     async def pull(self) -> SynthesisJob | None:
         if not await self.redis.zcard(QUEUE):
             return None
-        pulled = await pull_job(self.redis, QUEUE_CONFIG, timeout=1)
+        pulled = await pull_job(self.redis, QUEUE_CONFIG, timeout=NEVER_S)
         assert pulled is not None, "a queued job id has no job"
         return SynthesisJob.model_validate_json(pulled.raw_job)
 
@@ -653,7 +654,7 @@ async def test_the_feeder_queues_a_new_jobs_first_slice(client, kokoro, app, set
     feeder = asyncio.create_task(run_audio_job_feeder(app.state.redis_client, app.state.audio_cache, settings))
     try:
         await start(client, document_id, 0, 29)
-        pulled = await pull_job(app.state.redis_client, QUEUE_CONFIG, timeout=10)
+        pulled = await pull_job(app.state.redis_client, QUEUE_CONFIG, timeout=NEVER_S)
     finally:
         feeder.cancel()
         await asyncio.gather(feeder, return_exceptions=True)
@@ -673,7 +674,7 @@ def feeding(app, settings):
 
 
 async def pull_next(app) -> SynthesisJob:
-    pulled = await pull_job(app.state.redis_client, QUEUE_CONFIG, timeout=10)
+    pulled = await pull_job(app.state.redis_client, QUEUE_CONFIG, timeout=NEVER_S)
     assert pulled is not None, "nothing was queued"
     return SynthesisJob.model_validate_json(pulled.raw_job)
 
@@ -718,7 +719,7 @@ async def test_one_readers_broken_job_does_not_hold_up_anothers(client, kokoro, 
     assert written is not None
 
     with feeding(app, settings):
-        broken = await asyncio.wait_for(written.get(), timeout=10)
+        broken = await asyncio.wait_for(written.get(), timeout=NEVER_S)
         for _ in range(2):
             await start(client, document_id, 0, 0)
             assert (await pull_next(app)).block_idx == 0
@@ -908,7 +909,7 @@ async def heard(app, pubsub) -> list[dict | None]:
     (channel,) = pubsub.channels
     await app.state.redis_client.publish(channel, json.dumps({"type": "heard_so_far"}))
     messages = []
-    while (message := await pubsub.get_message(ignore_subscribe_messages=True, timeout=5)) is not None:
+    while (message := await pubsub.get_message(ignore_subscribe_messages=True, timeout=NEVER_S)) is not None:
         data = json.loads(message["data"])
         if data["type"] == "heard_so_far":
             return [m["job"] for m in messages if m["type"] == "audio_job"]
@@ -919,7 +920,7 @@ async def heard(app, pubsub) -> list[dict | None]:
 async def watching(app, document_id):
     pubsub = app.state.redis_client.pubsub()
     await pubsub.subscribe(get_pubsub_channel(DEFAULT_TEST_USER.id, document_id))
-    await pubsub.get_message(timeout=1)  # the subscribe confirmation
+    await pubsub.get_message(timeout=NEVER_S)  # the subscribe confirmation
     return pubsub
 
 

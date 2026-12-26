@@ -1,5 +1,6 @@
 """AI extraction through the API: what the precheck refuses, what the extractor is asked for, what gets billed."""
 
+import datetime as dt
 from collections.abc import AsyncIterator
 from unittest.mock import patch
 
@@ -9,9 +10,11 @@ from sqlmodel import select
 
 from yapit.gateway.api.v1.documents import DocumentPrepareResponse, ExtractionAcceptedResponse
 from yapit.gateway.document.types import ExtractedPage, PageResult, ProcessorConfig
-from yapit.gateway.domain_models import UsageLog
+from yapit.gateway.domain_models import SubscriptionStatus, UsageLog, UsageType
 from yapit.gateway.reservations import get_reservation
+from yapit.gateway.usage import record_usage
 
+from .test_billing_webhook import create_subscription
 from .test_documents import poll_for_document
 
 AI_CONFIG = ProcessorConfig(
@@ -142,3 +145,27 @@ async def test_fully_cached_document_needs_no_balance(client, app, session, as_t
     assert ai_extractor.requests == []
     assert "Cached page 0" in text
     assert (await session.exec(select(UsageLog))).all() == []
+
+
+async def test_a_yearly_subscriber_who_used_up_a_month_is_served_again_in_the_next(
+    client, session, as_test_user, basic, ai_extractor, set_time
+):
+    basic.ocr_tokens = 1_000_000
+    await create_subscription(
+        session,
+        user_id=as_test_user.id,
+        plan_id=basic.id,
+        stripe_subscription_id="sub_1",
+        status=SubscriptionStatus.active,
+        current_period_start=dt.datetime(2027, 1, 31, tzinfo=dt.UTC),
+        current_period_end=dt.datetime(2028, 1, 31, tzinfo=dt.UTC),
+    )
+    prepared = await _upload(client)
+    create = {"json": {"hash": prepared.hash, "ai_transform": True}}
+
+    set_time(dt.datetime(2027, 2, 27, tzinfo=dt.UTC))
+    await record_usage(as_test_user.id, UsageType.ocr_tokens, 1_000_000, session)
+    assert (await client.post("/v1/documents/document", **create)).status_code == 402
+
+    set_time(dt.datetime(2027, 2, 28, tzinfo=dt.UTC))
+    assert "Extracted page 0" in await _create_with_ai(client, prepared)

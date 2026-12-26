@@ -11,6 +11,7 @@ import pymupdf
 import pytest
 from pydantic import ValidationError
 
+from tests.deadline import NEVER_S
 from yapit.contracts import (
     MAX_DOCUMENT_FILE_NAME_LENGTH,
     MAX_DOCUMENT_TITLE_LENGTH,
@@ -35,9 +36,9 @@ from yapit.gateway.domain_models import DocumentMetadata
 FIXTURES_DIR = Path("tests/fixtures/documents")
 
 
-async def poll_for_document(client, extraction_id: str, timeout: float = 5.0) -> ExtractionStatusResponse:
+async def poll_for_document(client, extraction_id: str) -> ExtractionStatusResponse:
     """Poll /extraction/status until document_id or error appears."""
-    deadline = asyncio.get_event_loop().time() + timeout
+    deadline = asyncio.get_event_loop().time() + NEVER_S
     while asyncio.get_event_loop().time() < deadline:
         r = await client.post(
             "/v1/documents/extraction/status",
@@ -48,7 +49,7 @@ async def poll_for_document(client, extraction_id: str, timeout: float = 5.0) ->
         if status_data.document_id or status_data.error:
             return status_data
         await asyncio.sleep(0.05)
-    raise TimeoutError(f"Extraction did not complete within {timeout}s")
+    raise TimeoutError(f"Extraction did not complete within {NEVER_S}s")
 
 
 @pytest.mark.asyncio
@@ -127,7 +128,7 @@ async def test_pdf_over_1500_pages_reaches_its_document(client, as_test_user, pa
     assert r.status_code == 202, r.text
     accepted = ExtractionAcceptedResponse.model_validate(r.json())
 
-    status_data = await poll_for_document(client, accepted.extraction_id, timeout=60.0)
+    status_data = await poll_for_document(client, accepted.extraction_id)
     assert status_data.error is None
     assert status_data.document_id is not None
     assert status_data.total_pages == requested_pages

@@ -12,7 +12,6 @@ import hashlib
 import html
 import json
 import mimetypes
-import os
 import posixpath
 import re
 import subprocess
@@ -23,11 +22,12 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import copy
 from dataclasses import dataclass
 from io import BytesIO
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, unquote_to_bytes
 from xml.etree import ElementTree as ET
 from xml.parsers import expat
 
+import pypandoc
 from loguru import logger
 
 from yapit.gateway.document.contained import run_contained
@@ -46,6 +46,9 @@ config = ProcessorConfig(
     extraction_cache_prefix=None,
 )
 
+# pypandoc.get_pandoc_path() prefers a newer pandoc on PATH to the one in its own wheel.
+PANDOC = Path(pypandoc.__file__).parent / "files" / "pandoc"
+
 # Shorter than any proxy in front of the gateway waits: the uploader's request is held meanwhile.
 UPLOAD_SECONDS = 30
 CONVERT_SECONDS = 120
@@ -57,7 +60,8 @@ STRUCTURE_SECONDS = 60
 MEMORY_LIMIT = 2 * 1024**3
 
 # Threads that wait for a book's process. In cpu_executor, books at their time limit would hold up every other document.
-executor = ThreadPoolExecutor(max_workers=os.cpu_count() or 8, thread_name_prefix="epub")
+# Two at a time: a book may hold twice MEMORY_LIMIT, so more of them could fill the server.
+executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="epub")
 
 MAX_UNCOMPRESSED_SIZE = 200 * 1024 * 1024
 MAX_ZIP_ENTRIES = 500
@@ -434,7 +438,7 @@ def extract_document_info(content: bytes) -> tuple[int, str | None]:
 
 def _pandoc(*args: str, stdin: bytes) -> bytes:
     result = subprocess.run(
-        ["pandoc", "--sandbox", *args],
+        [PANDOC, "--sandbox", *args],
         input=stdin,
         capture_output=True,
         check=False,
