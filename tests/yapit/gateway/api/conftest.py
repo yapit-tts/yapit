@@ -186,8 +186,10 @@ def open_export_store(settings: Settings) -> ExportStore:
 
 @pytest.fixture
 def app(_shared_app):
-    """Per-test alias so tests can use `app` as fixture name."""
-    return _shared_app
+    """The shared app; what a test overrides in it ends with the test."""
+    overrides = dict(_shared_app.dependency_overrides)
+    yield _shared_app
+    _shared_app.dependency_overrides = overrides
 
 
 @pytest.fixture
