@@ -131,6 +131,7 @@ async def document_from_batch(
         title=job.title,
         original_text=processed.extracted_text,
         structured_content=processed.structured_content,
+        audio_characters=processed.audio_characters,
         metadata=metadata,
         extraction_method="gemini",
         is_public=job.is_public,

@@ -29,8 +29,12 @@ See [[security-audits]] for the consolidated findings, fix verification, and acc
 - **Size limits** (the constants at the top of `processors/epub.py`), checked at upload and again before conversion:
   - The ZIP's entry count, and the sum of the sizes its entries declare.
   - What each entry holds: the gateway unpacks it piece by piece, keeping nothing, and refuses the book at the first entry that holds more than it declares. Pandoc trusts no declared size and Python's `zipfile` unpacks past it, so the sum alone bounds neither. It also refuses any compression method but the two EPUB allows (stored, deflate), because `zipfile` cannot unpack the others piece by piece.
-- **Each pandoc run has a timeout and a memory limit** (`ulimit -d`). A book that needs more fails alone, and the gateway carries on. The limit is per run, so books converting at the same time each get their own.
-- `tests/yapit/gateway/document/test_epub_processor.py` holds these, apart from the entry count and the timeout.
+- **A book is read outside the gateway's process.** From upload to the stored document, everything that parses a book, or text made from one, runs in a process of its own (`document/contained.py`), so no book holds up another request meanwhile. That covers the size checks and the title at upload, the conversion with its pandoc runs, and turning the markdown into the stored document.
+  - Each of the three steps has a time limit. Past it, the process is killed together with any pandoc it started.
+  - Each process, a pandoc included, has a memory limit (`RLIMIT_DATA`). A step runs one pandoc at a time, so a book holds at most twice that limit. Two books are converted at a time, each with limits of its own, and the others wait.
+  - What stays in the gateway's process is storing the images, which has a time limit too, and putting their URLs into the markdown.
+  - The uploader of a book past a limit is told whether time or memory ran out. The limits are the constants at the top of `processors/epub.py`.
+- `test_epub_processor.py` and `test_contained.py` in `tests/yapit/gateway/document/`, and `test_epub_limits.py` in `tests/yapit/gateway/api/`, hold these.
 
 ## Frontend Security
 

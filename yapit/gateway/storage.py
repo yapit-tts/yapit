@@ -1,5 +1,6 @@
 """Image storage abstraction for local filesystem and R2."""
 
+import asyncio
 import shutil
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -34,7 +35,7 @@ class LocalImageStorage(ImageStorage):
     async def store(self, content_hash: str, filename: str, data: bytes, content_type: str = "image/png") -> str:
         doc_dir = self.base_path / content_hash
         doc_dir.mkdir(parents=True, exist_ok=True)
-        (doc_dir / filename).write_bytes(data)
+        await asyncio.to_thread((doc_dir / filename).write_bytes, data)
         return f"/images/{content_hash}/{filename}"
 
     async def exists(self, content_hash: str) -> bool:

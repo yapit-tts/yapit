@@ -6,6 +6,7 @@
 * When two readers submit the same large PDF for batch extraction at the same time, each now gets their document. Before, the first one's status page stopped working and their document never arrived.
 * A large PDF being prepared for batch extraction when the server restarts is now finished first, for up to two minutes, or its status page says it failed. Before, the page could wait for two days. Batches are no longer made and billed twice when an old and a new server run side by side during an update.
 * A document being extracted when the server restarts is now finished first, for up to two minutes, or its reader is told to try again. Before, the page kept waiting for a document that never came. Pages extracted by then are charged once and kept for the next try.
+* An EPUB that takes too long or too much memory to convert is refused with a message that says which. Before, it said only that the extraction failed.
 * Audio that is finished at the moment the server stops for an update now reaches its listener. Before, it could be lost, and the block stayed silent.
 * A block that an OpenAI-compatible speech server is speaking when Yapit stops for an update is now spoken again after the restart. Before, it stayed silent for up to ten minutes.
 * Audio being saved to the disk cache when the server stops for an update is now saved first. Before, it could be synthesized and billed a second time.

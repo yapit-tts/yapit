@@ -670,6 +670,7 @@ async def create_text_document(
         title=req.title,
         original_text=processed.extracted_text,
         structured_content=processed.structured_content,
+        audio_characters=processed.audio_characters,
         metadata=DocumentMetadata(
             content_type="text/plain",
             total_pages=1,
@@ -748,6 +749,7 @@ async def create_website_document(
         or (Path(cached_doc.metadata.file_name).stem if cached_doc.metadata.file_name else None),
         original_text=processed.extracted_text,
         structured_content=processed.structured_content,
+        audio_characters=processed.audio_characters,
         metadata=cached_doc.metadata,
         extraction_method="defuddle",
         is_public=prefs.default_documents_public if prefs else False,
@@ -1166,9 +1168,14 @@ async def _run_extraction(
             return
 
         ext_log.info("Building structured document")
-        processed = await asyncio.get_running_loop().run_in_executor(
-            cpu_executor, process_pages_to_document, extraction_result.pages, transformer
-        )
+        structure = (process_pages_to_document, extraction_result.pages, transformer)
+        loop = asyncio.get_running_loop()
+        if processor_slug == epub.config.slug:
+            processed = await loop.run_in_executor(
+                epub.executor, epub.within_limits, epub.STRUCTURE_SECONDS, *structure
+            )
+        else:
+            processed = await loop.run_in_executor(cpu_executor, *structure)
 
         async def store_document() -> None:
             async with create_session() as db:
@@ -1177,6 +1184,7 @@ async def _run_extraction(
                     title=title,
                     original_text=processed.extracted_text,
                     structured_content=processed.structured_content,
+                    audio_characters=processed.audio_characters,
                     metadata=metadata,
                     extraction_method=extraction_result.extraction_method,
                     is_public=is_public,
@@ -1812,8 +1820,9 @@ def _extract_document_info(content: bytes, content_type: str) -> tuple[int, str 
                 title = pdf.metadata["title"]
     elif content_type.lower() == "application/epub+zip":
         try:
-            epub._validate_epub_zip(content)
-            total_pages, title = epub.extract_document_info(content)
+            total_pages, title = epub.within_limits(epub.UPLOAD_SECONDS, epub.extract_document_info, content)
+        except APIError:
+            raise
         except ValueError as e:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)) from e
         except Exception as e:

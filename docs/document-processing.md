@@ -101,7 +101,7 @@ Running heads, running feet and page numbers are removed before paragraphs are f
 
 Words hyphenated at a line end are put back together (`hyphenation.py`): the rest of the document decides whether the hyphen belongs to the word. `stitch_pages` does the same for a word split by a page break.
 
-**Gotcha:** PyMuPDF holds the GIL for the whole of each C call, so running it in `cpu_executor` does not keep the event loop responsive — a 400 ms page call stalls every request for 400 ms. Keep per-call work small; a `ProcessPoolExecutor` is the escape hatch if a PDF class shows up that is slow per page.
+**Gotcha:** PyMuPDF holds the GIL for the whole of each C call, so running it in `cpu_executor` does not keep the event loop responsive — a 400 ms page call stalls every request for 400 ms. Keep per-call work small; `run_contained` (`document/contained.py`) is the escape hatch if a PDF class shows up that is slow per page.
 
 **Gotcha:** `get_text("text")` extracts all text indiscriminately — body text, figure labels, annotations. Papers with embedded text in figures (e.g., attention heatmaps) produce garbage.
 
@@ -110,6 +110,8 @@ Words hyphenated at a line end are put back together (`hyphenation.py`): the res
 `yapit/gateway/document/processors/epub.py`
 
 Pandoc (the binary in the `pypandoc_binary` wheel, [[dependency-updates]]) converts EPUB→markdown including MathML→LaTeX. It runs sandboxed and twice: EPUB to its JSON document tree, where the processor points each image at the file in the book's ZIP, then tree to markdown. [[security]] says what that keeps out. Significant post-processing needed because pandoc passes through a lot of EPUB-specific HTML cruft and has a known bug with cross-file footnotes ([[pandoc-epub-footnotes-bug]], [#5531](https://github.com/jgm/pandoc/issues/5531)). Footnotes are extracted directly from the EPUB ZIP and matched to inline refs by suffix ID matching. Three footnote patterns handled (old-style HTML, EPUB3 semantic, InDesign per-chapter).
+
+A book is read in a process of its own with a time and a memory limit: `epub.within_limits` calls a function there, through `document/contained.py`. [[security]] says what that covers. The process is forked from a server process that has the gateway's modules imported, so a call costs about 50 ms. That server starts with the first EPUB after the gateway does, which takes several seconds, and then stays, holding about 300 MB. A function called this way and its arguments are pickled, and a test's monkeypatch does not reach it.
 
 **Known limitations:** `<sub>`/`<sup>` not rendered (task `2026-03-20-sub-sup-ast-support`), no AI path, publisher metadata not hidden.
 
@@ -363,7 +365,7 @@ Processors extract file content into markdown pages via `process_with_billing`. 
 To add a new format: create `processors/<format>.py` with config + extract(), add entry to `/supported-formats`.
 To add a new AI backend: subclass `VisionExtractor`, implement `_call_api_for_page` and `_call_api_for_image`.
 
-**CPU-bound work** uses a dedicated `ThreadPoolExecutor` (`types.cpu_executor`) so heavy PDF processing doesn't starve quick `to_thread` calls. `process_pages_to_document` (pure Python, so the interpreter switches threads under it) runs there without blocking the event loop; PyMuPDF work like `estimate_document_tokens` runs there too, but blocks the loop for the length of each C call (see the GIL gotcha under Free PDF Extraction).
+**CPU-bound work** uses a dedicated `ThreadPoolExecutor` (`types.cpu_executor`) so heavy PDF processing doesn't starve quick `to_thread` calls. EPUBs go further, into a process of their own, which threads of a pool of their own wait for (see EPUB Extraction). For every other document, `process_pages_to_document` (pure Python, so the interpreter switches threads under it) runs there without blocking the event loop; PyMuPDF work like `estimate_document_tokens` runs there too, but blocks the loop for the length of each C call (see the GIL gotcha under Free PDF Extraction).
 
 ## Key Files
 
@@ -374,6 +376,7 @@ To add a new AI backend: subclass `VisionExtractor`, implement `_call_api_for_pa
 | `gateway/markdown/transformer.py` | AST → StructuredDocument |
 | `gateway/markdown/models.py` | Block type definitions |
 | `gateway/document/types.py` | Data classes, protocols (`Extractor`, `BatchExtractor`), `ProcessorConfig`, `cpu_executor` |
+| `gateway/document/contained.py` | `run_contained`: a call in a process of its own, with a time and a memory limit |
 | `gateway/document/pdf.py` | PyMuPDF operations, token estimation |
 | `gateway/document/figures.py` | YOLO detection, figure storage, placeholder substitution, `prepare_page` |
 | `gateway/document/orchestration.py` | `process_with_billing`, `process_pages_to_document`, text post-processing |

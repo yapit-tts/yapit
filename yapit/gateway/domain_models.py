@@ -140,23 +140,23 @@ class Document(SQLModel, table=True):
         title: str | None,
         original_text: str,
         structured_content: str,
+        audio_characters: int,
         metadata: DocumentMetadata,
         extraction_method: str | None,
         is_public: bool,
         content_hash: str | None = None,
     ) -> "Document":
-        doc = cls(
+        return cls(
             user_id=user_id,
             title=title,
             original_text=original_text,
             structured_content=structured_content,
+            audio_characters=audio_characters,
             extraction_method=extraction_method,
             content_hash=content_hash,
             is_public=is_public,
             metadata_dict=metadata.model_dump(),
         )
-        doc.audio_characters = sum(len(t) for t in doc.audio_texts)
-        return doc
 
     metadata_dict: dict | None = Field(  # Store as dict in DB - using different field name
         default=None,
