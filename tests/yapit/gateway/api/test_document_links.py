@@ -178,6 +178,16 @@ async def test_creating_from_something_never_prepared_is_not_found(client, as_te
     assert "Have you called /prepare" in response.json()["detail"]
 
 
+@pytest.mark.parametrize("content_type", ["text/plain", "text/html; charset=utf-8"])
+async def test_a_link_to_an_empty_file_is_refused_as_empty(client, content_type):
+    with patch("yapit.gateway.api.v1.documents.fetch_link") as fetch:
+        fetch.return_value = _fetched(b"", content_type)
+        response = await client.post("/v1/documents/prepare", json={"url": "https://example.com/empty"})
+
+    assert response.status_code == 422
+    assert "file is empty" in response.json()["detail"]
+
+
 @pytest.mark.parametrize(("endpoint", "content_type"), [("document", "text/plain"), ("website", "text/html")])
 async def test_a_prepared_file_with_no_bytes_makes_no_document(client, app, as_test_user, endpoint, content_type):
     metadata = DocumentMetadata(

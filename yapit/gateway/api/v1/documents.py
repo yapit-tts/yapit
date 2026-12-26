@@ -532,6 +532,8 @@ async def prepare_document(
 
     fetched = await fetch_link(url, settings.document_max_download_size)
     content, content_type = fetched.content, fetched.content_type
+    if not content:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="The linked file is empty")
 
     page_count, title = await asyncio.to_thread(_extract_document_info, content, content_type)
     if arxiv_id:
