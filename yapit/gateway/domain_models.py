@@ -3,7 +3,6 @@ import hashlib
 import uuid
 from datetime import datetime
 from enum import StrEnum, auto
-from functools import cached_property
 from typing import Any
 
 from pydantic import BaseModel as PydanticModel
@@ -18,7 +17,6 @@ from yapit.contracts import (
     MAX_DOCUMENT_TITLE_LENGTH,
     MAX_DOCUMENT_URL_LENGTH,
 )
-from yapit.gateway.markdown.models import StructuredDocument
 
 # NOTE: Forward annotations do not work with SQLModel
 
@@ -127,10 +125,6 @@ class Document(SQLModel, table=True):
     )
 
     audio_characters: int = Field(default=0)
-
-    @cached_property
-    def audio_texts(self) -> list[str]:
-        return StructuredDocument.model_validate_json(self.structured_content).get_audio_blocks()
 
     @classmethod
     def from_content(

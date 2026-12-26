@@ -26,6 +26,7 @@ from yapit.gateway.db import close_db, create_session, init_db
 from yapit.gateway.deps import create_cache
 from yapit.gateway.domain_models import BlockVariant, Document, TTSModel, Voice
 from yapit.gateway.preview_sentences import N_PREVIEW_SENTENCES, preview_sentences
+from yapit.gateway.spoken_texts import WITHOUT_CONTENT, spoken_texts
 from yapit.gateway.synthesis import CachedResult, QueuedResult, synthesize_and_wait
 
 PREVIEW_DOCUMENT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
@@ -159,13 +160,13 @@ async def run_warming(cache: Cache, redis_client: Redis) -> WarmingStats:
     # --- Showcase documents ---
     for showcase in SHOWCASE_DOCS:
         async with create_session() as db:
-            doc = (await db.exec(select(Document).where(Document.id == showcase.id))).first()
+            doc = await db.get(Document, showcase.id, options=WITHOUT_CONTENT)
+            block_texts = list((await spoken_texts(db, showcase.id)).values())
 
         if doc is None:
             logger.warning(f"Showcase doc {showcase.id} not found, skipping")
             continue
 
-        block_texts = doc.audio_texts
         logger.info(f"Showcase '{doc.title}': {len(block_texts)} blocks")
 
         for model in models:

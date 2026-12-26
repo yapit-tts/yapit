@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* Playing a long book no longer holds up everyone else on the server. Before, each request for audio from a book as long as *War and Peace* stopped all other requests for several seconds.
+
 ## v1.3.0 — 2026-12-26
 
 * **Security:** an uploaded EPUB could make the server read image files from its own disk and fetch addresses on its internal network, and show them to the uploader. EPUBs are now converted sandboxed, with images taken only from the book itself. Every release up to v1.2.1 is affected, so selfhosts should update.
