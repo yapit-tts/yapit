@@ -8,12 +8,10 @@ import pytest
 from sqlmodel import select
 
 from yapit.gateway.api.v1.documents import DocumentPrepareResponse, ExtractionAcceptedResponse
-from yapit.gateway.auth import User, authenticate, authenticate_optional
 from yapit.gateway.document.types import ExtractedPage, PageResult, ProcessorConfig
 from yapit.gateway.domain_models import UsageLog
 from yapit.gateway.reservations import get_reservation
 
-from .conftest import DEFAULT_TEST_USER
 from .test_documents import poll_for_document
 
 AI_CONFIG = ProcessorConfig(
@@ -68,16 +66,6 @@ def ai_extractor(app):
     yield extractor
     app.state.ai_extractor_config = None
     app.state.ai_extractor = None
-
-
-@pytest.fixture
-def as_subscribed_user(app, subscribed_user):
-    user = User(id=subscribed_user["user_id"], is_anonymous=False)
-    app.dependency_overrides[authenticate] = lambda: user
-    app.dependency_overrides[authenticate_optional] = lambda: user
-    yield user
-    app.dependency_overrides[authenticate] = lambda: DEFAULT_TEST_USER
-    app.dependency_overrides[authenticate_optional] = lambda: DEFAULT_TEST_USER
 
 
 def _pdf(pages: int) -> bytes:

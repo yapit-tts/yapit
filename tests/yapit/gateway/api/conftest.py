@@ -201,9 +201,15 @@ def test_user():
 def as_test_user(app, test_user):
     app.dependency_overrides[authenticate] = lambda: test_user
     app.dependency_overrides[authenticate_optional] = lambda: test_user
-    yield test_user
-    app.dependency_overrides[authenticate] = lambda: DEFAULT_TEST_USER
-    app.dependency_overrides[authenticate_optional] = lambda: DEFAULT_TEST_USER
+    return test_user
+
+
+@pytest.fixture
+def as_subscribed_user(app, subscribed_user):
+    user = User(id=subscribed_user["user_id"], is_anonymous=False)
+    app.dependency_overrides[authenticate] = lambda: user
+    app.dependency_overrides[authenticate_optional] = lambda: user
+    return user
 
 
 @pytest_asyncio.fixture

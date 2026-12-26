@@ -119,7 +119,6 @@ async def tab(app):
     with settings_changed(app, billing_enabled=False):
         async with open_tab(app) as tab:
             yield tab
-    app.dependency_overrides.pop(authenticate_ws)
 
 
 @contextlib.asynccontextmanager
@@ -346,7 +345,6 @@ async def test_a_tab_that_is_gone_is_let_go(client, app, kokoro, metrics_events,
         else:
             tab.play(document_id, 0)
         await asyncio.wait_for(tab.found_gone.wait(), timeout=10)
-    app.dependency_overrides.pop(authenticate_ws)
 
     heard = [e["event_type"] for e in metrics_events()]
     assert heard[-1] == "ws_disconnect"

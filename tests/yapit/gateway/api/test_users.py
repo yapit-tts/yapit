@@ -6,7 +6,6 @@ from datetime import date, datetime, timedelta
 import pytest
 from fastapi import status
 
-from yapit.gateway.auth import User, authenticate
 from yapit.gateway.domain_models import Document, TTSModel, UsageLog, UsageType, UserVoiceStats, Voice
 
 # Preferences tests
@@ -129,26 +128,18 @@ async def test_claiming_needs_the_guests_token(client, as_test_user, guest):
 # What the reader has used
 
 
-@pytest.fixture
-async def reader(app, subscribed_user):
-    """The signed-in subscriber."""
-    user = User(id=subscribed_user["user_id"], is_anonymous=False)
-    default = app.dependency_overrides[authenticate]
-    app.dependency_overrides[authenticate] = lambda: user
-    yield user
-    app.dependency_overrides[authenticate] = default
-
-
 async def _add_voice(session) -> None:
     session.add(TTSModel(slug="kokoro", name="Kokoro", voices=[Voice(slug="af_heart", name="Heart", lang="en")]))
     await session.commit()
 
 
-async def test_the_usage_breakdown_names_voices_and_documents_biggest_first(client, session, reader):
+async def test_the_usage_breakdown_names_voices_and_documents_biggest_first(client, session, as_subscribed_user):
     await _add_voice(session)
     for title in ("The paper", "The same paper again"):
         session.add(
-            Document(user_id=reader.id, title=title, original_text="", structured_content="{}", content_hash="h1")
+            Document(
+                user_id=as_subscribed_user.id, title=title, original_text="", structured_content="{}", content_hash="h1"
+            )
         )
     await session.commit()
 
@@ -156,7 +147,12 @@ async def test_the_usage_breakdown_names_voices_and_documents_biggest_first(clie
         created = datetime.now(tz=dt.UTC) - timedelta(days=days_ago)
         session.add(
             UsageLog(
-                user_id=reader.id, type=type, amount=amount, reference_id=reference, details=details, created=created
+                user_id=as_subscribed_user.id,
+                type=type,
+                amount=amount,
+                reference_id=reference,
+                details=details,
+                created=created,
             )
         )
 
@@ -183,7 +179,7 @@ async def test_the_usage_breakdown_names_voices_and_documents_biggest_first(clie
     assert (deleted["content_hash"], deleted["document_id"], deleted["total_tokens"]) == ("deleted-since", None, 5)
 
 
-async def test_the_usage_breakdown_is_empty_before_anything_is_used(client, reader):
+async def test_the_usage_breakdown_is_empty_before_anything_is_used(client, as_subscribed_user):
     assert (await client.get("/v1/users/me/usage-breakdown")).json() == {"premium_voice": [], "ocr": []}
 
 

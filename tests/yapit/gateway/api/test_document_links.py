@@ -12,7 +12,7 @@ from yapit.gateway.domain_models import DocumentMetadata
 
 from ..document.test_epub_book import book
 from ..document.test_epub_processor import needs_pandoc
-from .test_ai_extraction_billing import AI_CONFIG, _cache_pages, ai_extractor, as_subscribed_user  # noqa: F401
+from .test_ai_extraction_billing import AI_CONFIG, _cache_pages, ai_extractor  # noqa: F401
 from .test_documents import FIXTURES_DIR, _fetched, poll_for_document
 
 PDF = (FIXTURES_DIR / "multipage.pdf").read_bytes()

@@ -23,7 +23,7 @@ from yapit.gateway.domain_models import UsageLog
 from yapit.gateway.reservations import get_reservation
 
 from ..yolo_stand_in import figure, yolo_worker
-from .test_ai_extraction_billing import _upload, as_subscribed_user  # noqa: F401
+from .test_ai_extraction_billing import _upload
 
 CONFIG = create_gemini_config()
 
@@ -108,11 +108,6 @@ def poller(app, gemini) -> BatchPoller:
     )
 
 
-@pytest.fixture
-def reader(as_subscribed_user) -> User:  # noqa: F811
-    return as_subscribed_user
-
-
 async def submit(client, app, prepared=None, figures=(), **request) -> dict:
     """Submit an upload as a batch and wait until it is with Gemini, or failed on the way."""
     prepared = prepared or await _upload(client, 3)
@@ -134,14 +129,14 @@ async def text(client, document_id: str) -> str:
     return (await client.get(f"/v1/documents/{document_id}")).json()["original_text"]
 
 
-async def test_a_batch_becomes_a_document_once_gemini_is_done(client, app, session, reader, gemini, poller):
+async def test_a_batch_becomes_a_document_once_gemini_is_done(client, app, session, as_subscribed_user, gemini, poller):
     redis = app.state.redis_client
     submitted = await submit(client, app)
 
     assert submitted["total_pages"] == 3
     assert [line["key"] for line in gemini.uploaded] == ["page_0", "page_1", "page_2"]
     assert (await status(client, submitted))["status"] == "PENDING"
-    assert await get_reservation(redis, reader.id, submitted["content_hash"]) is not None
+    assert await get_reservation(redis, as_subscribed_user.id, submitted["content_hash"]) is not None
 
     await poller.poll()
     assert (await status(client, submitted))["status"] == "PENDING"
@@ -157,13 +152,15 @@ async def test_a_batch_becomes_a_document_once_gemini_is_done(client, app, sessi
     done = await status(client, submitted)
     assert (done["status"], done["error"], gemini.polls) == ("SUCCEEDED", None, 3)
     assert await text(client, done["document_id"]) == "Batch page 0.\n\nBatch page 1.\n\nBatch page 2."
-    assert await get_reservation(redis, reader.id, submitted["content_hash"]) is None
-    [billed] = (await session.exec(select(UsageLog).where(UsageLog.user_id == reader.id))).all()
+    assert await get_reservation(redis, as_subscribed_user.id, submitted["content_hash"]) is None
+    [billed] = (await session.exec(select(UsageLog).where(UsageLog.user_id == as_subscribed_user.id))).all()
     # Gemini's output costs six times its input
     assert (billed.amount, billed.details["page_idx"]) == (1000 + 6 * (200 + 50), 1)
 
 
-async def test_figures_found_on_a_page_are_asked_for_and_put_in_its_text(client, app, reader, gemini, poller):
+async def test_figures_found_on_a_page_are_asked_for_and_put_in_its_text(
+    client, app, as_subscribed_user, gemini, poller
+):
     figures = (figure(row="row0", width_pct=45), figure(width_pct=0))
     submitted = await submit(client, app, await _upload(client, 1), figures)
     [request] = gemini.uploaded
@@ -177,7 +174,7 @@ async def test_figures_found_on_a_page_are_asked_for_and_put_in_its_text(client,
     assert written == f"Intro.\n\n![A cat](/images/{content}/0_0.png?w=45.0&row=row0)\n\n![](/images/{content}/0_1.png)"
 
 
-async def test_only_pages_not_extracted_before_are_submitted(client, app, reader, gemini, poller):
+async def test_only_pages_not_extracted_before_are_submitted(client, app, as_subscribed_user, gemini, poller):
     prepared = await _upload(client, 3)
     await cache(app, prepared.content_hash, 0, 2)
 
@@ -193,7 +190,7 @@ async def test_only_pages_not_extracted_before_are_submitted(client, app, reader
     assert written == "Cached page 0.\n\nBatch page 1.\n\nCached page 2."
 
 
-async def test_a_batch_of_pages_all_extracted_before_is_a_document_at_once(client, app, reader, gemini):
+async def test_a_batch_of_pages_all_extracted_before_is_a_document_at_once(client, app, as_subscribed_user, gemini):
     prepared = await _upload(client, 3)
     await cache(app, prepared.content_hash, 0, 2)
 
@@ -213,7 +210,7 @@ async def cache(app, content_hash: str, *pages: int, prompt_hash: str | None = N
         )
 
 
-async def test_pages_gemini_or_the_cache_lost_are_left_out(client, app, reader, gemini, poller):
+async def test_pages_gemini_or_the_cache_lost_are_left_out(client, app, as_subscribed_user, gemini, poller):
     prepared = await _upload(client, 3)
     await cache(app, prepared.content_hash, 0)
     submitted = await submit(client, app, prepared)
@@ -227,7 +224,7 @@ async def test_pages_gemini_or_the_cache_lost_are_left_out(client, app, reader, 
 
 @pytest.mark.parametrize("state", ["FAILED", "EXPIRED"])
 async def test_a_batch_gemini_gives_up_on_says_so_and_frees_the_readers_balance(
-    client, app, reader, gemini, poller, state
+    client, app, as_subscribed_user, gemini, poller, state
 ):
     submitted = await submit(client, app)
     gemini.state = f"JOB_STATE_{state}"
@@ -238,7 +235,7 @@ async def test_a_batch_gemini_gives_up_on_says_so_and_frees_the_readers_balance(
     ended = await status(client, submitted)
     assert (ended["status"], ended["document_id"]) == (state, None)
     assert ended["error"] == f"Job ended with status: {state}"
-    assert await get_reservation(app.state.redis_client, reader.id, submitted["content_hash"]) is None
+    assert await get_reservation(app.state.redis_client, as_subscribed_user.id, submitted["content_hash"]) is None
     assert gemini.polls == 1
 
 
@@ -254,7 +251,7 @@ async def test_a_batch_gemini_gives_up_on_says_so_and_frees_the_readers_balance(
     ids=["unreachable", "out of credit"],
 )
 async def test_a_batch_gemini_does_not_take_says_so_and_frees_the_readers_balance(
-    client, app, reader, gemini, refusal, message
+    client, app, as_subscribed_user, gemini, refusal, message
 ):
     gemini.refusal = refusal
 
@@ -262,10 +259,12 @@ async def test_a_batch_gemini_does_not_take_says_so_and_frees_the_readers_balanc
 
     failed = await status(client, submitted)
     assert (failed["status"], failed["error"]) == ("FAILED", message)
-    assert await get_reservation(app.state.redis_client, reader.id, submitted["content_hash"]) is None
+    assert await get_reservation(app.state.redis_client, as_subscribed_user.id, submitted["content_hash"]) is None
 
 
-async def test_a_batch_whose_record_expired_while_it_was_prepared_is_not_brought_back(client, app, reader, gemini):
+async def test_a_batch_whose_record_expired_while_it_was_prepared_is_not_brought_back(
+    client, app, as_subscribed_user, gemini
+):
     async def expire(file, config):
         await app.state.redis_client.flushdb()
         raise RuntimeError("no route")
@@ -277,7 +276,7 @@ async def test_a_batch_whose_record_expired_while_it_was_prepared_is_not_brought
     assert response.status_code == 404
 
 
-async def test_a_batch_is_shown_to_who_submitted_it_only(client, app, reader, gemini):
+async def test_a_batch_is_shown_to_who_submitted_it_only(client, app, as_subscribed_user, gemini):
     submitted = await submit(client, app)
     app.dependency_overrides[authenticate] = lambda: User(id="someone-else", is_anonymous=False)
 
@@ -286,7 +285,9 @@ async def test_a_batch_is_shown_to_who_submitted_it_only(client, app, reader, ge
     assert response.status_code == 404
 
 
-async def test_a_batch_gemini_could_not_be_asked_about_is_asked_about_again(client, app, reader, gemini, poller):
+async def test_a_batch_gemini_could_not_be_asked_about_is_asked_about_again(
+    client, app, as_subscribed_user, gemini, poller
+):
     submitted = await submit(client, app)
     answer = gemini.aio.batches.get
 
@@ -303,7 +304,7 @@ async def test_a_batch_gemini_could_not_be_asked_about_is_asked_about_again(clie
     assert (await status(client, submitted))["status"] == "SUCCEEDED"
 
 
-async def test_a_batch_whose_record_expired_is_asked_about_no_more(client, app, reader, gemini, poller):
+async def test_a_batch_whose_record_expired_is_asked_about_no_more(client, app, as_subscribed_user, gemini, poller):
     submitted = await submit(client, app)
     await app.state.redis_client.delete(f"batch:{submitted['content_hash']}")
 
@@ -313,7 +314,9 @@ async def test_a_batch_whose_record_expired_is_asked_about_no_more(client, app, 
     assert await app.state.redis_client.smembers("active_batch_jobs") == set()
 
 
-async def test_a_document_submitted_again_in_vain_is_asked_about_no_more(client, app, reader, gemini, poller):
+async def test_a_document_submitted_again_in_vain_is_asked_about_no_more(
+    client, app, as_subscribed_user, gemini, poller
+):
     prepared = await _upload(client, 3)
     await submit(client, app, prepared)
     gemini.refusal = RuntimeError("no route")
@@ -326,7 +329,7 @@ async def test_a_document_submitted_again_in_vain_is_asked_about_no_more(client,
 
 
 async def test_pages_read_under_the_readers_own_prompt_are_kept_apart_from_the_servers(
-    client, app, reader, gemini, poller
+    client, app, as_subscribed_user, gemini, poller
 ):
     prepared = await _upload(client, 2)
     own = {"extraction_prompt": "Only the headings."}
@@ -347,7 +350,7 @@ async def test_pages_read_under_the_readers_own_prompt_are_kept_apart_from_the_s
 
 
 async def test_a_batch_cancelled_at_gemini_says_it_failed_and_frees_the_readers_balance(
-    client, app, reader, gemini, poller
+    client, app, as_subscribed_user, gemini, poller
 ):
     submitted = await submit(client, app)
     gemini.state = "JOB_STATE_CANCELLED"
@@ -356,10 +359,10 @@ async def test_a_batch_cancelled_at_gemini_says_it_failed_and_frees_the_readers_
 
     ended = await status(client, submitted)
     assert (ended["status"], ended["error"]) == ("FAILED", "Job ended with status: FAILED")
-    assert await get_reservation(app.state.redis_client, reader.id, submitted["content_hash"]) is None
+    assert await get_reservation(app.state.redis_client, as_subscribed_user.id, submitted["content_hash"]) is None
 
 
-async def test_a_batch_that_brought_no_page_back_says_it_failed(client, app, reader, gemini, poller):
+async def test_a_batch_that_brought_no_page_back_says_it_failed(client, app, as_subscribed_user, gemini, poller):
     submitted = await submit(client, app)
     gemini.finish({"key": "page_0", "error": {"code": 13}}, {"key": "page_1", "status": "gone"}, {"key": "page_2"})
 
@@ -370,7 +373,7 @@ async def test_a_batch_that_brought_no_page_back_says_it_failed(client, app, rea
     assert ended["error"] == "No page could be extracted. Please try again."
 
 
-async def test_a_batch_whose_results_cannot_be_read_says_it_failed(client, app, reader, gemini, poller):
+async def test_a_batch_whose_results_cannot_be_read_says_it_failed(client, app, as_subscribed_user, gemini, poller):
     submitted = await submit(client, app)
     gemini.finish(page(0))
 
@@ -383,11 +386,11 @@ async def test_a_batch_whose_results_cannot_be_read_says_it_failed(client, app, 
     ended = await status(client, submitted)
     assert (ended["status"], ended["document_id"]) == ("FAILED", None)
     assert ended["error"] == "Reading the results failed. Please try again."
-    assert await get_reservation(app.state.redis_client, reader.id, submitted["content_hash"]) is None
+    assert await get_reservation(app.state.redis_client, as_subscribed_user.id, submitted["content_hash"]) is None
 
 
 async def test_the_poller_asks_every_fifteen_seconds_and_through_an_outage(
-    client, app, reader, gemini, poller, monkeypatch
+    client, app, as_subscribed_user, gemini, poller, monkeypatch
 ):
     await submit(client, app)
     waits: list[float] = []
