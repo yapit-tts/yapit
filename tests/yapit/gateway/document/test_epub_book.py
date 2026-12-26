@@ -10,8 +10,6 @@ import pytest
 from yapit.gateway.document.processors import epub
 from yapit.gateway.storage import LocalImageStorage
 
-from .test_epub_processor import needs_pandoc
-
 PICTURE = Path("tests/fixtures/documents/test.png").read_bytes()
 
 
@@ -52,7 +50,6 @@ async def extract(content: bytes, storage: LocalImageStorage | None = None):
     return result.page
 
 
-@needs_pandoc
 async def test_a_books_pictures_are_stored_and_shown_from_storage(tmp_path):
     chapter = (
         '<h1>One</h1><p>Before</p><p><img src="img/cat.png" alt="A cat"/></p>'
@@ -70,7 +67,6 @@ async def test_a_books_pictures_are_stored_and_shown_from_storage(tmp_path):
     assert [path.read_bytes() for path in sorted((tmp_path / "b00c").iterdir())] == [PICTURE, PICTURE]
 
 
-@needs_pandoc
 async def test_notes_kept_on_another_page_of_the_book_follow_its_text():
     chapter = (
         '<h1>One</h1><p>First<a epub:type="noteref" role="doc-noteref" href="notes.xhtml#n1">1</a>, again'

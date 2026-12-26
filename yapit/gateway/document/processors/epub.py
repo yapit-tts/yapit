@@ -20,10 +20,11 @@ from collections.abc import AsyncIterator
 from copy import copy
 from dataclasses import dataclass
 from io import BytesIO
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, unquote_to_bytes
 from xml.etree import ElementTree as ET
 
+import pypandoc
 from loguru import logger
 
 from yapit.gateway.document.types import ExtractedPage, PageResult, ProcessorConfig, cpu_executor
@@ -40,6 +41,8 @@ config = ProcessorConfig(
     extraction_cache_prefix=None,
 )
 
+# pypandoc.get_pandoc_path() prefers a newer pandoc on PATH to the one in its own wheel.
+PANDOC = Path(pypandoc.__file__).parent / "files" / "pandoc"
 PANDOC_TIMEOUT_SECONDS = 60
 PANDOC_MEMORY_LIMIT = 2 * 1024**3
 
@@ -396,7 +399,7 @@ def extract_document_info(content: bytes) -> tuple[int, str | None]:
 
 def _pandoc(*args: str, stdin: bytes) -> bytes:
     result = subprocess.run(
-        ["sh", "-c", 'ulimit -d "$0" && exec pandoc --sandbox "$@"', str(PANDOC_MEMORY_LIMIT // 1024), *args],
+        ["sh", "-c", 'ulimit -d "$0" && exec "$@"', str(PANDOC_MEMORY_LIMIT // 1024), PANDOC, "--sandbox", *args],
         input=stdin,
         capture_output=True,
         timeout=PANDOC_TIMEOUT_SECONDS,
