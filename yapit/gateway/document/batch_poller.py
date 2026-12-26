@@ -22,7 +22,7 @@ from yapit.gateway.document.batch import (
     get_batch_results,
     list_pending_batch_jobs,
     poll_batch_job,
-    save_polled_batch_job,
+    update_batch_job,
 )
 from yapit.gateway.document.figures import substitute_image_placeholders
 from yapit.gateway.document.orchestration import process_pages_to_document
@@ -47,9 +47,6 @@ class BatchPages:
     pages: dict[int, ExtractedPage] = field(default_factory=dict)
     bills: list[dict] = field(default_factory=list)
     failed_pages: int = 0
-    input_tokens: int = 0
-    output_tokens: int = 0
-    thoughts_tokens: int = 0
 
 
 async def read_batch_pages(
@@ -87,10 +84,6 @@ async def read_batch_pages(
             input_tokens = usage.prompt_token_count or 0
             output_tokens = usage.candidates_token_count or 0
             thoughts_tokens = usage.thoughts_token_count or 0
-
-            read.input_tokens += input_tokens
-            read.output_tokens += output_tokens
-            read.thoughts_tokens += thoughts_tokens
 
             token_equiv = input_tokens + (output_tokens + thoughts_tokens) * config.output_token_multiplier
             read.bills.append(
@@ -174,7 +167,7 @@ async def handle_batch_failure(
 ) -> None:
     """Handle a failed/expired batch job."""
     job.error = error or f"Job ended with status: {job.status}"
-    if not await save_polled_batch_job(redis, job):
+    if not await update_batch_job(redis, job):
         return
 
     await log_event(
@@ -291,13 +284,17 @@ class BatchPoller:
         await store_and_bill_once(doc, read.bills)
 
         job.document_id = str(doc.id)
-        if await save_polled_batch_job(self._redis, job):
+        if await update_batch_job(self._redis, job):
             await _log_completion(job, read, result_processing_ms=int((time.monotonic() - start_time) * 1000))
         return True
 
 
 async def _log_completion(job: BatchJobInfo, read: BatchPages, result_processing_ms: int) -> None:
     submitted_at = datetime.fromisoformat(job.submitted_at)
+    input_tokens, output_tokens, thoughts_tokens = (
+        sum(bill["details"][kind] for bill in read.bills)
+        for kind in ("input_tokens", "output_tokens", "thoughts_tokens")
+    )
     total_duration_ms = int((datetime.now(UTC) - submitted_at).total_seconds() * 1000)
 
     await log_event(
@@ -310,9 +307,9 @@ async def _log_completion(job: BatchJobInfo, read: BatchPages, result_processing
             "total_pages": job.total_pages,
             "succeeded_pages": len(read.pages),
             "failed_pages": read.failed_pages,
-            "total_input_tokens": read.input_tokens,
-            "total_output_tokens": read.output_tokens,
-            "total_thoughts_tokens": read.thoughts_tokens,
+            "total_input_tokens": input_tokens,
+            "total_output_tokens": output_tokens,
+            "total_thoughts_tokens": thoughts_tokens,
             "result_processing_ms": result_processing_ms,
         },
     )
@@ -320,5 +317,5 @@ async def _log_completion(job: BatchJobInfo, read: BatchPages, result_processing
     logger.info(
         f"Batch job {job.job_name} completed as document {job.document_id}: "
         f"{len(read.pages)} succeeded, {read.failed_pages} failed, total {total_duration_ms // 1000}s, "
-        f"tokens: {read.input_tokens}in/{read.output_tokens}out/{read.thoughts_tokens}think"
+        f"tokens: {input_tokens}in/{output_tokens}out/{thoughts_tokens}think"
     )

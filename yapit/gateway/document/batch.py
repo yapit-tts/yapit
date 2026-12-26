@@ -39,6 +39,7 @@ class BatchJobStatus(StrEnum):
 
 
 WITH_GEMINI = frozenset({BatchJobStatus.PENDING, BatchJobStatus.RUNNING})
+UNDER_WAY = WITH_GEMINI | {BatchJobStatus.PREPARING}
 
 
 class BatchJobInfo(BaseModel):
@@ -102,20 +103,19 @@ async def get_batch_job(redis: Redis, user_id: str, content_hash: str) -> BatchJ
 
 async def save_batch_job(redis: Redis, job: BatchJobInfo) -> None:
     """Store the job in place of any other its reader has for the same file."""
-    store, job_id = _place(job)
-    await redis.set(store.key_prefix + job_id, job.model_dump_json(), ex=BATCH_JOB_TTL_SECONDS)
-    if store is _BY_READER:
-        replaced = await _load(redis, _BY_FILE_ALONE, job.content_hash)
-        if replaced and replaced.user_id == job.user_id:
-            await redis.delete(_BY_FILE_ALONE.key_prefix + job.content_hash)
-            await remove_from_active_set(redis, replaced)
+    key = _BY_READER.key_prefix + _reader_and_file(job.user_id, job.content_hash)
+    await redis.set(key, job.model_dump_json(), ex=BATCH_JOB_TTL_SECONDS)
+    replaced = await _load(redis, _BY_FILE_ALONE, job.content_hash)
+    if replaced and replaced.user_id == job.user_id:
+        await redis.delete(_BY_FILE_ALONE.key_prefix + job.content_hash)
+        await remove_from_active_set(redis, replaced)
 
 
-async def save_polled_batch_job(redis: Redis, job: BatchJobInfo) -> bool:
-    """Store what a poll found out. An ended batch is polled no more and gives its reservation back.
+async def update_batch_job(redis: Redis, job: BatchJobInfo) -> bool:
+    """Store what became of a batch. An ended batch is polled no more and gives its reservation back.
 
     False, with nothing written, if the record is no longer this batch's to change: the reader submitted
-    the file again, or another gateway's poll ended the batch.
+    the file again, or another gateway ended the batch.
     """
     store, job_id = _place(job)
     key = store.key_prefix + job_id
@@ -123,10 +123,10 @@ async def save_polled_batch_job(redis: Redis, job: BatchJobInfo) -> bool:
     async def write(pipe: Any) -> bool:
         stored = await _load(pipe, store, job_id)
         pipe.multi()
-        if stored is None or stored.job_name != job.job_name or not _outranks(job, stored):
+        if stored is None or _submission(stored) != _submission(job) or not _outranks(job, stored):
             return False
         pipe.set(key, job.model_dump_json(), ex=BATCH_JOB_TTL_SECONDS)
-        if job.status not in WITH_GEMINI:
+        if job.status not in UNDER_WAY:
             pipe.srem(store.active_set, job_id)
             pipe.hdel(reservations_key(job.user_id), job.content_hash)
         return True
@@ -135,9 +135,13 @@ async def save_polled_batch_job(redis: Redis, job: BatchJobInfo) -> bool:
     return await redis.transaction(write, key, value_from_callable=True)  # ty: ignore[unresolved-attribute]
 
 
+def _submission(job: BatchJobInfo) -> tuple[str | None, str]:
+    return job.job_name, job.submitted_at
+
+
 def _outranks(job: BatchJobInfo, stored: BatchJobInfo) -> bool:
     """A batch ends once, but one gateway's document stands against another's failure to read the results."""
-    return stored.status in WITH_GEMINI or (job.document_id is not None and stored.document_id is None)
+    return stored.status in UNDER_WAY or (job.document_id is not None and stored.document_id is None)
 
 
 async def add_to_active_set(redis: Redis, job: BatchJobInfo) -> None:
@@ -258,8 +262,9 @@ async def submit_batch_job(
         prompt_hash=prompt_hash,
     )
 
-    await save_batch_job(redis, job_info)
+    # In this order a gateway stopped in between leaves no batch that is with Gemini and polled by no one
     await add_to_active_set(redis, job_info)
+    await save_batch_job(redis, job_info)
 
     logger.info(f"Batch job submitted: {job_info.job_name} ({len(page_requests)} pages)")
     await log_event(
@@ -293,7 +298,7 @@ async def poll_batch_job(
     job.poll_count += 1
 
     if job.status in WITH_GEMINI:
-        await save_polled_batch_job(redis, job)
+        await update_batch_job(redis, job)
 
     if job.status != old_status:
         logger.info(f"Batch job {job.job_name}: {old_status} → {job.status} (poll #{job.poll_count})")
