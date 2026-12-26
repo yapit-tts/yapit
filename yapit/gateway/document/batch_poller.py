@@ -41,12 +41,8 @@ async def process_batch_completion(
     redis: Redis,
     extraction_cache: Cache,
     config: ProcessorConfig,
-) -> tuple[dict[int, ExtractedPage], list[int]]:
-    """Process results from a completed batch job.
-
-    Returns:
-        (pages dict, failed_page_indices list)
-    """
+) -> dict[int, ExtractedPage]:
+    """Cache and bill the pages a completed batch job brought back; returns them by index."""
     start_time = time.monotonic()
 
     pages: dict[int, ExtractedPage] = {}
@@ -149,7 +145,7 @@ async def process_batch_completion(
         f"total {total_duration_ms // 1000}s, tokens: {total_input_tokens}in/{total_output_tokens}out/{total_thoughts_tokens}think"
     )
 
-    return pages, failed_pages
+    return pages
 
 
 async def create_document_from_batch(
@@ -286,7 +282,7 @@ class BatchPoller:
         """Bill the pages that came back and make the document of them. False if there is no page to make it of."""
         results = await get_batch_results(self._client, batch_job)
 
-        pages, failed_pages = await process_batch_completion(
+        pages = await process_batch_completion(
             results=results,
             job=job,
             redis=self._redis,
@@ -312,7 +308,6 @@ class BatchPoller:
                     f"Batch {job.job_name}: {len(missing)} cached pages evicted from extraction cache: "
                     f"{sorted(missing)}"
                 )
-                failed_pages.extend(sorted(missing))
 
         if not pages:
             return False
