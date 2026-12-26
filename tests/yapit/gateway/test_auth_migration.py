@@ -362,6 +362,16 @@ def test_a_migrated_database_has_the_schema_the_models_describe_beside_tables_of
     command.check(alembic_config())
 
 
+def test_every_revision_can_be_taken_back_and_applied_again(yapit_schema, database):
+    upgrade_to_head()
+
+    command.downgrade(alembic_config(), "base")
+
+    assert schema_objects(database) == {"tables": {"alembic_version"}, "enum types": set(), "sequences": set()}
+    upgrade_to_head()
+    assert schema_objects(database) == yapit_schema
+
+
 def test_migrations_leave_uvicorn_able_to_log_a_failed_startup(database):
     uvicorn_error = logging.getLogger("uvicorn.error")
     uvicorn_error.disabled = False

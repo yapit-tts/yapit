@@ -126,3 +126,5 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_plan_tier"), table_name="plan")
     op.drop_table("plan")
     # ### end Alembic commands ###
+    for enum in ("plantier", "usagetype", "subscriptionstatus"):
+        sa.Enum(name=enum).drop(op.get_bind())

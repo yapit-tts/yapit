@@ -233,3 +233,5 @@ def downgrade() -> None:
     op.drop_index(op.f("ix_creditpackage_provider_price_id"), table_name="creditpackage")
     op.drop_table("creditpackage")
     # ### end Alembic commands ###
+    for enum in ("transactiontype", "transactionstatus"):
+        sa.Enum(name=enum).drop(op.get_bind())
