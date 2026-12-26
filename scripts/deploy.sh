@@ -9,8 +9,9 @@
 #   3. Deploy stack
 #   4. Wait for Docker Swarm rolling update to complete
 #   5. Verify endpoints and check for rollbacks
-#   6. Remove images no running container uses
-#   7. On any exit: append one entry to the deploy log on the VPS and send a
+#   6. Update the external workers
+#   7. Remove images no running container uses
+#   8. On any exit: append one entry to the deploy log on the VPS and send a
 #      deploy notification (email, via dotfiles bin/alert-send) — failure and
 #      success both: deploys are rare and run by hand, so the completion mail
 #      is wanted, unlike the failure-only unattended alerts
@@ -47,7 +48,8 @@ die() {
 # what went wrong, if anything.
 record() {
   local rc=$? outcome icon
-  if [ "$VERIFIED" = 1 ]; then outcome=shipped icon="✅"
+  if [ "$VERIFIED" = 1 ] && [ "$WORKERS_UPDATED" = 1 ]; then outcome=shipped icon="✅"
+  elif [ "$VERIFIED" = 1 ]; then outcome=shipped-workers-behind icon="⚠️"
   elif [ "$SHIPPED" = 1 ]; then outcome=shipped-unverified icon="⚠️"
   else outcome=not-shipped icon="❌"
   fi
@@ -79,6 +81,7 @@ TIMEOUT="${TIMEOUT:-120}"
 
 SHIPPED=0   # docker stack deploy was reached
 VERIFIED=0  # and every check after it passed
+WORKERS_UPDATED=0  # and every host in WORKER_HOSTS was updated
 REASON=""
 trap record EXIT
 
@@ -206,26 +209,46 @@ VERIFIED=1
 # WORKER_HOSTS is space-separated entries of `host[:svc1,svc2,...]`,
 # where the optional services list selects which services from
 # docker-compose.worker.yml to bring up on that host (default: all four).
-# WORKER_REDIS_URL (Tailscale-reachable) is passed inline; distinct from the
+# WORKER_REDIS_URL (Tailscale-reachable) is distinct from the
 # swarm-internal REDIS_URL used by in-VPS services.
 #
 # Example: WORKER_HOSTS="pc:kokoro-gpu,yolo-gpu cloudbox:kokoro-cpu"
-if [ -n "${WORKER_HOSTS:-}" ]; then
-  log "Updating external workers..."
-  for entry in $WORKER_HOSTS; do
-    host="${entry%%:*}"
-    svcs="${entry#*:}"; [ "$svcs" = "$entry" ] && svcs=""
-    svcs="${svcs//,/ }"
-    ssh "$host" "REDIS_URL='$WORKER_REDIS_URL' bash -s" <<EOF && echo "  ✓ $host updated" || echo "  ✗ $host update failed (continuing)"
-      set -e
-      rm -rf /tmp/yapit-worker
-      git clone --depth=1 https://github.com/yapit-tts/yapit /tmp/yapit-worker >/dev/null
-      cd /tmp/yapit-worker
-      docker compose -f docker-compose.worker.yml pull $svcs
-      docker compose -f docker-compose.worker.yml up -d $svcs
-EOF
-  done
-fi
+#
+# What a worker host has to provide: docs/infrastructure.md, External workers.
+PINNED_COMPOSE=/etc/yapit/docker-compose.worker.yml
+
+# Updates the services on the host; on failure, prints why on stdout.
+update_workers() {
+  local host="$1" svcs="$2" pinned rc=0 last
+  pinned=$(ssh -o ConnectTimeout=10 "$host" "cat $PINNED_COMPOSE") || rc=$?
+  if [ "$rc" = 255 ]; then echo "ssh failed"; return 1
+  elif [ "$rc" != 0 ]; then echo "cannot read $PINNED_COMPOSE there"; return 1
+  elif [ "$pinned" != "$(cat docker-compose.worker.yml)" ]; then
+    echo "it pins another docker-compose.worker.yml (move the pin in its NixOS config)"
+    return 1
+  fi
+  last=$(printf '%s\n' "$WORKER_REDIS_URL" \
+    | ssh -o ConnectTimeout=10 "$host" "sudo -n /run/current-system/sw/bin/yapit-workers-update $svcs" 2>&1 \
+    | tee >(cat >&2) | tail -n 1) || { echo "${last:-yapit-workers-update failed}"; return 1; }
+}
+
+WORKERS_BEHIND=""
+for entry in ${WORKER_HOSTS:-}; do
+  host="${entry%%:*}"
+  svcs="${entry#*:}"; [ "$svcs" = "$entry" ] && svcs=""
+  log "Updating workers on $host..."
+  REASON="workers not updated: ${WORKERS_BEHIND}$host and any host after it: cut short"
+  if why=$(update_workers "$host" "${svcs//,/ }"); then
+    echo "  ✓ $host updated"
+  else
+    echo "  ✗ $host not updated (continuing): $why"
+    WORKERS_BEHIND+="$host: $why; "
+  fi
+done
+REASON="${WORKERS_BEHIND:+workers not updated: ${WORKERS_BEHIND%; }}"
+[ -n "$WORKERS_BEHIND" ] || WORKERS_UPDATED=1
 
 log "Removing unused images..."
 ssh "$VPS_HOST" bash -s < scripts/prune-images.sh
+
+[ "$WORKERS_UPDATED" = 1 ] || exit 1

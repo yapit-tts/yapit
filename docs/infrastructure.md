@@ -31,6 +31,19 @@ Compose files — **prod is standalone, not an overlay on base**:
 - `docker-compose.selfhost.yml` — Self-hosting overlay on base (Alembic migrations, no billing, no SOPS)
 - `docker-compose.worker.yml` — External GPU workers (connects to prod Redis via Tailscale). A worker host failing the deploy with `unresolvable CDI devices nvidia.com/gpu=all` has an nvidia kernel module older than the userspace driver its last NixOS switch installed, so the CDI generator found no working NVML and wrote no spec — the host needs a reboot, not a regenerated spec.
 
+### External workers
+
+`make deploy` updates the workers on each host in `WORKER_HOSTS` over ssh, as max, by calling `sudo -n yapit-workers-update <service>...` with `WORKER_REDIS_URL` on stdin.
+That root-owned command pulls the services' `:latest` images and recreates the containers that changed, and max's account can run it without standing root there.
+It comes from `nix/nixos/yapit-workers.nix` in max's [dotfiles flake](https://github.com/MaxWolf-01/dotfiles), which a new NixOS worker host imports.
+
+The command runs the `docker-compose.worker.yml` pinned in that module by commit and hash, readable on the host at `/etc/yapit/docker-compose.worker.yml`.
+A change to the compose file reaches a host in three steps: push it here, move the module's `url` and `hash` to that commit, and `nswitch` on the host.
+Until then a deploy leaves the host as it is.
+
+A deploy that could not update a host finishes, is logged and mailed as `shipped-workers-behind` with the host and the reason, and exits nonzero.
+Once the cause is fixed, another `make deploy` updates the host.
+
 ### Self-Hosting
 
 `make self-host` runs the base services with the selfhost overlay. With `AUTH_ENABLED=false` (the `.env.selfhost.example` default) the gateway answers every request as the static `SELFHOST_USER`, with all features unlocked. With `AUTH_ENABLED=true` and `SMTP_*` set, the same services serve several people, who sign in by email; [[auth]] has the setup.
