@@ -17,6 +17,7 @@ import subprocess
 import zipfile
 import zlib
 from collections.abc import AsyncIterator
+from copy import copy
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import PurePosixPath
@@ -40,9 +41,11 @@ config = ProcessorConfig(
 )
 
 PANDOC_TIMEOUT_SECONDS = 60
+PANDOC_MEMORY_LIMIT = 2 * 1024**3
 
 MAX_UNCOMPRESSED_SIZE = 200 * 1024 * 1024
 MAX_ZIP_ENTRIES = 500
+ZIP_READ_SIZE = 64 * 1024
 
 # An <img> declared no larger than this in both dimensions sits in a line of text (an icon, a glyph).
 MAX_TEXT_SIZED_IMAGE_PX = 32
@@ -393,7 +396,7 @@ def extract_document_info(content: bytes) -> tuple[int, str | None]:
 
 def _pandoc(*args: str, stdin: bytes) -> bytes:
     result = subprocess.run(
-        ["pandoc", "--sandbox", *args],
+        ["sh", "-c", 'ulimit -d "$0" && exec pandoc --sandbox "$@"', str(PANDOC_MEMORY_LIMIT // 1024), *args],
         input=stdin,
         capture_output=True,
         timeout=PANDOC_TIMEOUT_SECONDS,
@@ -501,8 +504,26 @@ async def _store_images_and_rewrite(
     return markdown, list(urls.values())
 
 
+def _holds_more_than_declared(epub: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
+    """Whether an entry unpacks to more than its declared size, by more than ZIP_READ_SIZE when its checksum is wrong."""
+    held = 0
+    # zipfile hides what lies past file_size, yet read() without a size unpacks all of it into memory.
+    unlimited = copy(info)
+    unlimited.file_size = MAX_UNCOMPRESSED_SIZE + ZIP_READ_SIZE
+    try:
+        with epub.open(unlimited) as entry:
+            while held <= info.file_size and (chunk := entry.read(ZIP_READ_SIZE)):
+                held += len(chunk)
+    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError):
+        pass  # a damaged or encrypted entry: whoever needs it meets the same error
+    return held > info.file_size
+
+
 def _validate_epub_zip(content: bytes) -> None:
-    """Pre-scan ZIP central directory to reject decompression bombs."""
+    """Reject decompression bombs, by the sizes the ZIP declares and by what its entries hold.
+
+    After it, reading an entry unpacks no more than the entry declares, plus at most ZIP_READ_SIZE.
+    """
     with zipfile.ZipFile(BytesIO(content)) as zf:
         infos = zf.infolist()
         if len(infos) > MAX_ZIP_ENTRIES:
@@ -512,6 +533,12 @@ def _validate_epub_zip(content: bytes) -> None:
             size_mb = total_uncompressed / (1024 * 1024)
             limit_mb = MAX_UNCOMPRESSED_SIZE / (1024 * 1024)
             raise ValueError(f"EPUB is too large when uncompressed ({size_mb:.0f}MB). Maximum is {limit_mb:.0f}MB.")
+        for info in infos:
+            # The two methods the EPUB standard allows; zipfile unpacks the others without bound.
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise ValueError(f"EPUB file {info.filename!r} is compressed in a way EPUB does not allow.")
+            if _holds_more_than_declared(zf, info):
+                raise ValueError(f"EPUB file {info.filename!r} holds more data than it declares.")
 
 
 async def extract(
