@@ -1,5 +1,6 @@
 """The export store's bound, driven over a real directory the way builds, downloads and the sweep use it."""
 
+import asyncio
 import os
 import random
 import time
@@ -9,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from yapit.gateway import audio_export
-from yapit.gateway.audio_export import EXPORT_TTL_S, ExportFormat, ExportStore, NoRoom
+from yapit.gateway.audio_export import EXPORT_TTL_S, ExportFormat, ExportStore, NoRoom, run_export_sweeper
 
 MAX_BYTES = 100_000
 
@@ -170,7 +171,11 @@ def test_a_build_refused_for_lack_of_room_is_recorded_with_why(tmp_path, metrics
     release = store.hold(built(store, "held", 60_000))
     store.reserve("growing", 30_000, "grower")
 
-    for key, total, user_id in [("huge", MAX_BYTES + 1, "picky"), ("new", 50_000, "late"), ("growing", 50_000, "grower")]:
+    for key, total, user_id in [
+        ("huge", MAX_BYTES + 1, "picky"),
+        ("new", 50_000, "late"),
+        ("growing", 50_000, "grower"),
+    ]:
         with pytest.raises(NoRoom):
             store.reserve(key, total, user_id)
     release()
@@ -184,3 +189,28 @@ def test_a_build_refused_for_lack_of_room_is_recorded_with_why(tmp_path, metrics
         ("audio_export_refused", "late", "no_room", 50_000, False),
         ("audio_export_refused", "grower", "no_room", 50_000, True),
     ]
+
+
+async def test_the_sweeper_deletes_what_expired_and_passes_over_what_another_gateway_just_deleted(
+    tmp_path, monkeypatch
+):
+    store = ExportStore.open(tmp_path, MAX_BYTES)
+    expired, kept = tmp_path / "old.m4b", tmp_path / "new.m4b"
+    for path in (expired, kept):
+        path.write_bytes(b"audio")
+    os.utime(expired, (0, 0))
+    (tmp_path / "just-deleted.m4b").symlink_to(tmp_path / "nowhere")  # listed, and gone once it is looked at
+    sleeps = []
+
+    async def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        if len(sleeps) == 2:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(audio_export, "asyncio", SimpleNamespace(sleep=sleep))
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_export_sweeper(store)
+
+    assert not expired.exists()
+    assert kept.exists()

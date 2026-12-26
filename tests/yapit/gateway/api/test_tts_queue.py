@@ -5,6 +5,9 @@ import base64
 import json
 import time
 import uuid
+from types import SimpleNamespace
+
+import pytest
 
 from yapit.contracts import (
     TTS_AUDIO_CACHE,
@@ -12,15 +15,22 @@ from yapit.contracts import (
     TTS_INFLIGHT,
     TTS_JOBS,
     TTS_SUBSCRIBERS,
+    YOLO_DLQ,
+    YOLO_JOBS,
+    YOLO_PROCESSING,
+    YOLO_QUEUE,
+    YOLO_RESULT,
     SynthesisJob,
     SynthesisParameters,
     WorkerResult,
+    YoloResult,
     get_pubsub_channel,
     get_queue_name,
 )
+from yapit.gateway import backoff, visibility_scanner
 from yapit.gateway.result_consumer import _process_result
-from yapit.gateway.visibility_scanner import _scan_processing_sets
-from yapit.queue import QueueConfig, push_job
+from yapit.gateway.visibility_scanner import _scan_processing_sets, run_visibility_scanner
+from yapit.queue import QueueConfig, pull_job, push_job, track_processing
 from yapit.synth import SynthAdapter
 from yapit.workers.tts_loop import run_tts_worker
 
@@ -188,3 +198,68 @@ async def test_two_jobs_for_one_variant_bill_once_with_their_results_past_the_ho
     await _process_result(redis, worker_result(second_job, "twice-queued"))
 
     assert await redis.xlen(TTS_BILLING_STREAM) == 1
+
+
+# The scanner that finds jobs a worker took and never finished
+
+
+async def track(redis, worker_id: str, job_id: uuid.UUID, queue: str = YOLO_QUEUE, dlq: str = YOLO_DLQ) -> None:
+    key = YOLO_PROCESSING.format(worker_id=worker_id)
+    await track_processing(redis, key, str(job_id), b"{}", retry_count=3, score=0, queue_name=queue, dlq_key=dlq)
+
+
+async def test_a_page_whose_worker_never_finishes_is_answered_with_an_error(app):
+    redis = app.state.redis_client
+    job_id = uuid.uuid4()
+    await track(redis, "stuck-worker", job_id)
+
+    await _scan_processing_sets(redis, "yolo:processing:*", YOLO_JOBS, visibility_timeout_s=0, max_retries=3)
+
+    answer = await redis.brpop(YOLO_RESULT.format(job_id=job_id), timeout=1)
+    assert answer is not None
+    assert YoloResult.model_validate_json(answer[1]).error == "Job moved to DLQ after 3 retries"
+    [dead] = await redis.lrange(YOLO_DLQ, 0, -1)
+    assert json.loads(dead)["job_id"] == str(job_id)
+
+
+async def test_a_job_still_in_time_stays_with_its_worker(app):
+    redis = app.state.redis_client
+    await track(redis, "working", uuid.uuid4())
+
+    await _scan_processing_sets(redis, "yolo:processing:*", YOLO_JOBS, visibility_timeout_s=60, max_retries=3)
+
+    assert await redis.hlen(YOLO_PROCESSING.format(worker_id="working")) == 1
+    assert await redis.exists(YOLO_DLQ) == 0
+
+
+async def test_the_scanner_looks_at_every_worker_and_goes_on_after_an_error(app, monkeypatch):
+    """More workers than one SCAN answers with, and a pass that fails on something that is no job."""
+    redis = app.state.redis_client
+    waits = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+        if len(waits) == 1:
+            await redis.delete(YOLO_PROCESSING.format(worker_id="broken"))
+        else:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(backoff, "asyncio", SimpleNamespace(sleep=sleep))
+    monkeypatch.setattr(
+        visibility_scanner, "asyncio", SimpleNamespace(sleep=sleep, CancelledError=asyncio.CancelledError)
+    )
+    await redis.hset(YOLO_PROCESSING.format(worker_id="broken"), "job", "not json")
+    for n in range(250):
+        await track(redis, f"worker-{n}", uuid.uuid4())
+
+    with pytest.raises(asyncio.CancelledError):
+        await run_visibility_scanner(
+            redis, "yolo:processing:*", YOLO_JOBS, visibility_timeout_s=0, max_retries=3, scan_interval_s=15
+        )
+
+    assert waits[-1] == 15
+    assert await redis.llen(YOLO_DLQ) == 250
+
+
+async def test_an_empty_queue_gives_no_job(app):
+    assert await pull_job(app.state.redis_client, CONFIG, timeout=0.01) is None

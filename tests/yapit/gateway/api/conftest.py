@@ -26,7 +26,15 @@ from yapit.gateway.cache import CacheConfig
 from yapit.gateway.config import Settings, get_settings
 from yapit.gateway.db import close_db, create_session, get_engine, init_db
 from yapit.gateway.deps import create_cache, create_image_storage
-from yapit.gateway.domain_models import Plan, PlanTier, SubscriptionStatus, UsagePeriod, UserSubscription
+from yapit.gateway.domain_models import (
+    Plan,
+    PlanTier,
+    SubscriptionStatus,
+    TTSModel,
+    UsagePeriod,
+    UserSubscription,
+    Voice,
+)
 from yapit.gateway.markdown.transformer import DocumentTransformer
 
 DEFAULT_TEST_USER = User(id="default-test-user", is_anonymous=False)
@@ -253,6 +261,16 @@ async def subscribed_user(session):
         "subscription": subscription,
         "usage_period": usage_period,
     }
+
+
+@pytest.fixture
+async def kokoro(session):
+    model = TTSModel(slug="kokoro", name="Kokoro")
+    voice = Voice(slug="af_heart", name="Heart", lang="en-us", model=model)
+    session.add(model)
+    session.add(voice)
+    await session.commit()
+    return voice
 
 
 @pytest.fixture
