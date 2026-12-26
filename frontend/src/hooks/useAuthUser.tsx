@@ -29,7 +29,7 @@ export interface Auth {
 	refresh: () => Promise<void>;
 }
 
-const AuthContext = createContext<Auth | null>(null);
+export const AuthContext = createContext<Auth | null>(null);
 
 /** Renders its children once the gateway has said who is signed in. */
 export const AuthProvider: FC<PropsWithChildren> = ({ children }) => {

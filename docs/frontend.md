@@ -2,6 +2,16 @@
 
 React SPA with Vite, shadcn/ui components, Tailwind CSS. See [[frontend-performance]] for large-document optimization patterns and measurement techniques.
 
+## Public pages and prerendering
+
+`frontend/src/publicPages.ts` lists the public pages with their titles and descriptions. `npm run build` renders each page's component to static HTML (`frontend/src/prerender.tsx`, written into `dist/` by `frontend/prerender.mjs`) and writes the sitemap from the same list; in the browser, `AppRoutes` sets the title from it on navigation.
+
+- `dist/pages/*.html` are the public pages. `dist/index.html` is every other route: no canonical, and a text that says the app needs JavaScript and where a document's markdown is. nginx picks between them (`@page` in `frontend/nginx.conf`).
+- **The browser never paints the static text.** An inline script in `index.html` marks the root element before the body is parsed, which hides the text, and React replaces it on its first render. So a page loads as it would without it.
+- **A component renders with no browser there.** `prerender.mjs` stands in for `localStorage` and `navigator`; anything else a component reads while rendering (`window`, `matchMedia`) fails the build. `import.meta.env.SSR` is true only in that render: the FAQ uses it to be unfolded, the subscription page to list its plans without the prices, which come from the API, and to say where those are.
+- `VITE_SITE_URL` is the origin in canonicals and the sitemap. `.env.selfhost` sets none, so a selfhost has neither, nor a link to yapit.md's prices.
+- `make test-serving` builds the hosted and the selfhost image and checks what nginx answers to each kind of reader.
+
 ## Playback Engine
 
 Standalone state machine that owns all playback logic. Extracted from PlaybackPage's tangled useEffects into a pure module with dependency injection.
