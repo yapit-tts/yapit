@@ -2,12 +2,15 @@
 
 import asyncio
 import time
+import uuid
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from google import genai
 from google.genai import types
 from loguru import logger
 from redis.asyncio import Redis
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from yapit.gateway.backoff import Backoff
 from yapit.gateway.cache import Cache
@@ -19,8 +22,7 @@ from yapit.gateway.document.batch import (
     get_batch_results,
     list_pending_batch_jobs,
     poll_batch_job,
-    remove_from_active_set,
-    save_batch_job,
+    save_polled_batch_job,
 )
 from yapit.gateway.document.figures import substitute_image_placeholders
 from yapit.gateway.document.orchestration import process_pages_to_document
@@ -28,132 +30,96 @@ from yapit.gateway.document.types import ExtractedPage, ProcessorConfig, cpu_exe
 from yapit.gateway.domain_models import Document, DocumentMetadata, UsageType
 from yapit.gateway.markdown.transformer import DocumentTransformer
 from yapit.gateway.metrics import log_event
-from yapit.gateway.reservations import release_reservation
 from yapit.gateway.supervision import supervised
 from yapit.gateway.usage import record_usage
 
 POLL_INTERVAL_SECONDS = 15
 
 
-async def process_batch_completion(
+# Names the one document each batch is made into
+BATCH_DOCUMENTS = uuid.UUID("6f0f3a52-8c1e-4d5b-9a44-0b7c2f1d9e63")
+
+
+@dataclass
+class BatchPages:
+    """What came back of a batch: its pages by index, and what each costs the reader."""
+
+    pages: dict[int, ExtractedPage] = field(default_factory=dict)
+    bills: list[dict] = field(default_factory=list)
+    failed_pages: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    thoughts_tokens: int = 0
+
+
+async def read_batch_pages(
     results: list[BatchResult],
     job: BatchJobInfo,
-    redis: Redis,
     extraction_cache: Cache,
     config: ProcessorConfig,
-) -> dict[int, ExtractedPage]:
-    """Cache and bill the pages a completed batch job brought back; returns them by index."""
-    start_time = time.monotonic()
+) -> BatchPages:
+    """Read a completed batch's results, and cache its pages."""
+    read = BatchPages()
 
-    pages: dict[int, ExtractedPage] = {}
-    failed_pages: list[int] = []
-    billing_records: list[dict] = []
-    total_input_tokens = 0
-    total_output_tokens = 0
-    total_thoughts_tokens = 0
+    for result in results:
+        if result.key is None:
+            logger.warning("Batch result missing key, skipping")
+            continue
 
-    try:
-        for result in results:
-            if result.key is None:
-                logger.warning("Batch result missing key, skipping")
-                continue
+        page_idx = int(result.key.replace("page_", ""))
 
-            page_idx = int(result.key.replace("page_", ""))
+        if result.response is None:
+            logger.warning(f"Batch page {page_idx} failed: {result.error}")
+            read.failed_pages += 1
+            continue
 
-            if result.response is None:
-                logger.warning(f"Batch page {page_idx} failed: {result.error}")
-                failed_pages.append(page_idx)
-                continue
+        text = (result.response.text or "").strip()
 
-            text = (result.response.text or "").strip()
+        figure_urls = job.figure_urls_by_page.get(page_idx, [])
+        if figure_urls:
+            text = substitute_image_placeholders(text, figure_urls)
 
-            figure_urls = job.figure_urls_by_page.get(page_idx, [])
-            if figure_urls:
-                text = substitute_image_placeholders(text, figure_urls)
+        page = ExtractedPage(markdown=text, images=figure_urls)
+        read.pages[page_idx] = page
 
-            pages[page_idx] = ExtractedPage(markdown=text, images=figure_urls)
+        usage = result.response.usage_metadata
+        if usage:
+            input_tokens = usage.prompt_token_count or 0
+            output_tokens = usage.candidates_token_count or 0
+            thoughts_tokens = usage.thoughts_token_count or 0
 
-            usage = result.response.usage_metadata
-            if usage:
-                input_tokens = usage.prompt_token_count or 0
-                output_tokens = usage.candidates_token_count or 0
-                thoughts_tokens = usage.thoughts_token_count or 0
+            read.input_tokens += input_tokens
+            read.output_tokens += output_tokens
+            read.thoughts_tokens += thoughts_tokens
 
-                total_input_tokens += input_tokens
-                total_output_tokens += output_tokens
-                total_thoughts_tokens += thoughts_tokens
+            token_equiv = input_tokens + (output_tokens + thoughts_tokens) * config.output_token_multiplier
+            read.bills.append(
+                {
+                    "amount": token_equiv,
+                    "description": f"Batch page {page_idx + 1} extraction",
+                    "details": {
+                        "page_idx": page_idx,
+                        "input_tokens": input_tokens,
+                        "output_tokens": output_tokens,
+                        "thoughts_tokens": thoughts_tokens,
+                        "token_equiv": token_equiv,
+                        "batch_job": job.job_name,
+                    },
+                }
+            )
 
-                token_equiv = input_tokens + (output_tokens + thoughts_tokens) * config.output_token_multiplier
-                billing_records.append(
-                    {
-                        "amount": token_equiv,
-                        "description": f"Batch page {page_idx + 1} extraction",
-                        "details": {
-                            "page_idx": page_idx,
-                            "input_tokens": input_tokens,
-                            "output_tokens": output_tokens,
-                            "thoughts_tokens": thoughts_tokens,
-                            "token_equiv": token_equiv,
-                            "batch_job": job.job_name,
-                        },
-                    }
-                )
+        cache_key = config.extraction_cache_key(job.content_hash, page_idx, job.prompt_hash)
+        await extraction_cache.store(cache_key, page.model_dump_json().encode())
 
-            cache_key = config.extraction_cache_key(job.content_hash, page_idx, job.prompt_hash)
-            await extraction_cache.store(cache_key, pages[page_idx].model_dump_json().encode())
-
-        if billing_records:
-            async with create_session() as db:
-                for record in billing_records:
-                    await record_usage(
-                        user_id=job.user_id,
-                        usage_type=UsageType.ocr_tokens,
-                        amount=record["amount"],
-                        db=db,
-                        reference_id=job.content_hash,
-                        description=record["description"],
-                        details=record["details"],
-                        commit=False,
-                    )
-                await db.commit()
-    finally:
-        await release_reservation(redis, job.user_id, job.content_hash)
-
-    result_processing_ms = int((time.monotonic() - start_time) * 1000)
-    submitted_at = datetime.fromisoformat(job.submitted_at)
-    total_duration_ms = int((datetime.now(UTC) - submitted_at).total_seconds() * 1000)
-
-    await log_event(
-        "batch_job_complete",
-        user_id=job.user_id,
-        duration_ms=total_duration_ms,
-        data={
-            "job_name": job.job_name,
-            "content_hash": job.content_hash,
-            "total_pages": job.total_pages,
-            "succeeded_pages": len(pages),
-            "failed_pages": len(failed_pages),
-            "total_input_tokens": total_input_tokens,
-            "total_output_tokens": total_output_tokens,
-            "total_thoughts_tokens": total_thoughts_tokens,
-            "result_processing_ms": result_processing_ms,
-        },
-    )
-
-    logger.info(
-        f"Batch job {job.job_name} completed: {len(pages)} succeeded, {len(failed_pages)} failed, "
-        f"total {total_duration_ms // 1000}s, tokens: {total_input_tokens}in/{total_output_tokens}out/{total_thoughts_tokens}think"
-    )
-
-    return pages
+    return read
 
 
-async def create_document_from_batch(
+async def document_from_batch(
     job: BatchJobInfo,
     pages: dict[int, ExtractedPage],
     transformer: DocumentTransformer,
 ) -> Document:
-    """Create a Document from batch extraction results."""
+    """The document a batch's pages make, not yet stored."""
     processed = await asyncio.get_running_loop().run_in_executor(
         cpu_executor, process_pages_to_document, pages, transformer
     )
@@ -167,22 +133,38 @@ async def create_document_from_batch(
         file_size=job.file_size,
     )
 
-    async with create_session() as db:
-        doc = Document.from_content(
-            user_id=job.user_id,
-            title=job.title,
-            original_text=processed.extracted_text,
-            structured_content=processed.structured_content,
-            metadata=metadata,
-            extraction_method="gemini",
-            is_public=job.is_public,
-            content_hash=job.content_hash,
-        )
-        db.add(doc)
-        await db.commit()
+    return Document.from_content(
+        user_id=job.user_id,
+        title=job.title,
+        original_text=processed.extracted_text,
+        structured_content=processed.structured_content,
+        metadata=metadata,
+        extraction_method="gemini",
+        is_public=job.is_public,
+        content_hash=job.content_hash,
+    )
 
-    logger.info(f"Created document {doc.id} from batch job {job.job_name}")
-    return doc
+
+async def store_and_bill_once(doc: Document, bills: list[dict]) -> None:
+    """Store the document with its bills, or neither if a document of its id is there already.
+
+    A second gateway storing the same document waits at the insert until the first has committed.
+    """
+    async with create_session() as db:
+        insert = pg_insert(Document).values(doc.model_dump()).on_conflict_do_nothing(index_elements=["id"])
+        inserted = await db.exec(insert.returning(Document.id))  # ty: ignore[no-matching-overload]
+        if not inserted.first():
+            return
+        for bill in bills:
+            await record_usage(
+                user_id=doc.user_id,
+                usage_type=UsageType.ocr_tokens,
+                db=db,
+                reference_id=doc.content_hash,
+                commit=False,
+                **bill,
+            )
+        await db.commit()
 
 
 async def handle_batch_failure(
@@ -191,11 +173,9 @@ async def handle_batch_failure(
     error: str | None = None,
 ) -> None:
     """Handle a failed/expired batch job."""
-    await release_reservation(redis, job.user_id, job.content_hash)
-
     job.error = error or f"Job ended with status: {job.status}"
-    await save_batch_job(redis, job)
-    await remove_from_active_set(redis, job)
+    if not await save_polled_batch_job(redis, job):
+        return
 
     await log_event(
         "batch_job_failed",
@@ -273,23 +253,17 @@ class BatchPoller:
                 job.status = BatchJobStatus.FAILED
                 await handle_batch_failure(job, self._redis, "No page could be extracted. Please try again.")
                 return
-            await remove_from_active_set(self._redis, job)
 
         elif job.status in (BatchJobStatus.FAILED, BatchJobStatus.EXPIRED):
             await handle_batch_failure(job, self._redis)
 
     async def _make_document(self, job: BatchJobInfo, batch_job: types.BatchJob) -> bool:
-        """Bill the pages that came back and make the document of them. False if there is no page to make it of."""
+        """Make the document of the pages that came back and bill them. False if there is no page to make it of."""
+        start_time = time.monotonic()
         results = await get_batch_results(self._client, batch_job)
+        read = await read_batch_pages(results, job, self._extraction_cache, self._config)
 
-        pages = await process_batch_completion(
-            results=results,
-            job=job,
-            redis=self._redis,
-            extraction_cache=self._extraction_cache,
-            config=self._config,
-        )
-
+        pages = dict(read.pages)
         # Merge in cached pages that were skipped during batch submission
         pages_submitted = set(job.pages_submitted if job.pages_submitted is not None else job.pages_requested)
         cached_page_indices = set(job.pages_requested) - pages_submitted
@@ -311,7 +285,40 @@ class BatchPoller:
 
         if not pages:
             return False
-        doc = await create_document_from_batch(job, pages, self._transformer)
+        assert job.job_name is not None
+        doc = await document_from_batch(job, pages, self._transformer)
+        doc.id = uuid.uuid5(BATCH_DOCUMENTS, job.job_name)
+        await store_and_bill_once(doc, read.bills)
+
         job.document_id = str(doc.id)
-        await save_batch_job(self._redis, job)
+        if await save_polled_batch_job(self._redis, job):
+            await _log_completion(job, read, result_processing_ms=int((time.monotonic() - start_time) * 1000))
         return True
+
+
+async def _log_completion(job: BatchJobInfo, read: BatchPages, result_processing_ms: int) -> None:
+    submitted_at = datetime.fromisoformat(job.submitted_at)
+    total_duration_ms = int((datetime.now(UTC) - submitted_at).total_seconds() * 1000)
+
+    await log_event(
+        "batch_job_complete",
+        user_id=job.user_id,
+        duration_ms=total_duration_ms,
+        data={
+            "job_name": job.job_name,
+            "content_hash": job.content_hash,
+            "total_pages": job.total_pages,
+            "succeeded_pages": len(read.pages),
+            "failed_pages": read.failed_pages,
+            "total_input_tokens": read.input_tokens,
+            "total_output_tokens": read.output_tokens,
+            "total_thoughts_tokens": read.thoughts_tokens,
+            "result_processing_ms": result_processing_ms,
+        },
+    )
+
+    logger.info(
+        f"Batch job {job.job_name} completed as document {job.document_id}: "
+        f"{len(read.pages)} succeeded, {read.failed_pages} failed, total {total_duration_ms // 1000}s, "
+        f"tokens: {read.input_tokens}in/{read.output_tokens}out/{read.thoughts_tokens}think"
+    )

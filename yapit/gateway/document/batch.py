@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import TypedDict
+from typing import Any, TypedDict
 
 from google import genai
 from google.genai import types
@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from yapit.gateway.metrics import log_event
+from yapit.gateway.reservations import reservations_key
 
 
 class BatchPageRequest(TypedDict):
@@ -35,6 +36,9 @@ class BatchJobStatus(StrEnum):
     FAILED = "FAILED"
     CANCELLED = "CANCELLED"  # read from stored jobs; nothing sets it
     EXPIRED = "EXPIRED"
+
+
+WITH_GEMINI = frozenset({BatchJobStatus.PENDING, BatchJobStatus.RUNNING})
 
 
 class BatchJobInfo(BaseModel):
@@ -107,6 +111,35 @@ async def save_batch_job(redis: Redis, job: BatchJobInfo) -> None:
             await remove_from_active_set(redis, replaced)
 
 
+async def save_polled_batch_job(redis: Redis, job: BatchJobInfo) -> bool:
+    """Store what a poll found out. An ended batch is polled no more and gives its reservation back.
+
+    False, with nothing written, if the record is no longer this batch's to change: the reader submitted
+    the file again, or another gateway's poll ended the batch.
+    """
+    store, job_id = _place(job)
+    key = store.key_prefix + job_id
+
+    async def write(pipe: Any) -> bool:
+        stored = await _load(pipe, store, job_id)
+        pipe.multi()
+        if stored is None or stored.job_name != job.job_name or not _outranks(job, stored):
+            return False
+        pipe.set(key, job.model_dump_json(), ex=BATCH_JOB_TTL_SECONDS)
+        if job.status not in WITH_GEMINI:
+            pipe.srem(store.active_set, job_id)
+            pipe.hdel(reservations_key(job.user_id), job.content_hash)
+        return True
+
+    # ty: the stubs do not have it
+    return await redis.transaction(write, key, value_from_callable=True)  # ty: ignore[unresolved-attribute]
+
+
+def _outranks(job: BatchJobInfo, stored: BatchJobInfo) -> bool:
+    """A batch ends once, but one gateway's document stands against another's failure to read the results."""
+    return stored.status in WITH_GEMINI or (job.document_id is not None and stored.document_id is None)
+
+
 async def add_to_active_set(redis: Redis, job: BatchJobInfo) -> None:
     store, job_id = _place(job)
     await redis.sadd(store.active_set, job_id)
@@ -123,7 +156,7 @@ async def list_pending_batch_jobs(redis: Redis) -> list[BatchJobInfo]:
     for store in (_BY_READER, _BY_FILE_ALONE):
         for member in await redis.smembers(store.active_set):
             job = await _load(redis, store, member.decode())
-            if job and job.status in (BatchJobStatus.PENDING, BatchJobStatus.RUNNING):
+            if job and job.status in WITH_GEMINI:
                 jobs.append(job)
             elif job is None:
                 # Stale entry — job expired via TTL but Set wasn't cleaned
@@ -249,7 +282,7 @@ async def poll_batch_job(
     job: BatchJobInfo,
 ) -> tuple[BatchJobInfo, types.BatchJob]:
     """Returns (updated job info, raw Gemini BatchJob) so callers can access
-    dest.file_name without re-fetching.
+    dest.file_name without re-fetching. That a batch ended is left to the caller to store, with its outcome.
     """
     old_status = job.status
     assert job.job_name is not None, "Cannot poll a job without a Gemini batch name"
@@ -259,7 +292,8 @@ async def poll_batch_job(
     job.status = _map_gemini_state_to_status(batch_job.state.name)
     job.poll_count += 1
 
-    await save_batch_job(redis, job)
+    if job.status in WITH_GEMINI:
+        await save_polled_batch_job(redis, job)
 
     if job.status != old_status:
         logger.info(f"Batch job {job.job_name}: {old_status} → {job.status} (poll #{job.poll_count})")

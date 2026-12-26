@@ -19,7 +19,7 @@ from yapit.gateway.document import batch_poller
 from yapit.gateway.document.batch_poller import BatchPoller
 from yapit.gateway.document.processors.gemini import GeminiExtractor, create_gemini_config
 from yapit.gateway.document.types import ExtractedPage
-from yapit.gateway.domain_models import SubscriptionStatus, UsageLog, UserSubscription
+from yapit.gateway.domain_models import Document, SubscriptionStatus, UsageLog, UserSubscription
 from yapit.gateway.reservations import get_reservation
 
 from ..yolo_stand_in import figure, yolo_worker
@@ -429,6 +429,82 @@ async def test_submitting_a_file_again_replaces_the_readers_batch_from_an_older_
     assert (await status(client, submitted))["status"] == "SUCCEEDED"
     [billed] = (await session.exec(select(UsageLog))).all()
     assert billed.details["batch_job"] == "batches/2"
+
+
+async def test_two_gateways_that_see_one_batch_end_make_one_document_and_one_bill(
+    client, app, session, as_subscribed_user, gemini, poller
+):
+    submitted = await submit(client, app)
+    answer = gemini.aio.batches.get
+    both_asked = asyncio.Barrier(2)
+
+    async def answered_together(name):
+        await both_asked.wait()
+        return await answer(name)
+
+    gemini.aio.batches.get = answered_together
+    gemini.finish(*(page(idx, usage=TOKENS) for idx in range(3)))
+    await asyncio.gather(poller.poll(), poller.poll())
+
+    [document] = (await session.exec(select(Document))).all()
+    billed = (await session.exec(select(UsageLog))).all()
+    assert sorted(b.details["page_idx"] for b in billed) == [0, 1, 2]
+    done = await status(client, submitted)
+    assert (done["status"], done["document_id"]) == ("SUCCEEDED", str(document.id))
+    assert await get_reservation(app.state.redis_client, as_subscribed_user.id, submitted["content_hash"]) is None
+
+
+async def test_a_batch_stays_done_when_another_gateway_was_told_it_still_runs(
+    client, app, as_subscribed_user, gemini, poller
+):
+    submitted = await submit(client, app)
+    answer = gemini.aio.batches.get
+    asked, ended = asyncio.Event(), asyncio.Event()
+
+    async def runs_still(name):
+        gemini.aio.batches.get = answer
+        gemini.state = "JOB_STATE_RUNNING"
+        running = await answer(name)
+        asked.set()
+        await ended.wait()
+        return running
+
+    gemini.aio.batches.get = runs_still
+    late = asyncio.create_task(poller.poll())
+    await asked.wait()
+    gemini.finish(page(0))
+    await poller.poll()
+    done = await status(client, submitted)
+    ended.set()
+    await late
+
+    assert done["status"] == "SUCCEEDED"
+    assert await status(client, submitted) == done
+
+
+async def test_a_batch_whose_gateway_stopped_while_reading_it_is_made_by_the_next(
+    client, app, session, as_subscribed_user, gemini, poller
+):
+    submitted = await submit(client, app)
+    gemini.finish(page(0, usage=TOKENS))
+    download = gemini.aio.files.download
+    reading = asyncio.Event()
+
+    async def never_arrives(file):
+        reading.set()
+        await asyncio.Event().wait()
+
+    gemini.aio.files.download = never_arrives
+    await poller.start()
+    await asyncio.wait_for(reading.wait(), 5)
+    await poller.stop()
+    assert (await status(client, submitted))["status"] == "PENDING"
+
+    gemini.aio.files.download = download
+    await poller.poll()
+
+    assert await text(client, (await status(client, submitted))["document_id"]) == "Batch page 0."
+    assert len((await session.exec(select(UsageLog))).all()) == 1
 
 
 async def test_a_stopping_gateway_finishes_the_batches_it_is_preparing(client, app, as_subscribed_user, gemini, poller):

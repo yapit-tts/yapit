@@ -53,7 +53,7 @@ from yapit.gateway.deps import (
     SettingsDep,
 )
 from yapit.gateway.document.batch import BatchJobInfo, BatchJobStatus, get_batch_job, save_batch_job, submit_batch_job
-from yapit.gateway.document.batch_poller import create_document_from_batch
+from yapit.gateway.document.batch_poller import document_from_batch
 from yapit.gateway.document.defuddle_client import extract_html, extract_page, fetch_link
 from yapit.gateway.document.http import resolve_relative_urls
 from yapit.gateway.document.orchestration import (
@@ -860,7 +860,9 @@ async def _submit_batch_extraction(
             pages_submitted=[],
             figure_urls_by_page={},
         )
-        doc = await create_document_from_batch(job_info, cached_pages, transformer)
+        doc = await document_from_batch(job_info, cached_pages, transformer)
+        db.add(doc)
+        await db.commit()
         job_info.document_id = str(doc.id)
         await save_batch_job(redis, job_info)
         return BatchSubmittedResponse(
