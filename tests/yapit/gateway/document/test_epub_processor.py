@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from yapit.gateway.document.processors import epub
 from yapit.gateway.document.processors.epub import _clean_pandoc_output, extract, extract_document_info
 from yapit.gateway.storage import LocalImageStorage
 
@@ -417,3 +418,11 @@ class TestSizeLimits:
             _ = [r async for r in extract(content)]
         _now, peak = tracemalloc.get_traced_memory()
         assert peak < 8 * 2**20
+
+    @needs_pandoc
+    @pytest.mark.asyncio
+    async def test_book_pandoc_cannot_convert_within_its_memory_fails_alone(self, monkeypatch):
+        content = make_epub("<p>word</p>" * 100_000)
+        monkeypatch.setattr(epub, "PANDOC_MEMORY_LIMIT", 64 * 2**20)
+        with pytest.raises(RuntimeError, match="out of memory"):
+            _ = [r async for r in extract(content)]

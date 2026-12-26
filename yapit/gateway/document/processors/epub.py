@@ -40,6 +40,7 @@ config = ProcessorConfig(
 )
 
 PANDOC_TIMEOUT_SECONDS = 60
+PANDOC_MEMORY_LIMIT = 2 * 1024**3
 
 MAX_UNCOMPRESSED_SIZE = 200 * 1024 * 1024
 MAX_ZIP_ENTRIES = 500
@@ -394,7 +395,7 @@ def extract_document_info(content: bytes) -> tuple[int, str | None]:
 
 def _pandoc(*args: str, stdin: bytes) -> bytes:
     result = subprocess.run(
-        ["pandoc", "--sandbox", *args],
+        ["sh", "-c", 'ulimit -d "$0" && exec pandoc --sandbox "$@"', str(PANDOC_MEMORY_LIMIT // 1024), *args],
         input=stdin,
         capture_output=True,
         timeout=PANDOC_TIMEOUT_SECONDS,
