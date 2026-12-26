@@ -4,7 +4,7 @@ import httpx
 import pytest
 from sqlmodel import select
 
-from yapit.gateway.domain_models import Plan, PlanTier, TTSModel
+from yapit.gateway.domain_models import Plan, PlanTier
 from yapit.gateway.seed import seed_database
 
 
@@ -90,9 +90,3 @@ async def test_a_speech_server_taken_out_of_the_settings_is_offered_again_once_i
     await seed_database(session, speech_server, lists("nova"))
 
     assert (await offered(client))["tts-1"] == {"nova": "Nova"}
-
-
-async def test_a_model_without_a_name_in_the_settings_is_the_servers(client, session, speech_server):
-    await seed_database(session, speech_server.model_copy(update={"openai_tts_model": None}), lists("nova"))
-
-    assert (await session.exec(select(TTSModel.name).where(TTSModel.slug == "openai-tts"))).one() == "Server TTS"

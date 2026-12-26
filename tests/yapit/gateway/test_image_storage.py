@@ -48,10 +48,7 @@ def bucket() -> Bucket:
     return Bucket()
 
 
-@pytest.fixture(params=["local", "r2"])
-def storage(request, bucket, tmp_path):
-    if request.param == "local":
-        return LocalImageStorage(tmp_path)
+def r2(bucket: Bucket) -> R2ImageStorage:
     return R2ImageStorage(
         bucket,
         account_id="acct",
@@ -60,6 +57,13 @@ def storage(request, bucket, tmp_path):
         bucket_name="figures",
         public_url="https://images.test/",
     )
+
+
+@pytest.fixture(params=["local", "r2"])
+def storage(request, bucket, tmp_path):
+    if request.param == "local":
+        return LocalImageStorage(tmp_path)
+    return r2(bucket)
 
 
 async def test_a_documents_figures_are_there_until_they_are_deleted(storage):
@@ -77,16 +81,7 @@ async def test_a_documents_figures_are_there_until_they_are_deleted(storage):
 
 
 async def test_a_figure_in_r2_is_at_the_public_address_of_its_key(bucket):
-    storage = R2ImageStorage(
-        bucket,
-        account_id="acct",
-        access_key_id="id",
-        secret_access_key="secret",
-        bucket_name="figures",
-        public_url="https://images.test/",
-    )
-
-    url = await storage.store("abc", "0.webp", b"webp", content_type="image/webp")
+    url = await r2(bucket).store("abc", "0.webp", b"webp", content_type="image/webp")
 
     assert url == "https://images.test/abc/0.webp"
     assert bucket.objects == {"abc/0.webp": (b"webp", "image/webp")}
