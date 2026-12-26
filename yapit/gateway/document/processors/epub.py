@@ -17,6 +17,7 @@ import subprocess
 import zipfile
 import zlib
 from collections.abc import AsyncIterator
+from copy import copy
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import PurePosixPath
@@ -505,17 +506,17 @@ async def _store_images_and_rewrite(
 
 def _holds_more_than_declared(epub: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
     """Whether an entry unpacks to more than its declared size, by more than ZIP_READ_SIZE when its checksum is wrong."""
-    declared = info.file_size
     held = 0
     # zipfile hides what lies past file_size, yet read() without a size unpacks all of it into memory.
-    info.file_size = MAX_UNCOMPRESSED_SIZE + ZIP_READ_SIZE
+    unlimited = copy(info)
+    unlimited.file_size = MAX_UNCOMPRESSED_SIZE + ZIP_READ_SIZE
     try:
-        with epub.open(info) as entry:
-            while held <= declared and (chunk := entry.read(ZIP_READ_SIZE)):
+        with epub.open(unlimited) as entry:
+            while held <= info.file_size and (chunk := entry.read(ZIP_READ_SIZE)):
                 held += len(chunk)
     except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError):
         pass  # a damaged or encrypted entry: whoever needs it meets the same error
-    return held > declared
+    return held > info.file_size
 
 
 def _validate_epub_zip(content: bytes) -> None:
