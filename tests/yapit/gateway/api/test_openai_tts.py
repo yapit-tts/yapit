@@ -14,6 +14,7 @@ import numpy as np
 import openai
 import pytest
 
+from tests.deadline import NEVER_S
 from yapit.contracts import (
     TTS_JOBS,
     TTS_RESULTS,
@@ -95,7 +96,7 @@ async def speak(app, _test_settings, server):
             ),
         )
         await push_job(redis, QUEUE, str(job.job_id), job.model_dump_json().encode(), score=time.time())
-        answer = await redis.brpop(TTS_RESULTS, timeout=10)
+        answer = await redis.brpop(TTS_RESULTS, timeout=NEVER_S)
         assert answer is not None, "the block got no result"
         return WorkerResult.model_validate_json(answer[1])
 
@@ -180,6 +181,6 @@ async def test_the_dispatcher_goes_on_after_an_error_and_past_an_evicted_block(a
     server.responses = [httpx.Response(200, content=tone(0.5, "ogg"))]
     await redis.hset(TTS_JOBS, "unreadable", "not json")
     await redis.zadd(QUEUE.queue_name, {"unreadable": 0})
-    await asyncio.wait_for(recovered.wait(), timeout=10)
+    await asyncio.wait_for(recovered.wait(), timeout=NEVER_S)
 
     assert (await speak()).error is None

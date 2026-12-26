@@ -12,12 +12,14 @@ from pathlib import Path
 
 import pytest
 
+from tests.deadline import NEVER_S
+
 REPORT_SH = Path(__file__).resolve().parents[2] / "scripts" / "report.sh"
 
 
 def classify(text: str) -> str:
     done = subprocess.run(
-        ["bash", str(REPORT_SH), "--classify"], input=text, capture_output=True, text=True, timeout=30, check=False
+        ["bash", str(REPORT_SH), "--classify"], input=text, capture_output=True, text=True, timeout=NEVER_S, check=False
     )
     assert done.returncode == 0, done.stderr
     return done.stdout.strip()

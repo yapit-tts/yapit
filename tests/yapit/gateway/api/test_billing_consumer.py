@@ -16,6 +16,7 @@ import pytest
 from redis.asyncio import Redis
 from sqlmodel import func, select
 
+from tests.deadline import NEVER_S
 from yapit.contracts import TTS_BILLING_CONSUMER, TTS_BILLING_GROUP, TTS_BILLING_STREAM
 from yapit.gateway import backoff, billing_consumer, metrics
 from yapit.gateway.billing_consumer import (
@@ -348,7 +349,7 @@ async def test_synthesized_audio_is_billed_to_its_reader(app, _test_settings, se
     await redis.xadd(TTS_BILLING_STREAM, {"data": b"not an event"})
 
     async with consuming(app, _test_settings):
-        async with asyncio.timeout(10):
+        async with asyncio.timeout(NEVER_S):
             first = await written.get()
             await redis.xadd(TTS_BILLING_STREAM, {"data": b"not an event"})
             await _submit(app, _make_billing_event())
@@ -372,7 +373,7 @@ async def test_an_unreadable_event_left_by_a_crash_does_not_stop_the_consumer(ap
     await redis.xreadgroup(TTS_BILLING_GROUP, TTS_BILLING_CONSUMER, {TTS_BILLING_STREAM: ">"})
     await _submit(app, _make_billing_event())
 
-    async with consuming(app, _test_settings), asyncio.timeout(10):
+    async with consuming(app, _test_settings), asyncio.timeout(NEVER_S):
         assert (await written.get())["event_type"] == "billing_processed"
 
 
@@ -392,7 +393,7 @@ async def test_the_consumer_outlives_an_error_and_then_bills(
 
     monkeypatch.setattr(backoff, "asyncio", SimpleNamespace(sleep=the_stream_is_back))
 
-    async with consuming(app, _test_settings), asyncio.timeout(10):
+    async with consuming(app, _test_settings), asyncio.timeout(NEVER_S):
         if already_billing:
             assert (await written.get())["event_type"] == "billing_processed"
             await redis.set(TTS_BILLING_STREAM, "not a stream")

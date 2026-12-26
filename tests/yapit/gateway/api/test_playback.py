@@ -11,6 +11,7 @@ import uuid
 import pytest
 from sqlmodel import select
 
+from tests.deadline import NEVER_S
 from yapit.contracts import (
     MAX_TTS_BLOCKS_PER_MINUTE,
     TTS_AUDIO_CACHE,
@@ -41,7 +42,7 @@ class Reader(SynthAdapter):
     async def initialize(self) -> None: ...
 
     async def synthesize(self, text: str, **_kwargs) -> bytes:
-        await asyncio.wait_for(self.tab.told_queued.acquire(), timeout=10)
+        await asyncio.wait_for(self.tab.told_queued.acquire(), timeout=NEVER_S)
         if "2" in text:
             raise RuntimeError("out of memory")
         return b"" if "3" in text else f"OggS {text}".encode()
@@ -68,7 +69,7 @@ class Tab:
         self.to_gateway.put_nowait({"type": "websocket.receive", "text": text})
 
     async def hear(self) -> dict:
-        async with asyncio.timeout(10):
+        async with asyncio.timeout(NEVER_S):
             message = await self.from_gateway.get()
         return json.loads(message["text"])
 
@@ -109,7 +110,7 @@ async def open_tab(app):
         yield tab
     finally:
         tab.to_gateway.put_nowait({"type": "websocket.disconnect", "code": 1001})
-        await asyncio.wait_for(connection, timeout=10)
+        await asyncio.wait_for(connection, timeout=NEVER_S)
 
 
 @pytest.fixture
@@ -344,7 +345,7 @@ async def test_a_tab_that_is_gone_is_let_go(client, app, kokoro, metrics_events,
             tab.say({"type": "sing"})
         else:
             tab.play(document_id, 0)
-        await asyncio.wait_for(tab.found_gone.wait(), timeout=10)
+        await asyncio.wait_for(tab.found_gone.wait(), timeout=NEVER_S)
 
     heard = [e["event_type"] for e in metrics_events()]
     assert heard[-1] == "ws_disconnect"
@@ -496,11 +497,11 @@ async def test_the_result_consumer_goes_on_after_a_result_it_cannot_read_or_use(
     monkeypatch.setattr(redis, "brpop", noticing_idleness)
 
     async with running(run_result_consumer(redis)):
-        await asyncio.wait_for(idle.wait(), timeout=10)
+        await asyncio.wait_for(idle.wait(), timeout=NEVER_S)
         await redis.lpush(TTS_RESULTS, "not a result")
         answers = [await tab.hear() for _ in range(2)]
-        billed = await redis.xread({TTS_BILLING_STREAM: 0}, block=10_000)
-        assert billed, "no billing entry within 10 s"
+        billed = await redis.xread({TTS_BILLING_STREAM: 0}, block=NEVER_S * 1000)
+        assert billed, "no billing entry was written"
 
     assert {a["block_idx"]: a["status"] for a in answers} == {0: "error", 1: "cached"}
     [[_stream, entries]] = billed

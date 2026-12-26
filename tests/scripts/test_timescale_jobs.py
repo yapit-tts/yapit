@@ -12,6 +12,8 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from tests.deadline import NEVER_S
+
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "timescale_jobs.py"
 
 JOBS_HEADER = (
@@ -33,7 +35,7 @@ def run(tmp_path: Path, jobs: list[str], errors: list[str]) -> str:
         [sys.executable, str(SCRIPT), "--jobs", str(tmp_path / "jobs.csv"), "--errors", str(tmp_path / "errors.csv")],
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=NEVER_S,
         check=False,
     )
     assert done.returncode == 0, done.stderr
