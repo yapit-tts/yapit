@@ -11,11 +11,12 @@ from datetime import datetime
 import stripe
 from loguru import logger
 from redis.asyncio import Redis
-from sqlmodel import col, select, update
+from sqlmodel import col, select
 
+from yapit.gateway.allowance import settle
 from yapit.gateway.billing_ops import apply_plan_change
 from yapit.gateway.db import create_session
-from yapit.gateway.domain_models import Plan, SubscriptionStatus, UsagePeriod, UserSubscription
+from yapit.gateway.domain_models import Plan, SubscriptionStatus, UserSubscription
 from yapit.gateway.metrics import log_event
 
 
@@ -44,6 +45,7 @@ async def sync_subscription(
             if not subscription or subscription.status == SubscriptionStatus.canceled:
                 return False
             log.warning("Subscription gone from Stripe, marking canceled")
+            await settle(subscription, db)
             now = datetime.now(tz=dt.UTC)
             subscription.status = SubscriptionStatus.canceled
             subscription.canceled_at = now
@@ -63,6 +65,8 @@ async def sync_subscription(
         ).first()
         if not subscription:
             return False
+
+        await settle(subscription, db)
 
         # Snapshot all reconcilable fields before mutation — can't use
         # db.is_modified() because the select(Plan) query below triggers
@@ -108,16 +112,7 @@ async def sync_subscription(
             )
             plan = plan_result.first()
             if plan and plan.id and plan.id != subscription.plan_id:
-                apply_plan_change(subscription, plan, log)
-                # Update current usage period's plan_id to match
-                await db.exec(
-                    update(UsagePeriod)
-                    .where(
-                        col(UsagePeriod.user_id) == subscription.user_id,
-                        col(UsagePeriod.period_start) == subscription.current_period_start,
-                    )
-                    .values(plan_id=plan.id)
-                )
+                await apply_plan_change(subscription, plan, db, log)
 
         if subscription.status == SubscriptionStatus.active and not subscription.ever_paid:
             subscription.ever_paid = True

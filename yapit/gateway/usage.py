@@ -1,6 +1,5 @@
 """Subscription and usage tracking service."""
 
-import datetime as dt
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -12,11 +11,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select, update
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+from yapit.gateway import clock
+from yapit.gateway.allowance import ENTITLED_STATUSES, Allowance, read_allowance, settle
 from yapit.gateway.domain_models import (
     Document,
     Plan,
     PlanTier,
-    SubscriptionStatus,
     TTSModel,
     UsageLog,
     UsagePeriod,
@@ -27,9 +27,6 @@ from yapit.gateway.domain_models import (
 )
 from yapit.gateway.exceptions import UsageLimitExceededError
 from yapit.gateway.reservations import get_pending_reservations_total
-
-# past_due: user keeps access during Stripe's dunning window.
-ENTITLED_STATUSES = frozenset({SubscriptionStatus.active, SubscriptionStatus.trialing, SubscriptionStatus.past_due})
 
 # Default free plan for users without subscription
 FREE_PLAN = Plan(
@@ -45,22 +42,10 @@ FREE_PLAN = Plan(
     is_active=True,
 )
 
-# Rollover caps
-MAX_ROLLOVER_TOKENS = 10_000_000  # 10M tokens
-MAX_ROLLOVER_VOICE_CHARS = 1_000_000  # 1M characters
 
-
-async def get_user_subscription(user_id: str, db: AsyncSession, *, for_update: bool = False) -> UserSubscription | None:
-    """Get user's subscription with plan data.
-
-    Args:
-        for_update: If True, acquires row lock to prevent concurrent modifications.
-            Use when you need to read-then-write atomically (e.g., billing).
-    """
-    query = select(UserSubscription).where(UserSubscription.user_id == user_id)
-    if for_update:
-        query = query.with_for_update()
-    result = await db.exec(query)
+async def get_user_subscription(user_id: str, db: AsyncSession) -> UserSubscription | None:
+    """Get user's subscription with plan data."""
+    result = await db.exec(select(UserSubscription).where(UserSubscription.user_id == user_id))
     return result.first()
 
 
@@ -69,31 +54,6 @@ async def get_effective_plan(subscription: UserSubscription | None, db: AsyncSes
     if not subscription or subscription.status not in ENTITLED_STATUSES:
         return FREE_PLAN
     return subscription.plan
-
-
-async def get_or_create_usage_period(
-    user_id: str,
-    subscription: UserSubscription,
-    db: AsyncSession,
-) -> UsagePeriod:
-    """Get or create the current usage period using atomic upsert."""
-    period_start = subscription.current_period_start
-    period_end = subscription.current_period_end
-
-    # Atomic upsert prevents race condition on concurrent requests.
-    # Always includes plan_id so even the lazy-create path records which plan governs this period.
-    stmt = pg_insert(UsagePeriod).values(
-        user_id=user_id, period_start=period_start, period_end=period_end, plan_id=subscription.plan_id
-    )
-    stmt = stmt.on_conflict_do_nothing(index_elements=["user_id", "period_start"])
-    await db.exec(stmt)
-    await db.flush()
-
-    # Fetch the row (either just inserted or already existed)
-    result = await db.exec(
-        select(UsagePeriod).where(UsagePeriod.user_id == user_id, UsagePeriod.period_start == period_start)
-    )
-    return result.one()
 
 
 # The column holding a usage type, under one name on Plan (what it allows) and on UsagePeriod (what was used).
@@ -130,6 +90,7 @@ def _increment_usage(usage_period: UsagePeriod, usage_type: UsageType, amount: i
 
 def _get_total_available(
     subscription: UserSubscription | None,
+    allowance: Allowance | None,
     usage_type: UsageType,
     subscription_remaining: int,
 ) -> int:
@@ -141,7 +102,8 @@ def _get_total_available(
     extra = _EXTRA_BALANCES.get(usage_type)
     if not subscription or not extra:
         return subscription_remaining
-    return subscription_remaining + getattr(subscription, extra.rollover) + getattr(subscription, extra.purchased)
+    rollover = getattr(allowance.rollover if allowance else subscription, extra.rollover)
+    return subscription_remaining + rollover + getattr(subscription, extra.purchased)
 
 
 async def get_available_usage(
@@ -171,14 +133,11 @@ async def get_available_usage(
     if limit is None:
         return None, 0
 
-    # Get current usage (need subscription for usage period)
-    current = 0
-    if subscription and subscription.status in ENTITLED_STATUSES:
-        usage_period = await get_or_create_usage_period(user_id, subscription, db)
-        current = getattr(usage_period, _COLUMN[usage_type])
+    allowance = await read_allowance(subscription, db) if subscription else None
+    current = getattr(allowance.usage, _COLUMN[usage_type]) if allowance else 0
 
     subscription_remaining = max(0, limit - current)
-    total_available = _get_total_available(subscription, usage_type, subscription_remaining)
+    total_available = _get_total_available(subscription, allowance, usage_type, subscription_remaining)
 
     if redis is not None:
         pending = await get_pending_reservations_total(redis, user_id)
@@ -213,14 +172,13 @@ async def check_usage_limit(
 
 def _consume_from_tiers(
     subscription: UserSubscription,
-    usage_period: UsagePeriod,
+    usage_period: UsagePeriod | None,
     plan: Plan,
     usage_type: UsageType,
     amount: int,
 ) -> dict:
     """Consume usage from subscription → rollover → purchased. Returns breakdown."""
-    # Get current period usage and limit
-    current = getattr(usage_period, _COLUMN[usage_type])
+    current = getattr(usage_period, _COLUMN[usage_type]) if usage_period else 0
     limit = get_limit_for_usage_type(plan, usage_type) or 0
 
     subscription_remaining = max(0, limit - current)
@@ -231,7 +189,7 @@ def _consume_from_tiers(
     breakdown = {"from_subscription": from_subscription, "from_rollover": 0, "from_purchased": 0}
 
     # Increment period counter for subscription portion
-    if from_subscription > 0:
+    if usage_period and from_subscription > 0:
         _increment_usage(usage_period, usage_type, from_subscription)
 
     if remaining <= 0:
@@ -286,7 +244,7 @@ async def record_usage(
     """
     # Dedup gate: insert the audit log first, bail on conflict before any tier mutations
     log_id = uuid.uuid4()
-    now = datetime.now(tz=dt.UTC)
+    now = clock.now()
     log_details = details.copy() if details else {}
 
     insert_stmt = pg_insert(UsageLog).values(
@@ -307,16 +265,16 @@ async def record_usage(
         return False
 
     # Log inserted — safe to mutate tier balances
-    subscription = await get_user_subscription(user_id, db, for_update=True)
+    subscription = await get_user_subscription(user_id, db)
     breakdown = None
 
     if subscription:
+        usage_period = await settle(subscription, db)
         plan = await get_effective_plan(subscription, db)
-        usage_period = await get_or_create_usage_period(user_id, subscription, db)
 
         if usage_type in _EXTRA_BALANCES:
             breakdown = _consume_from_tiers(subscription, usage_period, plan, usage_type, amount)
-        else:
+        elif usage_period:
             _increment_usage(usage_period, usage_type, amount)
 
     if breakdown:
@@ -333,7 +291,7 @@ async def get_usage_summary(
     user_id: str,
     db: AsyncSession,
 ) -> dict:
-    """Get usage summary for current period."""
+    """Get usage summary for the current allowance month."""
     subscription = await get_user_subscription(user_id, db)
     plan = await get_effective_plan(subscription, db)
 
@@ -347,20 +305,20 @@ async def get_usage_summary(
         "purchased_voice_chars": 0,
     }
 
-    if subscription and subscription.status in ENTITLED_STATUSES:
-        usage_period = await get_or_create_usage_period(user_id, subscription, db)
+    allowance = await read_allowance(subscription, db) if subscription else None
+    if subscription and allowance:
         usage = {
-            "server_kokoro_characters": usage_period.server_kokoro_characters,
-            "premium_voice_characters": usage_period.premium_voice_characters,
-            "ocr_tokens": usage_period.ocr_tokens,
+            "server_kokoro_characters": allowance.usage.server_kokoro_characters,
+            "premium_voice_characters": allowance.usage.premium_voice_characters,
+            "ocr_tokens": allowance.usage.ocr_tokens,
         }
         period_info = {
-            "start": usage_period.period_start.isoformat(),
-            "end": usage_period.period_end.isoformat(),
+            "start": allowance.usage.period_start.isoformat(),
+            "end": allowance.ends.isoformat(),
         }
         extra_balances = {
-            "rollover_tokens": subscription.rollover_tokens,
-            "rollover_voice_chars": subscription.rollover_voice_chars,
+            "rollover_tokens": allowance.rollover.rollover_tokens,
+            "rollover_voice_chars": allowance.rollover.rollover_voice_chars,
             "purchased_tokens": subscription.purchased_tokens,
             "purchased_voice_chars": subscription.purchased_voice_chars,
         }
@@ -400,16 +358,15 @@ async def get_usage_breakdown(
     user_id: str,
     db: AsyncSession,
 ) -> dict:
-    """Get per-voice and per-document usage breakdown for the current billing period."""
+    """Get per-voice and per-document usage breakdown for the current allowance month."""
     subscription = await get_user_subscription(user_id, db)
-    if not subscription or subscription.status not in ENTITLED_STATUSES:
+    allowance = await read_allowance(subscription, db) if subscription else None
+    if not allowance:
         return {"premium_voice": [], "ocr": []}
 
-    period_start = subscription.current_period_start
-    period_end = subscription.current_period_end
-
-    premium_voice = await _voice_breakdown(user_id, period_start, period_end, db)
-    ocr = await _document_breakdown(user_id, period_start, period_end, db)
+    month_start, month_end = allowance.usage.period_start, allowance.ends
+    premium_voice = await _voice_breakdown(user_id, month_start, month_end, db)
+    ocr = await _document_breakdown(user_id, month_start, month_end, db)
 
     return {"premium_voice": premium_voice, "ocr": ocr}
 
