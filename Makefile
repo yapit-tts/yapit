@@ -93,6 +93,14 @@ test-local: test-unit test-frontend test-extraction test-integration-local
 test-unit:
 	uv run pytest tests --ignore=tests/integration -v -m "not gemini and not live"
 
+# Line and branch coverage of yapit in the unit tests, which fails under 100%.
+# TESTS="tests/a.py tests/b.py" runs those files alone, without the threshold.
+# Each of the JOBS processes starts its own Postgres and Redis containers.
+JOBS ?= 5
+coverage:
+	uv run pytest $(or $(TESTS),tests) --ignore=tests/integration -q -m "not gemini and not live" \
+		-n $(JOBS) --dist worksteal --cov --cov-report=term $(if $(TESTS),--cov-fail-under=0)
+
 test-frontend:
 	npm test --prefix frontend
 

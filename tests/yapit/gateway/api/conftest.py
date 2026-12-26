@@ -68,17 +68,13 @@ def redis_container():
         yield redis
 
 
-@pytest.fixture(scope="session")
-def _create_schema(postgres_container):
+@pytest_asyncio.fixture(scope="session")
+async def _create_schema(postgres_container):
     """Create DB schema once for the entire test session."""
     engine = create_async_engine(postgres_container.get_connection_url())
-
-    async def _setup():
-        async with engine.begin() as conn:
-            await conn.run_sync(SQLModel.metadata.create_all)
-        await engine.dispose()
-
-    asyncio.run(_setup())
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    await engine.dispose()
 
 
 @pytest.fixture(scope="session")
