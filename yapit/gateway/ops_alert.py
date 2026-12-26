@@ -24,3 +24,19 @@ async def send_ops_alert(redis: Redis, mailer: Mailer, to: str, key: str, subjec
         await mailer.send(Email(to=to, subject=subject, text=text, html=f"<p>{html.escape(text)}</p>"))
     except MailDeliveryError as e:
         logger.error(f"Ops alert {key!r} not delivered: {e}")
+
+
+async def alert_ai_out_of_credit(redis: Redis, mailer: Mailer, to: str, processor: str) -> None:
+    await send_ops_alert(
+        redis,
+        mailer,
+        to,
+        key="ai-out-of-credit",
+        subject=f"yapit: AI Transform is down, {processor} is out of credit",
+        text=(
+            f"The {processor} API answered HTTP 402: the account has no credit left. "
+            "Every AI Transform upload fails until it is topped up "
+            "(Gemini: https://aistudio.google.com/billing, Buy credits). "
+            "This alert repeats at most once an hour while uploads keep failing."
+        ),
+    )

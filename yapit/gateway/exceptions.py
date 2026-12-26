@@ -4,7 +4,7 @@ from typing import Any
 class APIError(Exception):
     """Base exception for all API errors."""
 
-    status_code: int = 500
+    status_code: int
 
     def __init__(self, message: str):
         super().__init__(message)

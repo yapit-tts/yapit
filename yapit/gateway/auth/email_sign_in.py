@@ -178,15 +178,14 @@ async def _complete(db: AsyncSession, challenge: EmailChallenge) -> UserAccount:
     now = datetime.now(tz=dt.UTC)
     challenge.consumed = now
     db.add(challenge)
-    match challenge.purpose:
-        case EmailChallengePurpose.sign_in:
-            account = await sign_in_by_email(db, challenge.email, now)
-        case EmailChallengePurpose.change_email:
-            assert challenge.user_id is not None
-            account = await db.get_one(UserAccount, challenge.user_id)
-            account.email = challenge.email
-            account.last_sign_in = now
-            db.add(account)
+    if challenge.purpose == EmailChallengePurpose.sign_in:
+        account = await sign_in_by_email(db, challenge.email, now)
+    else:
+        assert challenge.user_id is not None
+        account = await db.get_one(UserAccount, challenge.user_id)
+        account.email = challenge.email
+        account.last_sign_in = now
+        db.add(account)
     try:
         await db.commit()
     except IntegrityError:

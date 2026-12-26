@@ -114,7 +114,6 @@ class SqliteCache(Cache):
         self._writer: aiosqlite.Connection | None = None
         self._lru_pending: set[str] = set()
         self._lru_task: asyncio.Task | None = None
-        self._closed = False
 
         self._init_schema()
 
@@ -195,15 +194,13 @@ class SqliteCache(Cache):
         )
         if commit:
             await db.commit()
-            if self._max_size_bytes:
-                await self._enforce_max_size()
+            await self._enforce_max_size()
         return key
 
     async def commit(self) -> None:
         db = await self._get_writer()
         await db.commit()
-        if self._max_size_bytes:
-            await self._enforce_max_size()
+        await self._enforce_max_size()
 
     async def exists(self, key: str) -> bool:
         db = await self._get_reader()
@@ -361,7 +358,6 @@ class SqliteCache(Cache):
         return cursor.rowcount
 
     async def close(self) -> None:
-        self._closed = True
         if self._lru_task and not self._lru_task.done():
             self._lru_task.cancel()
             try:
