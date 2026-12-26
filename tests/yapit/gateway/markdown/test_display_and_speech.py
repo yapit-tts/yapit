@@ -214,6 +214,28 @@ def test_each_paragraph_and_list_in_a_list_item_is_said_in_order():
     assert spoken("- $x$\n  - a\n\n    b\n  - c") == ["a b c"]
 
 
+@pytest.mark.parametrize(
+    ("paragraphs", "shown"),
+    [
+        (["$x$", "Said."], [("$x$", "Said.", "")]),
+        (["Said.", "$x$"], [("", "Said.", "$x$")]),
+        (["One.", "$x$", "$y$", "Two.", "$z$"], [("", "One.", ""), ("$x$ $y$", "Two.", "$z$")]),
+        (["$x$", "Some words. More words.", "$y$"], [("$x$", "Some words.", ""), ("", "More words.", "$y$")]),
+    ],
+)
+def test_a_silent_paragraph_beside_a_list_stays_with_its_spoken_neighbour(paragraphs, shown):
+    md = "- " + "\n\n  ".join(paragraphs) + "\n  - inner"
+    [block] = transform(md, max_block_chars=12, min_chunk_size=2).blocks
+
+    def text(nodes) -> str:
+        return " ".join("".join(f"${n.content}$" if n.type == "math_inline" else n.content for n in nodes).split())
+
+    *chunks, inner = block.items[0].audio_chunks
+    assert [(text(c.silent_before), text(c.ast), text(c.silent_after)) for c in chunks] == shown
+    assert [c.text for c in chunks] == [said for _, said, _ in shown]
+    assert (inner.text, inner.silent_before, inner.silent_after) == ("inner", [], [])
+
+
 def test_a_heading_without_text_says_nothing():
     [heading] = transform("#").blocks
     assert (heading.type, heading.audio_chunks) == ("heading", [])

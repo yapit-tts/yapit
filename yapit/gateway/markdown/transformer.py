@@ -1183,10 +1183,11 @@ class DocumentTransformer:
 
                     processor = InlineProcessor()
                     tts = processor.process(children)
-                    segments.append((False, tts, transform_inline_to_ast(children)))
+                    ast = transform_inline_to_ast(children)
+                    segments.append((False, tts, ast))
                     if item_ast:
                         item_ast.append(TextContent(content=" "))
-                    item_ast.extend(transform_inline_to_ast(children))
+                    item_ast.extend(ast)
 
                 elif child.type in ("bullet_list", "ordered_list"):
                     has_nested = True
@@ -1208,12 +1209,23 @@ class DocumentTransformer:
                 # Has nested lists: split each segment independently so chunk
                 # boundaries align with the paragraph→nested-list visual boundary.
                 # Prevents the "highlight 1 behind" bug where a chunk straddles both.
+                # A silent paragraph goes with the spoken one after it, or the last one before it.
                 audio_chunks = []
-                for _, seg_tts, seg_ast in segments:
+                silent: list[InlineContent] = []
+                last_spoken: AudioChunk | None = None
+                for is_list, seg_tts, seg_ast in segments:
                     if seg_tts.strip():
                         seg_chunks = split_with_spans(seg_tts, seg_ast, self.splitter, self._audio_idx_counter)
                         self._audio_idx_counter += len(seg_chunks)
                         audio_chunks.extend(seg_chunks)
+                        if not is_list:
+                            seg_chunks[0].silent_before = silent
+                            silent = []
+                            last_spoken = seg_chunks[-1]
+                    elif not is_list:
+                        silent += [TextContent(content=" "), *seg_ast, TextContent(content=" ")]
+                if last_spoken:
+                    last_spoken.silent_after = silent
 
             items.append(
                 ListItem(
