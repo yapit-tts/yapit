@@ -13,6 +13,7 @@ from yapit.gateway.document.types import ExtractedPage, PageResult, ProcessorCon
 from yapit.gateway.domain_models import UsageLog
 from yapit.gateway.reservations import get_reservation
 
+from .conftest import DEFAULT_TEST_USER
 from .test_documents import poll_for_document
 
 AI_CONFIG = ProcessorConfig(
@@ -75,8 +76,8 @@ def as_subscribed_user(app, subscribed_user):
     app.dependency_overrides[authenticate] = lambda: user
     app.dependency_overrides[authenticate_optional] = lambda: user
     yield user
-    del app.dependency_overrides[authenticate]
-    del app.dependency_overrides[authenticate_optional]
+    app.dependency_overrides[authenticate] = lambda: DEFAULT_TEST_USER
+    app.dependency_overrides[authenticate_optional] = lambda: DEFAULT_TEST_USER
 
 
 def _pdf(pages: int) -> bytes:

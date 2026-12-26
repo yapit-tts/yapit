@@ -9,6 +9,7 @@ import psycopg
 import pytest
 import sqlalchemy as sa
 from alembic import command, config
+from loguru import logger
 from testcontainers.postgres import PostgresContainer
 
 from yapit.gateway.db import ALEMBIC_INI
@@ -288,6 +289,27 @@ def test_drop_of_stack_auth_runs_again_on_a_database_it_already_cleared(yapit_sc
     assert schema_objects(database) == yapit_schema
 
 
+@pytest.mark.parametrize("skipped", ["no email", "duplicate", "none"])
+def test_the_copy_names_the_users_it_skipped(database, skipped):
+    with psycopg.connect(database, autocommit=True) as conn:
+        conn.execute(STACK_AUTH_SCHEMA)
+        add_user(conn, ACTIVE_TWIN, email="twin@example.com", last_active="2026-09-01")
+        if skipped == "no email":
+            add_user(conn, NO_EMAIL_USER)
+        if skipped == "duplicate":
+            add_user(conn, STALE_TWIN, email="twin@example.com", last_active="2026-01-01")
+    warnings: list[str] = []
+    sink = logger.add(lambda message: warnings.append(message.record["message"]), level="WARNING")
+    try:
+        upgrade_to_head()
+    finally:
+        logger.remove(sink)
+
+    named = {"no email": [NO_EMAIL_USER], "duplicate": [STALE_TWIN], "none": []}[skipped]
+    assert len(warnings) == len(named)
+    assert all(user_id in warning for user_id, warning in zip(named, warnings))
+
+
 def test_revision_without_stack_auth_tables_only_creates_the_auth_tables(database):
     upgrade_to_head()
 
@@ -329,6 +351,15 @@ def test_real_users_on_a_schema_the_copy_cannot_read_stop_the_upgrade_before_sta
 
     with psycopg.connect(database) as conn:
         assert conn.execute('SELECT count(*) FROM "ProjectUser"').fetchone() == (1,)
+
+
+def test_a_migrated_database_has_the_schema_the_models_describe_beside_tables_of_others(database):
+    upgrade_to_head()
+    with psycopg.connect(database, autocommit=True) as conn:
+        conn.execute("CREATE TABLE of_another_app (id integer PRIMARY KEY, name text UNIQUE)")
+        conn.execute("CREATE INDEX of_another_app_name ON of_another_app (name)")
+
+    command.check(alembic_config())
 
 
 def test_migrations_leave_uvicorn_able_to_log_a_failed_startup(database):

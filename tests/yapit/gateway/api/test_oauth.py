@@ -419,3 +419,31 @@ async def test_provider_without_a_client_id_is_hidden_and_refused(browser, app, 
 
     assert session_state["providers"] == ["google"]
     assert response.status_code == 404
+
+
+async def test_link_mode_refuses_wrong_credentials_like_none(browser, provider):
+    response = await browser.get(
+        "/v1/auth/oauth/github/start", params={"mode": "link"}, headers={"Authorization": "Bearer wrong"}
+    )
+
+    assert response.headers["location"] == f"{APP_URL}/auth/sign-in?error=not_signed_in"
+
+
+async def test_callback_without_a_state_is_refused(browser, provider):
+    assert await callback(browser, "github", {"code": "a-code"}) == "/auth/sign-in?error=state"
+
+
+async def test_callback_without_a_code_is_refused(browser, provider):
+    started = await start(browser, "github")
+    query = provider.authorize(started.headers["location"])
+    del query["code"]
+
+    assert await callback(browser, "github", query) == "/auth/sign-in?error=provider"
+
+
+async def test_the_gateway_brings_its_own_client_to_the_providers(browser, app, provider):
+    stub = app.dependency_overrides.pop(provider_http)
+    try:
+        assert await callback(browser, "github", {"state": "of-no-flow"}) == "/auth/sign-in?error=state"
+    finally:
+        app.dependency_overrides[provider_http] = stub

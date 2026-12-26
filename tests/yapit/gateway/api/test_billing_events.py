@@ -377,3 +377,13 @@ async def test_the_account_goes_even_when_stripe_no_longer_has_the_subscription(
     assert response.status_code == 204
     session.expunge_all()
     assert await session.get(UserSubscription, "test-user-123") is None
+
+
+async def test_a_status_yapit_does_not_know_is_left_for_stripe_to_send_again(client, session, subscriber, stripe_api):
+    paused = subscription("sub_1", price="price_basic_m", start=THIS_CYCLE, end=NEXT_CYCLE) | {"status": "paused"}
+    stripe_api.subscriptions["sub_1"] = paused
+
+    response = await deliver(client, "customer.subscription.updated", paused)
+
+    assert response.status_code == 500
+    assert (await my_subscription(client))["subscription"]["status"] == "active"

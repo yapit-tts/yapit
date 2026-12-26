@@ -1,5 +1,6 @@
 import asyncio
 import datetime as dt
+import json
 import re
 import shutil
 from contextlib import asynccontextmanager, contextmanager
@@ -111,6 +112,7 @@ def _test_settings(postgres_container, redis_container, tmp_path_factory):
         google_api_key=None,
         openai_tts_base_url=None,
         log_dir=str(scratch / "logs"),
+        sqlalchemy_echo=False,
         db_drop_and_recreate=False,
         db_seed=False,
     )
@@ -300,6 +302,19 @@ def settings_changed(app, **changes):
         yield changed
     finally:
         app.dependency_overrides[get_settings] = original
+
+
+def put_in_environment(settings: Settings, monkeypatch, directory: Path) -> None:
+    """Leave a process started in `directory` to read exactly these settings from its environment."""
+    monkeypatch.chdir(directory)  # Settings also reads the .env of the directory it runs in
+    values = settings.model_dump(mode="json")
+    for name in [name for name, value in values.items() if isinstance(value, dict)]:
+        values |= {f"{name}__{key}": value for key, value in values.pop(name).items()}
+    for name, value in values.items():
+        if value is None:
+            monkeypatch.delenv(name.upper(), raising=False)
+        else:
+            monkeypatch.setenv(name.upper(), value if isinstance(value, str) else json.dumps(value))
 
 
 def mailed_link(app) -> str:
