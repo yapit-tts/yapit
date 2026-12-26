@@ -26,8 +26,11 @@ See [[security-audits]] for the consolidated findings, fix verification, and acc
 
 - **Pandoc converts a book with `--sandbox`** and gets it on stdin, so nothing a book names is opened or fetched: no file of the gateway's, no address. It writes no files either.
 - **The gateway takes a book's images itself**, from the uploaded ZIP held in memory. An image reference is looked up among the ZIP's entry names, never on disk, and a symbolic link in the ZIP is not followed. A `data:` image is decoded from the text. An image reference to anything else becomes the image's alt text, so it reaches neither the gateway nor a reader's browser.
-- **Size limits**: the ZIP's entry count and declared uncompressed size are checked before pandoc runs, and each pandoc run has a timeout.
-- `tests/yapit/gateway/document/test_epub_processor.py` holds the first two with the pandoc on `PATH`; the tests are skipped where there is none.
+- **Size limits** (the constants at the top of `processors/epub.py`), checked at upload and again before conversion:
+  - The ZIP's entry count, and the sum of the sizes its entries declare.
+  - What each entry holds: the gateway unpacks it piece by piece, keeping nothing, and refuses the book at the first entry that holds more than it declares. Pandoc trusts no declared size and Python's `zipfile` unpacks past it, so the sum alone bounds neither. It also refuses any compression method but the two EPUB allows (stored, deflate), because `zipfile` cannot unpack the others piece by piece.
+- **Each pandoc run has a timeout and a memory limit** (`ulimit -d`). A book that needs more fails alone, and the gateway carries on. The limit is per run, so books converting at the same time each get their own.
+- `tests/yapit/gateway/document/test_epub_processor.py` holds these, apart from the entry count and the timeout. The tests that need pandoc use the one on `PATH` and are skipped where there is none.
 
 ## Frontend Security
 

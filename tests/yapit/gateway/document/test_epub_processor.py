@@ -4,12 +4,18 @@ import base64
 import io
 import shutil
 import threading
+import tracemalloc
 import zipfile
+import zlib
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 
+from yapit.gateway.api.v1.documents import _extract_document_info
+from yapit.gateway.document.processors import epub
 from yapit.gateway.document.processors.epub import _clean_pandoc_output, extract, extract_document_info
 from yapit.gateway.storage import LocalImageStorage
 
@@ -405,3 +411,67 @@ class TestExtract:
             zf.writestr("a.txt", "text")
         with pytest.raises(RuntimeError, match="EPUB extraction failed"):
             _ = [r async for r in extract(buf.getvalue())]
+
+
+def lying_epub(liar: str) -> bytes:
+    """A readable book, but 64 MB more is packed into the entry `liar` than its size and checksum declare."""
+    book = make_epub('<p><img src="a.png" alt="Alt"/></p>', files={"OEBPS/a.png": b"the image"})
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(book)) as honest, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name in honest.namelist():
+            data = honest.read(name)
+            zf.writestr(name, data + b" " * (64 * 2**20 if name == liar else 0))
+            zf.getinfo(name).file_size, zf.getinfo(name).CRC = len(data), zlib.crc32(data)
+    return buf.getvalue()
+
+
+@contextmanager
+def little_memory():
+    """Fails when Python takes 8 MB or more inside it."""
+    tracemalloc.start()
+    try:
+        yield
+        _now, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 8 * 2**20
+
+
+class TestSizeLimits:
+    @pytest.mark.parametrize("liar", ["META-INF/container.xml", "OEBPS/content.opf", "OEBPS/ch.xhtml", "OEBPS/a.png"])
+    @pytest.mark.asyncio
+    async def test_entry_holding_more_than_it_declares_is_refused_unread(self, liar):
+        content = lying_epub(liar)
+        with little_memory(), pytest.raises(ValueError, match=f"{liar}.*holds more data than it declares"):
+            _ = [r async for r in extract(content)]
+
+    def test_upload_refuses_an_entry_holding_more_than_it_declares_unread(self):
+        content = lying_epub("OEBPS/content.opf")
+        with little_memory(), pytest.raises(HTTPException, match="holds more data than it declares") as refusal:
+            _extract_document_info(content, "application/epub+zip")
+        assert refusal.value.status_code == 422
+
+    @pytest.mark.asyncio
+    async def test_compression_epub_does_not_allow_is_refused_unread(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_BZIP2) as zf:
+            zf.writestr("OEBPS/ch.xhtml", b"a" * (64 * 2**20))
+        with little_memory(), pytest.raises(ValueError, match="compressed in a way EPUB does not allow"):
+            _ = [r async for r in extract(buf.getvalue())]
+
+    @pytest.mark.asyncio
+    async def test_book_declaring_too_much_is_refused(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("OEBPS/ch.xhtml", b"text")
+            zf.getinfo("OEBPS/ch.xhtml").file_size = 201 * 2**20
+        with pytest.raises(ValueError, match="too large when uncompressed"):
+            _ = [r async for r in extract(buf.getvalue())]
+
+    @needs_pandoc
+    @pytest.mark.asyncio
+    async def test_book_pandoc_cannot_convert_within_its_memory_fails_alone(self, monkeypatch):
+        content = make_epub("<p>word</p>" * 100_000)
+        monkeypatch.setattr(epub, "PANDOC_MEMORY_LIMIT", 64 * 2**20)
+        with pytest.raises(RuntimeError, match="out of memory|Cannot allocate memory"):
+            _ = [r async for r in extract(content)]

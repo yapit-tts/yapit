@@ -237,7 +237,7 @@ async def record_usage(
 
     When event_id is provided, deduplicates via UNIQUE constraint on UsageLog.event_id.
     Returns False if the event was already processed (duplicate). OCR callers pass
-    event_id=None (no dedup needed — synchronous, no redelivery risk).
+    event_id=None: a page extracted at once is billed once, and a batch's bills are stored with its document.
 
     When commit=False, the caller manages the transaction (e.g., billing consumer
     batching multiple record_usage calls per user in one transaction).

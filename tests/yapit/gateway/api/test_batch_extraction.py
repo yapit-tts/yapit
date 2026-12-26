@@ -19,7 +19,7 @@ from yapit.gateway.document import batch_poller
 from yapit.gateway.document.batch_poller import BatchPoller
 from yapit.gateway.document.processors.gemini import GeminiExtractor, create_gemini_config
 from yapit.gateway.document.types import ExtractedPage
-from yapit.gateway.domain_models import SubscriptionStatus, UsageLog, UserSubscription
+from yapit.gateway.domain_models import Document, SubscriptionStatus, UsageLog, UserSubscription
 from yapit.gateway.reservations import get_reservation
 
 from ..yolo_stand_in import figure, yolo_worker
@@ -118,7 +118,7 @@ async def submit(client, app, prepared=None, figures=(), **request) -> dict:
     async with yolo_worker(app.state.redis_client, figures):
         response = await client.post("/v1/documents/document", json=body)
         assert response.status_code == 202, response.text
-        await asyncio.gather(*documents._background_tasks)
+        await asyncio.gather(*documents._extractions)
     return response.json()
 
 
@@ -159,6 +159,16 @@ async def test_a_batch_becomes_a_document_once_gemini_is_done(client, app, sessi
     [billed] = (await session.exec(select(UsageLog).where(UsageLog.user_id == as_subscribed_user.id))).all()
     # Gemini's output costs six times its input
     assert (billed.amount, billed.details["page_idx"]) == (1000 + 6 * (200 + 50), 1)
+
+
+async def test_a_batch_of_an_image_is_refused(client, as_subscribed_user, gemini):
+    upload = await client.post("/v1/documents/prepare/upload", files={"file": ("cat.png", b"a picture", "image/png")})
+    assert upload.status_code == 200, upload.text
+
+    body = {"hash": upload.json()["hash"], "ai_transform": True, "batch_mode": True}
+    response = await client.post("/v1/documents/document", json=body)
+
+    assert (response.status_code, response.json()["detail"]) == (422, "Batch mode takes PDFs only")
 
 
 async def test_figures_found_on_a_page_are_asked_for_and_put_in_its_text(
@@ -431,6 +441,148 @@ async def test_submitting_a_file_again_replaces_the_readers_batch_from_an_older_
     assert billed.details["batch_job"] == "batches/2"
 
 
+async def test_two_gateways_that_see_one_batch_end_make_one_document_and_one_bill(
+    client, app, session, as_subscribed_user, gemini, poller
+):
+    submitted = await submit(client, app)
+    answer = gemini.aio.batches.get
+    both_asked = asyncio.Barrier(2)
+
+    async def answered_together(name):
+        await both_asked.wait()
+        return await answer(name)
+
+    gemini.aio.batches.get = answered_together
+    gemini.finish(*(page(idx, usage=TOKENS) for idx in range(3)))
+    await asyncio.wait_for(asyncio.gather(poller.poll(), poller.poll()), 5)
+
+    [document] = (await session.exec(select(Document))).all()
+    billed = (await session.exec(select(UsageLog))).all()
+    assert sorted(b.details["page_idx"] for b in billed) == [0, 1, 2]
+    done = await status(client, submitted)
+    assert (done["status"], done["document_id"]) == ("SUCCEEDED", str(document.id))
+    assert await get_reservation(app.state.redis_client, as_subscribed_user.id, submitted["content_hash"]) is None
+
+
+async def test_a_batch_stays_done_when_another_gateway_was_told_it_still_runs(
+    client, app, as_subscribed_user, gemini, poller
+):
+    submitted = await submit(client, app)
+    answer = gemini.aio.batches.get
+    asked, ended = asyncio.Event(), asyncio.Event()
+
+    async def runs_still(name):
+        gemini.aio.batches.get = answer
+        gemini.state = "JOB_STATE_RUNNING"
+        running = await answer(name)
+        asked.set()
+        await ended.wait()
+        return running
+
+    gemini.aio.batches.get = runs_still
+    late = asyncio.create_task(poller.poll())
+    await asyncio.wait_for(asked.wait(), 5)
+    gemini.finish(page(0))
+    await poller.poll()
+    done = await status(client, submitted)
+    ended.set()
+    await late
+
+    assert done["status"] == "SUCCEEDED"
+    assert await status(client, submitted) == done
+
+
+@pytest.mark.parametrize("failure", ["first", "last"])
+async def test_a_batch_one_gateway_made_a_document_of_is_done_though_another_could_not_read_it(
+    client, app, session, as_subscribed_user, gemini, poller, failure
+):
+    submitted = await submit(client, app)
+    gemini.finish(page(0, usage=TOKENS))
+    answer, download = gemini.aio.batches.get, gemini.aio.files.download
+    both_asked = asyncio.Barrier(2)
+
+    async def answered_together(name):
+        await both_asked.wait()
+        return await answer(name)
+
+    async def read_in_turn(file):
+        reader = asyncio.current_task()
+        await turn[reader].wait()
+        if reader is fails:
+            raise ConnectionError("no route")
+        return await download(file)
+
+    gemini.aio.batches.get, gemini.aio.files.download = answered_together, read_in_turn
+    reads, fails = asyncio.create_task(poller.poll()), asyncio.create_task(poller.poll())
+    turn = {reads: asyncio.Event(), fails: asyncio.Event()}
+    for gateway in (fails, reads) if failure == "first" else (reads, fails):
+        turn[gateway].set()
+        await asyncio.wait_for(gateway, 5)
+
+    [document] = (await session.exec(select(Document))).all()
+    done = await status(client, submitted)
+    assert (done["status"], done["error"], done["document_id"]) == ("SUCCEEDED", None, str(document.id))
+
+
+@pytest.mark.parametrize("stopped", ["reading the results", "with the document stored"])
+async def test_a_batch_whose_gateway_stopped_while_ending_it_is_ended_by_the_next(
+    client, app, session, as_subscribed_user, gemini, poller, monkeypatch, stopped
+):
+    submitted = await submit(client, app)
+    gemini.finish(page(0, usage=TOKENS))
+    reached = asyncio.Event()
+
+    async def never_returns(*args, **kwargs):
+        reached.set()
+        await asyncio.Event().wait()
+
+    with monkeypatch.context() as stuck:
+        if stopped == "reading the results":
+            stuck.setattr(gemini.aio.files, "download", never_returns)
+        else:
+            stuck.setattr(app.state.redis_client, "transaction", never_returns)
+        await poller.start()
+        await asyncio.wait_for(reached.wait(), 5)
+        await poller.stop()
+    assert (await status(client, submitted))["status"] == "PENDING"
+
+    await poller.poll()
+
+    [document] = (await session.exec(select(Document))).all()
+    done = await status(client, submitted)
+    assert (done["status"], done["document_id"]) == ("SUCCEEDED", str(document.id))
+    assert len((await session.exec(select(UsageLog))).all()) == 1
+
+
+async def test_a_gateway_that_gives_up_preparing_leaves_the_batch_submitted_again_alone(
+    client, app, as_subscribed_user, gemini, poller
+):
+    upload = gemini.aio.files.upload
+    uploading = asyncio.Event()
+
+    async def stuck(file, config):
+        uploading.set()
+        await asyncio.Event().wait()
+
+    gemini.aio.files.upload = stuck
+    prepared = await _upload(client, 3)
+    first = asyncio.create_task(submit(client, app, prepared))
+    await asyncio.wait_for(uploading.wait(), 5)
+    [given_up] = documents._extractions
+    documents._extractions.discard(given_up)  # it is another gateway's
+
+    gemini.aio.files.upload = upload
+    submitted = await submit(client, app, prepared)
+    given_up.cancel()
+    await asyncio.gather(given_up, first, return_exceptions=True)
+
+    assert (await status(client, submitted))["status"] == "PENDING"
+    assert await get_reservation(app.state.redis_client, as_subscribed_user.id, submitted["content_hash"]) is not None
+    gemini.finish(page(0))
+    await poller.poll()
+    assert (await status(client, submitted))["status"] == "SUCCEEDED"
+
+
 async def test_a_batch_gemini_could_not_be_asked_about_is_asked_about_again(
     client, app, as_subscribed_user, gemini, poller
 ):
@@ -467,9 +619,13 @@ async def test_a_document_submitted_again_in_vain_is_asked_about_no_more(
 ):
     prepared = await _upload(client, 3)
     await submit(client, app, prepared)
-    gemini.refusal = RuntimeError("no route")
-    submitted = await submit(client, app, prepared)
 
+    async def refuse(file, config):
+        await poller.poll()
+        raise RuntimeError("no route")
+
+    gemini.aio.files.upload = refuse
+    submitted = await submit(client, app, prepared)
     await poller.poll()
 
     assert gemini.polls == 0

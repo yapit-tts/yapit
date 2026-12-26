@@ -41,11 +41,15 @@ This allows showing page count, title, cached AI pages before committing. Text/m
 
 Document creation returns **202 Accepted**. Extraction runs in a background task keyed by `extraction_id`, result delivered via polling. The status poll (`POST /v1/documents/extraction/status`) sends `extraction_id` alone: on accepting the extraction the gateway keeps what the poll needs (content hash, requested pages, AI or not, prompt hash) under that id, and an id it doesn't know is a 404. The frontend stops polling on a 4xx other than 408 or 429 and shows the error; anything else is retried. Cancellable via `POST /v1/documents/extraction/cancel`.
 
+The background task lives in one gateway process alone, as does a batch's preparation until Gemini has the batch. A stopping gateway waits up to `EXTRACTION_DEADLINE_S` for both. What is not done by then ends with a message to the reader and gives its reservation back. An extraction also bills the pages it finished; those are cached, so trying again extracts and bills only the rest.
+
 ### Batch Mode
 
 `yapit/gateway/document/batch.py` + `yapit/gateway/document/batch_poller.py`
 
-For large documents (auto-toggled at >100 pages), extraction uses the Gemini Batch API: JSONL upload → background poller → document creation on completion. Frontend shows `/batch/:contentHash` status page. A batch is stored by reader and file, so readers submitting the same file each have their own batch, status and bill. Batch is a per-processor capability (`ProcessorConfig.supports_batch`) — currently only Gemini supports it. It takes PDFs alone: `FormatInfo.batch` is false for every other format, and for PDFs too when the configured extractor doesn't support batch, and the frontend then hides the batch toggle.
+For large documents (auto-toggled at >100 pages), extraction uses the Gemini Batch API: JSONL upload → background poller → document creation on completion. Frontend shows `/batch/:contentHash` status page. A batch is stored by reader and file, so readers submitting the same file each have their own batch, status and bill. Batch is a per-processor capability (`ProcessorConfig.supports_batch`) — currently only Gemini supports it. It takes PDFs alone: `FormatInfo.batch` is false for every other format, and for PDFs too when the configured extractor doesn't support batch, and the frontend then hides the batch toggle. A batch asked for any other format answers 422.
+
+During a deploy two gateways poll the same batches. A batch's document id is derived from its Gemini name, and the document is stored in one transaction with its bill, so whichever gateway comes second stores and bills nothing. A poll that is cut off is done again by the next one.
 
 ### arXiv URLs
 
@@ -209,7 +213,7 @@ Returns a `SyntaxTreeNode` AST.
 Each block gets:
 - `id` — Unique block ID (`b0`, `b1`, ...)
 - `ast` — `InlineContent[]` — the full block's inline AST
-- `audio_chunks` — `AudioChunk(text, audio_block_idx, ast)` — each chunk carries its own sliced AST
+- `audio_chunks` — `AudioChunk`s, each with its own sliced AST and the silent paragraphs beside it (Nested Lists, below)
 
 ### Inline Content Types
 
@@ -237,7 +241,7 @@ The `InlineContent` union represents all inline AST node types:
 
 ### Nested Lists
 
-List items with nested sublists store both paragraph text and a `ListContent` node in their `item_ast`. Paragraph and nested list content are split as **independent segments** — each segment gets its own `split_with_spans` call — so chunk boundaries align with the visual boundary between inline text and the nested `<ul>`/`<ol>`.
+List items with nested sublists store both paragraph text and a `ListContent` node in their `item_ast`. Paragraph and nested list content are split as **independent segments** — each segment gets its own `split_with_spans` call — so chunk boundaries align with the visual boundary between inline text and the nested `<ul>`/`<ol>`. A silent paragraph (an equation alone) is kept on the chunk of its spoken neighbour, in `silent_before` or `silent_after`, which the page draws outside the highlighted span.
 
 **Limitation:** Nested lists highlight as a unit during playback. The text splitter works on flat text and doesn't know nested list item boundaries, so per-item highlighting within a nested list isn't supported. This would require a structure-aware splitter — not worth the complexity for a rare content pattern.
 
