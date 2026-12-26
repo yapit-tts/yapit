@@ -176,6 +176,9 @@ const SubscriptionPage = () => {
   const isCanceling = subscription?.subscription?.is_canceling && !isCanceled;
   const cancelAt = subscription?.subscription?.cancel_at;
   const schedulePending = subscription?.schedule_pending && !isCanceling && !isCanceled;
+  const accessEnds = (isCanceling && cancelAt) || subscription?.subscription?.current_period_end;
+  const monthEnds = subscription?.period && new Date(subscription.period.end);
+  const freshQuotaOn = monthEnds && accessEnds && monthEnds < new Date(accessEnds) ? monthEnds : undefined;
 
   if (isLoading) {
     return (
@@ -250,6 +253,7 @@ const SubscriptionPage = () => {
                 usage={subscription.usage}
                 limits={subscription.limits}
                 extraBalances={subscription.extra_balances}
+                freshQuotaOn={freshQuotaOn}
                 formatNumber={formatNumber}
               />
             </CardContent>
