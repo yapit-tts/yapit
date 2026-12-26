@@ -13,6 +13,7 @@ import asyncio
 import json
 import time
 import uuid
+from collections.abc import Awaitable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal
@@ -213,7 +214,7 @@ async def run_audio_job_feeder(redis: Redis, cache: Cache, settings: Settings) -
     while True:
         try:
             for user_id in await _collect_wakes(redis):
-                await _feed_job_logged(redis, cache, settings, user_id)
+                await _logged(user_id, feed_job(redis, cache, settings, user_id))
             if time.monotonic() - last_reconcile >= RECONCILE_INTERVAL_S:
                 await _reconcile(redis, cache, settings)
                 last_reconcile = time.monotonic()
@@ -237,10 +238,10 @@ async def feed_job(redis: Redis, cache: Cache, settings: Settings, user_id: str)
         await publish_job_state(redis, cache, user_id, job.spec.document_id)
 
 
-async def _feed_job_logged(redis: Redis, cache: Cache, settings: Settings, user_id: str) -> None:
+async def _logged(user_id: str, work: Awaitable[None]) -> None:
     """One job's failure is the next reconcile's to retry, not every other job's to wait on."""
     try:
-        await feed_job(redis, cache, settings, user_id)
+        await work
     except Exception as e:
         logger.bind(user_id=user_id).exception(f"Audio job top-up failed: {e}")
         await log_error(f"Audio job top-up failed: {e}", user_id=user_id)
@@ -343,18 +344,21 @@ async def _collect_wakes(redis: Redis) -> set[str]:
 
 
 async def _reconcile(redis: Redis, cache: Cache, settings: Settings) -> None:
-    """Settle what no wake reported, then top up every running job.
+    """Settle what no wake reported, then top up every running job."""
+    for raw_user in await redis.smembers(AUDIO_JOBS_RUNNING):
+        user_id = raw_user.decode()
+        await _logged(user_id, _reconcile_job(redis, cache, settings, user_id))
 
-    An awaited variant that is cached is forgotten. One whose job still waits in the queue gets its
+
+async def _reconcile_job(redis: Redis, cache: Cache, settings: Settings, user_id: str) -> None:
+    """Settle the variants the job awaits, then top it up.
+
+    One that is cached is forgotten. One whose job still waits in the queue gets its
     in-flight marker renewed, so a slow queue never outlives it. One with neither a queued job nor a
     marker was lost (with the gateway, or a worker), and goes back to the job to be queued again.
     """
-    for raw_user in await redis.smembers(AUDIO_JOBS_RUNNING):
-        user_id = raw_user.decode()
-        job = await load_job(redis, user_id)
-        if job is None:
-            await _feed_job_logged(redis, cache, settings, user_id)
-            continue
+    job = await load_job(redis, user_id)
+    if job is not None:
         awaited_key = AUDIO_JOB_AWAITED.format(job_id=job.id)
         awaited = {raw_hash.decode(): entry for raw_hash, entry in (await redis.hgetall(awaited_key)).items()}
         prepared = await prepared_mask(redis, cache, list(awaited))
@@ -370,7 +374,7 @@ async def _reconcile(redis: Redis, cache: Cache, settings: Settings) -> None:
             elif not await redis.exists(inflight_key):
                 await redis.hdel(awaited_key, variant_hash)
                 await redis.rpush(AUDIO_JOB_LOST.format(job_id=job.id), position)
-        await _feed_job_logged(redis, cache, settings, user_id)
+    await feed_job(redis, cache, settings, user_id)
 
 
 def _waiter(user_id: str, job_id: str) -> str:

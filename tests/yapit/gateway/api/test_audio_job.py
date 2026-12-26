@@ -719,10 +719,27 @@ async def test_one_readers_broken_job_does_not_hold_up_anothers(client, kokoro, 
 
     with feeding(app, settings):
         broken = await asyncio.wait_for(written.get(), timeout=10)
-        await start(client, document_id, 0, 0)
-        assert (await pull_next(app)).block_idx == 0
+        for _ in range(2):
+            await start(client, document_id, 0, 0)
+            assert (await pull_next(app)).block_idx == 0
+            await client.delete(f"/v1/documents/{document_id}/audio-job")
+            await redis.delete(*await redis.keys(TTS_INFLIGHT.format(hash="*")))
 
     assert (broken["event_type"], broken["data"]["user_id"]) == ("error", "someone")
+
+
+async def test_a_broken_job_does_not_keep_the_reconcile_from_the_others(client, kokoro, app, pipeline):
+    redis = app.state.redis_client
+    document_id = await create_document(client, 1)
+    await start(client, document_id, 0, 0)
+    await redis.delete(AUDIO_JOB_WAKE)
+    for user in ("a", "b", "c", "d"):  # the others are looked at in Redis's order, before and after the broken ones
+        await redis.sadd(AUDIO_JOBS_RUNNING, user)
+        await redis.hset(AUDIO_JOB.format(user_id=user), mapping={"id": "1", "spec": "{}", "status": "running"})
+
+    await _reconcile(redis, app.state.audio_cache, pipeline.settings)
+
+    assert [job.block_idx for job in await pipeline.queued_jobs()] == [0]
 
 
 async def test_a_job_whose_state_expired_makes_room_for_the_next(client, kokoro, app, pipeline):
