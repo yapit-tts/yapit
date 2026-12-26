@@ -1,4 +1,4 @@
-"""Tests for the shared AI extraction cache check and the batch path around it."""
+"""Tests for the shared AI extraction cache check."""
 
 from unittest.mock import AsyncMock
 

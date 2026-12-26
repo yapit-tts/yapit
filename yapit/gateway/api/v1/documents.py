@@ -923,7 +923,6 @@ async def _submit_batch_extraction(
         _prepare_and_submit_batch(
             job=job_info,
             content=content,
-            pages=uncached_list,
             ai_extractor=ai_extractor,
             redis=redis,
             extraction_prompt=extraction_prompt,
@@ -943,7 +942,6 @@ async def _submit_batch_extraction(
 async def _prepare_and_submit_batch(
     job: BatchJobInfo,
     content: bytes,
-    pages: list[int],
     ai_extractor: AiExtractorDep,
     redis: RedisClient,
     extraction_prompt: str | None = None,
@@ -955,7 +953,7 @@ async def _prepare_and_submit_batch(
             batch_requests, figure_urls_by_page = await ai_extractor.prepare_for_batch(
                 content,
                 job.content_hash,
-                pages,
+                sorted(job.pages_submitted),
                 prompt_override=extraction_prompt,
             )
 
