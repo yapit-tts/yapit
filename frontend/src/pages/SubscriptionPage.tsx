@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Loader2, ArrowLeft, Check, Clock } from "lucide-react";
+import { PRICES_URL } from "@/publicPages";
 import { UsageBreakdown } from "@/components/UsageBreakdown";
 
 type PlanTier = "free" | "voice" | "basic" | "plus" | "max";
@@ -273,6 +274,12 @@ const SubscriptionPage = () => {
       {isAnonymous && (
         <p className="text-muted-foreground mb-4">
           <a href="/auth/sign-in" className="underline hover:text-foreground">Sign in or sign up</a> to subscribe to a plan
+        </p>
+      )}
+
+      {import.meta.env.SSR && PRICES_URL && (
+        <p className="text-muted-foreground mb-4">
+          The current prices are at <a href={PRICES_URL} className="underline hover:text-foreground">{PRICES_URL}</a>, as JSON, in euro cents.
         </p>
       )}
 

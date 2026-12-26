@@ -128,6 +128,12 @@ def test_plans_are_named_without_a_price(hosted):
     assert "€" not in text
 
 
+def test_plans_page_and_llms_txt_say_where_the_prices_are(hosted):
+    prices = "https://yapit.md/api/v1/billing/plans"
+    assert f"The current prices are at {prices}, as JSON, in euro cents." in _text(hosted.get("/pricing").text)
+    assert f"]({prices}): " in hosted.get("/llms.txt").text
+
+
 def test_pricing_is_the_subscription_page(hosted):
     assert hosted.get("/pricing").text == hosted.get("/subscription").text
 
@@ -150,7 +156,9 @@ def test_sitemap_lists_the_public_pages(hosted):
     ],
 )
 def test_reader_gets_a_shared_document_from_the_gateway(hosted, reader, endpoint):
-    assert hosted.get(f"/listen/{SHARED}", headers=reader).text == f"/v1/documents/{SHARED}/{endpoint}"
+    answer = hosted.get(f"/listen/{SHARED}", headers=reader)
+    assert answer.text == f"/v1/documents/{SHARED}/{endpoint}"
+    assert answer.headers["X-Robots-Tag"] == "noindex"
     assert hosted.get(f"/listen/{UNSHARED}", headers=reader).status_code == 404
 
 
@@ -223,6 +231,12 @@ def test_selfhost_serves_its_pages_and_no_sitemap(selfhost):
     assert PUBLIC_PAGES["/tips"] in _text(selfhost.get("/tips").text)
     assert "Sitemap" not in selfhost.get("/robots.txt").text
     assert "<loc>" not in selfhost.get("/sitemap.xml").text
+
+
+@pytest.mark.parametrize("path", ["/subscription", "/pricing", "/llms.txt"])
+def test_selfhost_does_not_point_at_the_prices_of_yapit_md(selfhost, path):
+    assert "billing/plans" not in selfhost.get(path).text
+    assert "<!--" not in selfhost.get(path).text
 
 
 @pytest.mark.parametrize("path", [f"/listen/{SHARED}", f"/listen/{SHARED}/md"])

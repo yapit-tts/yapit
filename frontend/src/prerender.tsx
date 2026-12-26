@@ -9,7 +9,7 @@ import SubscriptionPage from "@/pages/SubscriptionPage";
 import TermsPage from "@/pages/TermsPage";
 import TextInputPage from "@/pages/TextInputPage";
 import TipsPage from "@/pages/TipsPage";
-import { ALIASES, PUBLIC_PAGES, type PublicPath } from "@/publicPages";
+import { ALIASES, PRICES_URL, PUBLIC_PAGES, type PublicPath } from "@/publicPages";
 
 const PAGES: Record<PublicPath, ComponentType> = {
   "/": TextInputPage,
@@ -32,13 +32,14 @@ const GUEST: Auth = {
   refresh: async () => {},
 };
 
-/** The files nginx serves in place of the built index.html and robots.txt, by their path in the web root. */
-export function renderSite(template: string, robots: string): Record<string, string> {
+/** The files nginx serves in place of the built index.html, robots.txt and llms.txt, by their path in the web root. */
+export function renderSite(template: string, robots: string, llms: string): Record<string, string> {
   const site = import.meta.env.VITE_SITE_URL ?? "";
   const files: Record<string, string> = { "index.html": fill(template, { head: head(site), body: appBody() }) };
   const fileOf = (path: string) => `pages${path === "/" ? "/index" : path}.html`;
   for (const path of PATHS) files[fileOf(path)] = fill(template, { head: head(site, path), body: pageBody(path) });
   for (const [alias, path] of Object.entries(ALIASES)) files[fileOf(alias)] = files[fileOf(path)];
+  files["llms.txt"] = fill(llms, { prices: PRICES_URL ? pricesLink(PRICES_URL) : "" });
   if (site) {
     files["sitemap.xml"] = sitemap(site);
     files["robots.txt"] = `${robots.trimEnd()}\n\nSitemap: ${site}/sitemap.xml\n`;
@@ -49,7 +50,7 @@ export function renderSite(template: string, robots: string): Record<string, str
 function fill(template: string, slots: Record<string, string>): string {
   return Object.entries(slots).reduce((html, [slot, content]) => {
     const marker = `<!--${slot}-->`;
-    if (!html.includes(marker)) throw new Error(`index.html has no ${marker}`);
+    if (!html.includes(marker)) throw new Error(`no ${marker} to fill`);
     return html.replace(marker, () => content);
   }, template);
 }
@@ -104,6 +105,10 @@ function appBody(): string {
 /** The text for a reader that runs no scripts; index.html hides it from one that does. */
 function withoutScripts(children: ReactNode): string {
   return renderToStaticMarkup(<main className="without-scripts">{children}</main>);
+}
+
+function pricesLink(url: string): string {
+  return `- [Plans and prices](${url}): what each plan costs now, in euro cents (\`price_cents_monthly\`, \`price_cents_yearly\`), as JSON; no sign-in needed`;
 }
 
 function sitemap(site: string): string {

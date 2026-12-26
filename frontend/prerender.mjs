@@ -10,7 +10,7 @@ const { renderSite } = await import("./dist-ssr/prerender.js");
 
 const dist = path.join(import.meta.dirname, "dist");
 const read = (file) => readFile(path.join(dist, file), "utf8");
-const files = renderSite(await read("index.html"), await read("robots.txt"));
+const files = renderSite(await read("index.html"), await read("robots.txt"), await read("llms.txt"));
 for (const [file, content] of Object.entries(files)) {
 	const target = path.join(dist, file);
 	await mkdir(path.dirname(target), { recursive: true });

@@ -25,6 +25,7 @@ A script needs an API token from the account page (`https://yapit.md/account`), 
 
 - [README](https://raw.githubusercontent.com/yapit-tts/yapit/main/README.md): features, self-hosting, custom TTS voices, AI document extraction
 - [Architecture](https://raw.githubusercontent.com/yapit-tts/yapit/main/docs/architecture.md): how documents become audio
+<!--prices-->
 
 ## Optional
 

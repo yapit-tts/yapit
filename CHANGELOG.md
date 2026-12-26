@@ -4,7 +4,7 @@
 
 * The home page, tips, about, plans, terms, privacy and fetcher pages can be read without JavaScript, each with its own title and description, so search engines and AI assistants see what they say.
 * ChatGPT, Claude and Perplexity get a shared document's text when someone hands them its `/listen/<id>` link. Shared documents stay out of search results.
-* `/llms.txt` says how to add documents from a script and links to markdown. A selfhost's pages no longer name yapit.md as their address.
+* `/llms.txt` says how to add documents from a script, links to markdown, and says where the current prices are, as the plans page does for a reader without JavaScript. A selfhost's pages no longer name yapit.md as their address.
 
 ## v1.2.1 — 2026-12-26
 

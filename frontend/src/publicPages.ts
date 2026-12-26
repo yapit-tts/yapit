@@ -49,6 +49,9 @@ export type PublicPath = keyof typeof PUBLIC_PAGES;
 /** Second addresses of a public page; each names that page as its canonical. */
 export const ALIASES: Record<string, PublicPath> = { "/pricing": "/subscription" };
 
+/** Where yapit.md's prices are, for a reader the app cannot fetch them for; an instance without a site has none. */
+export const PRICES_URL = import.meta.env.VITE_SITE_URL && `${import.meta.env.VITE_SITE_URL}/api/v1/billing/plans`;
+
 export const DEFAULT_TITLE = PUBLIC_PAGES["/"].title;
 
 export function titleOf(pathname: string): string {
