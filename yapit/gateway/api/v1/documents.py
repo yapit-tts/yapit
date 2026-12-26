@@ -1816,9 +1816,13 @@ def _get_endpoint_type_from_content_type(content_type: str | None) -> Literal["w
     if not content_type:
         return "document"
 
-    msg = EmailMessage()
-    msg["content-type"] = content_type
-    return "website" if msg.get_content_type().lower() in SUPPORTED_WEB_MIME_TYPES else "document"
+    try:
+        msg = EmailMessage()
+        msg["content-type"] = content_type
+        main_type = msg.get_content_type().lower()
+        return "website" if main_type in SUPPORTED_WEB_MIME_TYPES else "document"
+    except Exception:
+        return "document"
 
 
 async def _get_uncached_pages(

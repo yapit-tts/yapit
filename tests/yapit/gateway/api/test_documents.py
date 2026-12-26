@@ -546,6 +546,7 @@ async def test_document_create_extraction_prompt_requires_ai(client, as_test_use
         (None, "document"),
         ("", "document"),
         ("malformed/type", "document"),
+        ("text/html; charset*", "document"),
     ],
 )
 def test_content_type_detection(content_type, expected):
