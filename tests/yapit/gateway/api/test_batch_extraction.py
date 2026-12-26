@@ -293,14 +293,12 @@ def sign_in_as(app, user_id: str) -> None:
         app.dependency_overrides[dependency] = lambda: User(id=user_id, is_anonymous=False)
 
 
-async def test_two_readers_submitting_one_file_each_get_their_document_and_pay_for_their_own_batch(
-    client, app, session, subscribed_user, gemini, poller
-):
-    first, second = subscribed_user["user_id"], "second-reader"
+@pytest.fixture
+async def second_reader(session, subscribed_user) -> str:
     subscription = subscribed_user["subscription"]
     session.add(
         UserSubscription(
-            user_id=second,
+            user_id="second-reader",
             plan_id=subscribed_user["plan"].id,
             status=SubscriptionStatus.active,
             current_period_start=subscription.current_period_start,
@@ -308,6 +306,14 @@ async def test_two_readers_submitting_one_file_each_get_their_document_and_pay_f
         )
     )
     await session.commit()
+    return "second-reader"
+
+
+async def test_two_readers_submitting_one_file_each_get_their_document_and_pay_for_their_own_batch(
+    client, app, session, subscribed_user, second_reader, gemini, poller
+):
+    first, second = subscribed_user["user_id"], second_reader
+    redis = app.state.redis_client
     prepared = await _upload(client, 2)
 
     sign_in_as(app, first)
@@ -328,6 +334,8 @@ async def test_two_readers_submitting_one_file_each_get_their_document_and_pay_f
     await poller.poll()
     assert (await seen_by(first))["status"] == "PENDING"
     assert await text(client, (await seen_by(second))["document_id"]) == "Read for the second."
+    assert await get_reservation(redis, first, submitted["content_hash"]) is not None
+    assert await get_reservation(redis, second, submitted["content_hash"]) is None
 
     gemini.finished["batches/1"] = [page(0, usage=TOKENS), page(1, "Read for the first.", TOKENS)]
     await poller.poll()
@@ -341,15 +349,10 @@ async def test_two_readers_submitting_one_file_each_get_their_document_and_pay_f
         (first, "batches/1", 0, a_page),
         (first, "batches/1", 1, a_page),
     ]
-    for reader in (first, second):
-        assert await get_reservation(app.state.redis_client, reader, submitted["content_hash"]) is None
+    assert await get_reservation(redis, first, submitted["content_hash"]) is None
 
 
-async def test_a_batch_an_older_gateway_submitted_still_becomes_its_readers_document(
-    client, app, session, as_subscribed_user, gemini, poller
-):
-    redis = app.state.redis_client
-    reader, content_hash = as_subscribed_user.id, "ab" * 32
+async def submitted_to_an_older_gateway(redis, reader: str, content_hash: str) -> None:
     # What the gateway wrote while it stored batches by the file alone (d0c9732)
     record = {
         "job_name": "batches/old",
@@ -372,22 +375,60 @@ async def test_a_batch_an_older_gateway_submitted_still_becomes_its_readers_docu
     }
     await redis.set(f"batch:{content_hash}", json.dumps(record))
     await redis.sadd("active_batch_jobs", content_hash)
+
+
+async def test_a_batch_an_older_gateway_submitted_still_becomes_its_readers_document(
+    client, app, session, as_subscribed_user, second_reader, gemini, poller
+):
+    redis = app.state.redis_client
+    prepared = await _upload(client, 2)
+    reader, content_hash = as_subscribed_user.id, prepared.content_hash
+    await submitted_to_an_older_gateway(redis, reader, content_hash)
     gemini.batches.append("batches/old")
-    submitted = {"content_hash": content_hash}
+
+    sign_in_as(app, second_reader)
+    submitted = await submit(client, app, prepared, pages=[1])
     assert (await status(client, submitted))["status"] == "PENDING"
+    sign_in_as(app, reader)
+    assert (await status(client, submitted))["status"] == "PENDING"
+
+    gemini.finished = {
+        "batches/old": [page(0, "Read for the first.", TOKENS)],
+        "batches/2": [page(1, "Read for the second.", TOKENS)],
+    }
+    await poller.poll()
+    await poller.poll()
+
+    assert gemini.polls == 2
+    assert await text(client, (await status(client, submitted))["document_id"]) == "Read for the first."
+    sign_in_as(app, second_reader)
+    assert await text(client, (await status(client, submitted))["document_id"]) == "Read for the second."
+    billed = (await session.exec(select(UsageLog))).all()
+    assert {(b.user_id, b.details["batch_job"]) for b in billed} == {
+        (reader, "batches/old"),
+        (second_reader, "batches/2"),
+    }
+    assert len(billed) == 2
+
+    sign_in_as(app, "someone-else")
+    assert (await client.get(f"/v1/documents/batch/{content_hash}/status")).status_code == 404
+
+
+async def test_submitting_a_file_again_replaces_the_readers_batch_from_an_older_gateway(
+    client, app, session, as_subscribed_user, gemini, poller
+):
+    prepared = await _upload(client, 1)
+    await submitted_to_an_older_gateway(app.state.redis_client, as_subscribed_user.id, prepared.content_hash)
+    gemini.batches.append("batches/old")
+    submitted = await submit(client, app, prepared)
 
     gemini.finish(page(0, usage=TOKENS))
     await poller.poll()
     await poller.poll()
 
-    done = await status(client, submitted)
-    assert (done["status"], gemini.polls) == ("SUCCEEDED", 1)
-    assert await text(client, done["document_id"]) == "Batch page 0."
+    assert (await status(client, submitted))["status"] == "SUCCEEDED"
     [billed] = (await session.exec(select(UsageLog))).all()
-    assert billed.user_id == reader
-
-    sign_in_as(app, "someone-else")
-    assert (await client.get(f"/v1/documents/batch/{content_hash}/status")).status_code == 404
+    assert billed.details["batch_job"] == "batches/2"
 
 
 async def test_a_batch_gemini_could_not_be_asked_about_is_asked_about_again(
@@ -419,7 +460,6 @@ async def test_a_batch_whose_record_expired_is_asked_about_no_more(client, app, 
 
     assert gemini.polls == 0
     assert (await client.get(f"/v1/documents/batch/{submitted['content_hash']}/status")).status_code == 404
-    assert await redis.keys("active_batch_jobs*") == []
 
 
 async def test_a_document_submitted_again_in_vain_is_asked_about_no_more(

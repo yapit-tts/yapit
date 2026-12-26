@@ -12,7 +12,7 @@ from typing import TypedDict
 from google import genai
 from google.genai import types
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from yapit.gateway.metrics import log_event
@@ -55,7 +55,8 @@ class BatchJobInfo(BaseModel):
     poll_count: int = 0
     document_id: str | None = None
     error: str | None = None
-    by_file_alone: bool = False  # stored by a gateway from before batches were kept per reader
+    # Stored by a gateway from before batches were kept per reader
+    by_file_alone: bool = Field(default=False, exclude=True)
 
 
 @dataclass(frozen=True)
@@ -96,8 +97,14 @@ async def get_batch_job(redis: Redis, user_id: str, content_hash: str) -> BatchJ
 
 
 async def save_batch_job(redis: Redis, job: BatchJobInfo) -> None:
+    """Store the job in place of any other its reader has for the same file."""
     store, job_id = _place(job)
     await redis.set(store.key_prefix + job_id, job.model_dump_json(), ex=BATCH_JOB_TTL_SECONDS)
+    if store is _BY_READER:
+        replaced = await _load(redis, _BY_FILE_ALONE, job.content_hash)
+        if replaced and replaced.user_id == job.user_id:
+            await redis.delete(_BY_FILE_ALONE.key_prefix + job.content_hash)
+            await remove_from_active_set(redis, replaced)
 
 
 async def add_to_active_set(redis: Redis, job: BatchJobInfo) -> None:
