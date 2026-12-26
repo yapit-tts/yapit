@@ -23,7 +23,7 @@ from yapit.gateway.document.batch import (
 )
 from yapit.gateway.document.figures import substitute_image_placeholders
 from yapit.gateway.document.orchestration import process_pages_to_document
-from yapit.gateway.document.types import ExtractedPage, cpu_executor
+from yapit.gateway.document.types import ExtractedPage, ProcessorConfig, cpu_executor
 from yapit.gateway.domain_models import Document, DocumentMetadata, UsageType
 from yapit.gateway.markdown.transformer import DocumentTransformer
 from yapit.gateway.metrics import log_event
@@ -39,8 +39,7 @@ async def process_batch_completion(
     job: BatchJobInfo,
     redis: Redis,
     extraction_cache: Cache,
-    extraction_cache_prefix: str,
-    output_token_multiplier: int,
+    config: ProcessorConfig,
 ) -> tuple[dict[int, ExtractedPage], list[int]]:
     """Process results from a completed batch job.
 
@@ -64,12 +63,8 @@ async def process_batch_completion(
 
             page_idx = int(result.key.replace("page_", ""))
 
-            if result.error:
-                logger.warning(f"Batch page {page_idx} failed: {result.error}")
-                failed_pages.append(page_idx)
-                continue
-
             if result.response is None:
+                logger.warning(f"Batch page {page_idx} failed: {result.error}")
                 failed_pages.append(page_idx)
                 continue
 
@@ -91,7 +86,7 @@ async def process_batch_completion(
                 total_output_tokens += output_tokens
                 total_thoughts_tokens += thoughts_tokens
 
-                token_equiv = input_tokens + (output_tokens + thoughts_tokens) * output_token_multiplier
+                token_equiv = input_tokens + (output_tokens + thoughts_tokens) * config.output_token_multiplier
                 billing_records.append(
                     {
                         "amount": token_equiv,
@@ -107,7 +102,7 @@ async def process_batch_completion(
                     }
                 )
 
-            cache_key = f"{job.content_hash}:{extraction_cache_prefix}:{page_idx}"
+            cache_key = config.extraction_cache_key(job.content_hash, page_idx)
             await extraction_cache.store(cache_key, pages[page_idx].model_dump_json().encode())
 
         if billing_records:
@@ -228,55 +223,43 @@ class BatchPoller:
         redis: Redis,
         extraction_cache: Cache,
         transformer: DocumentTransformer,
-        extraction_cache_prefix: str,
-        output_token_multiplier: int = 6,
+        config: ProcessorConfig,
     ):
         self._client = gemini_client
         self._redis = redis
         self._extraction_cache = extraction_cache
         self._transformer = transformer
-        self._extraction_cache_prefix = extraction_cache_prefix
-        self._output_token_multiplier = output_token_multiplier
-        self._running = False
+        self._config = config
         self._task: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
-        if self._running:
-            return
-        self._running = True
         self._task = asyncio.create_task(supervised("batch-poller", self._poll_loop()))
         logger.info("Batch poller started")
 
     async def stop(self) -> None:
-        self._running = False
-        if self._task:
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
+        assert self._task is not None, "Call start() first"
+        self._task.cancel()
+        await asyncio.wait([self._task])
         logger.info("Batch poller stopped")
 
     async def _poll_loop(self) -> None:
         backoff = Backoff.from_interval(POLL_INTERVAL_SECONDS)
         while True:
             try:
-                jobs = await list_pending_batch_jobs(self._redis)
-
-                for job in jobs:
-                    try:
-                        await self._poll_and_handle_job(job)
-                    except Exception as e:
-                        logger.error(f"Error polling batch job {job.job_name}: {e}")
-
+                await self.poll()
                 backoff.reset()
                 await asyncio.sleep(POLL_INTERVAL_SECONDS)
-
-            except asyncio.CancelledError:
-                raise
             except Exception as e:
                 logger.error(f"Batch poller error: {e}")
                 await backoff.sleep()
+
+    async def poll(self) -> None:
+        """Ask after every pending job once, and turn those that ended into documents."""
+        for job in await list_pending_batch_jobs(self._redis):
+            try:
+                await self._poll_and_handle_job(job)
+            except Exception as e:
+                logger.error(f"Error polling batch job {job.job_name}: {e}")
 
     async def _poll_and_handle_job(self, job: BatchJobInfo) -> None:
         job, batch_job = await poll_batch_job(self._client, self._redis, job)
@@ -289,8 +272,7 @@ class BatchPoller:
                 job=job,
                 redis=self._redis,
                 extraction_cache=self._extraction_cache,
-                extraction_cache_prefix=self._extraction_cache_prefix,
-                output_token_multiplier=self._output_token_multiplier,
+                config=self._config,
             )
 
             # Merge in cached pages that were skipped during batch submission
@@ -298,7 +280,7 @@ class BatchPoller:
             cached_page_indices = set(job.pages_requested) - pages_submitted
             if cached_page_indices:
                 cache_key_map = {
-                    f"{job.content_hash}:{self._extraction_cache_prefix}:{idx}": idx for idx in cached_page_indices
+                    self._config.extraction_cache_key(job.content_hash, idx): idx for idx in cached_page_indices
                 }
                 cached_data = await self._extraction_cache.batch_retrieve(list(cache_key_map.keys()))
                 for key, data in cached_data.items():

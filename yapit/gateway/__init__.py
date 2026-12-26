@@ -261,15 +261,13 @@ async def lifespan(app: FastAPI):
     # Batch extraction poller (only for extractors that support batch)
     batch_poller = None
     if isinstance(app.state.ai_extractor, BatchExtractor):
-        config = app.state.ai_extractor_config
-        assert config is not None and config.extraction_cache_prefix is not None
+        assert app.state.ai_extractor_config is not None
         batch_poller = BatchPoller(
             gemini_client=app.state.ai_extractor.client,
             redis=app.state.redis_client,
             extraction_cache=app.state.extraction_cache,
             transformer=app.state.document_transformer,
-            extraction_cache_prefix=config.extraction_cache_prefix,
-            output_token_multiplier=config.output_token_multiplier,
+            config=app.state.ai_extractor_config,
         )
         await batch_poller.start()
 

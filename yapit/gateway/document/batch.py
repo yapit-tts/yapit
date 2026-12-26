@@ -82,18 +82,12 @@ async def remove_from_active_set(redis: Redis, content_hash: str) -> None:
     await redis.srem(ACTIVE_BATCH_JOBS_KEY, content_hash)
 
 
-async def delete_batch_job(redis: Redis, content_hash: str) -> None:
-    key = _batch_job_key(content_hash)
-    await redis.delete(key)
-    await remove_from_active_set(redis, content_hash)
-
-
 async def list_pending_batch_jobs(redis: Redis) -> list[BatchJobInfo]:
     """List all batch jobs that need polling."""
     content_hashes = await redis.smembers(ACTIVE_BATCH_JOBS_KEY)
     jobs = []
     for ch in content_hashes:
-        content_hash = ch.decode() if isinstance(ch, bytes) else ch
+        content_hash = ch.decode()
         job = await get_batch_job(redis, content_hash)
         if job and job.status in (BatchJobStatus.PENDING, BatchJobStatus.RUNNING):
             jobs.append(job)
@@ -263,9 +257,7 @@ async def get_batch_results(
     result_text = result_bytes.decode("utf-8")
 
     results: list[BatchResult] = []
-    for line in result_text.strip().split("\n"):
-        if not line:
-            continue
+    for line in filter(None, result_text.split("\n")):
         entry = json.loads(line)
         key = entry.get("key")
         if "response" in entry:
