@@ -30,7 +30,7 @@ See [[security-audits]] for the consolidated findings, fix verification, and acc
   - The ZIP's entry count, and the sum of the sizes its entries declare.
   - What each entry holds: the gateway unpacks it piece by piece, keeping nothing, and refuses the book at the first entry that holds more than it declares. Pandoc trusts no declared size and Python's `zipfile` unpacks past it, so the sum alone bounds neither. It also refuses any compression method but the two EPUB allows (stored, deflate), because `zipfile` cannot unpack the others piece by piece.
 - **Each pandoc run has a timeout and a memory limit** (`ulimit -d`). A book that needs more fails alone, and the gateway carries on. The limit is per run, so books converting at the same time each get their own.
-- `tests/yapit/gateway/document/test_epub_processor.py` holds these, apart from the entry count and the timeout. The tests that need pandoc use the one on `PATH` and are skipped where there is none.
+- `tests/yapit/gateway/document/test_epub_processor.py` holds these, apart from the entry count and the timeout.
 
 ## Frontend Security
 

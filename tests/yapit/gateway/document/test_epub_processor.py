@@ -2,7 +2,6 @@
 
 import base64
 import io
-import shutil
 import threading
 import tracemalloc
 import zipfile
@@ -20,8 +19,6 @@ from yapit.gateway.document.processors.epub import _clean_pandoc_output, extract
 from yapit.gateway.storage import LocalImageStorage
 
 FIXTURES_DIR = Path("tests/fixtures/documents")
-
-needs_pandoc = pytest.mark.skipif(not shutil.which("pandoc"), reason="pandoc not installed")
 
 
 class TestExtractDocumentInfo:
@@ -253,7 +250,6 @@ OUTSIDE_REFERENCES = {
 }
 
 
-@needs_pandoc
 class TestBookIsReadAlone:
     @pytest.mark.parametrize("reference", OUTSIDE_REFERENCES)
     @pytest.mark.asyncio
@@ -292,7 +288,6 @@ class TestBookIsReadAlone:
         assert await convert(content, tmp_path) == ("# Chapter\n\nSee a \\*chart\\*.", {})
 
 
-@needs_pandoc
 class TestImages:
     @pytest.mark.parametrize(
         "src, name",
@@ -392,7 +387,6 @@ class TestImages:
         assert markdown == '# Chapter\n\nWrite `<img src="b.png">`.\n\n![Alt](/images/book/0.png)'
 
 
-@needs_pandoc
 class TestExtract:
     @pytest.mark.asyncio
     async def test_yields_single_page_result(self):
@@ -468,7 +462,6 @@ class TestSizeLimits:
         with pytest.raises(ValueError, match="too large when uncompressed"):
             _ = [r async for r in extract(buf.getvalue())]
 
-    @needs_pandoc
     @pytest.mark.asyncio
     async def test_book_pandoc_cannot_convert_within_its_memory_fails_alone(self, monkeypatch):
         content = make_epub("<p>word</p>" * 100_000)

@@ -88,12 +88,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - run: uv venv && uv pip install ".[test]"
-      - name: Install the gateway image's pandoc
-        run: |
-          version=$(grep -oP 'pandoc/releases/download/\K[^/]+' yapit/gateway/Dockerfile)
-          wget -q "https://github.com/jgm/pandoc/releases/download/$version/pandoc-$version-1-amd64.deb"
-          sudo dpkg -i "pandoc-$version-1-amd64.deb"
+      - run: uv sync --locked --extra test
       - run: make test-unit
 
   test-integration:

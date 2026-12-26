@@ -10,7 +10,6 @@ from yapit.gateway.api.v1 import documents
 from yapit.gateway.document.types import PageResult
 
 from ..document.test_epub_book import book
-from ..document.test_epub_processor import needs_pandoc
 from .test_ai_extraction_billing import AI_CONFIG, _cache_pages, ai_extractor  # noqa: F401
 from .test_documents import FIXTURES_DIR, _fetched, poll_for_document
 
@@ -120,7 +119,6 @@ async def test_an_epub_with_too_many_files_is_refused_at_upload(client, as_test_
     assert "too many files" in response.json()["detail"]
 
 
-@needs_pandoc
 async def test_an_uploaded_epub_becomes_a_document_titled_by_the_book(client, as_test_user):
     title = '<t:title xmlns:t="http://purl.org/dc/elements/1.1/">Walden</t:title>'
     prepared = await upload(
