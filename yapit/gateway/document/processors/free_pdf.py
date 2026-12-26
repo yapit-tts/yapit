@@ -3,7 +3,7 @@
 import asyncio
 import re
 import time
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncIterator, Sequence
 from itertools import chain
 
 import pymupdf
@@ -152,7 +152,7 @@ def _continues_sentence(prev: Line, line: Line) -> bool:
     return after[0].islower() or before[-1] in ",-–"
 
 
-async def extract(content: bytes, pages: list[int] | None = None) -> AsyncGenerator[PageResult, None]:
+async def extract(content: bytes, pages: list[int] | None = None) -> AsyncIterator[PageResult]:
     """Extract text from PDF pages using PyMuPDF. Yields one PageResult per page."""
 
     def _extract() -> list[tuple[int, str]]:

@@ -24,6 +24,7 @@ from sqlmodel import select
 from tests.yapit.gateway.test_auth_migration import alembic_config
 from yapit import gateway
 from yapit.gateway import create_app, db, web_bot_auth
+from yapit.gateway.api.v1 import documents
 from yapit.gateway.api.v1.documents import DocumentPrepareResponse
 from yapit.gateway.auth import User, authenticate, authenticate_optional
 from yapit.gateway.config import Settings, get_settings
@@ -147,8 +148,10 @@ def gateway_for_reader(settings: Settings) -> FastAPI:
 def set_when_logged(message: str):
     logged = asyncio.Event()
     sink = logger.add(lambda line: logged.set() if message in line else None)
-    yield logged
-    logger.remove(sink)
+    try:
+        yield logged
+    finally:
+        logger.remove(sink)
 
 
 def extract_through(app: FastAPI, gemini: Gemini, tmp_path) -> None:
@@ -252,19 +255,14 @@ class PageGemini(Gemini):
         )
 
 
-async def extract(client: httpx.AsyncClient, prepared: DocumentPrepareResponse) -> str:
-    response = await client.post("/v1/documents/document", json={"hash": prepared.hash, "ai_transform": True})
+CUT_OFF = "The server restarted while extracting your document. Please try again."
+
+
+async def extract(client: httpx.AsyncClient, prepared: DocumentPrepareResponse, ai_transform: bool = True) -> str:
+    body = {"hash": prepared.hash, "ai_transform": ai_transform}
+    response = await client.post("/v1/documents/document", json=body)
     assert response.status_code == 202, response.text
     return response.json()["extraction_id"]
-
-
-async def pages_extracted(client: httpx.AsyncClient, extraction_id: str, pages: list[int]) -> None:
-    async with asyncio.timeout(10):
-        while True:
-            response = await client.post("/v1/documents/extraction/status", json={"extraction_id": extraction_id})
-            if response.json()["completed_pages"] == pages:
-                return
-            await asyncio.sleep(0.01)
 
 
 async def pages_billed() -> list[int]:
@@ -302,18 +300,26 @@ async def test_an_extraction_a_stopping_gateway_cuts_off_says_so_and_bills_each_
     app = gateway_for_reader(gemini_settings)
     async with serving(app) as client:
         extract_through(app, PageGemini({1: asyncio.Event()}), tmp_path)
+        cached = asyncio.Event()
+        store = app.state.extraction_cache.store
+
+        async def store_and_tell(key: str, data: bytes):
+            await store(key, data)
+            cached.set()
+
+        monkeypatch.setattr(app.state.extraction_cache, "store", store_and_tell)
         await subscribe_reader()
         prepared = await _upload(client, 2)
         async with yolo_worker(app.state.redis_client):
             extraction_id = await extract(client, prepared)
-            await pages_extracted(client, extraction_id, [0])
+            await asyncio.wait_for(cached.wait(), 10)
 
     assert asyncio.all_tasks() == tasks_before
 
     app = gateway_for_reader(gemini_settings)
     async with serving(app) as client:
         seen = await poll_for_document(client, extraction_id)
-        assert seen.error == "The server restarted while extracting your document. Please try again."
+        assert seen.error == CUT_OFF
         assert await get_reservation(app.state.redis_client, READER.id, prepared.content_hash) is None
         assert await pages_billed() == [0]
 
@@ -324,34 +330,75 @@ async def test_an_extraction_a_stopping_gateway_cuts_off_says_so_and_bills_each_
         assert await pages_billed() == [0, 1]
 
 
-async def test_an_extraction_cut_off_while_it_is_billed_is_billed(gemini_settings, tmp_path, monkeypatch):
+async def test_pages_answered_while_another_is_being_cached_are_billed_when_cut_off(
+    gemini_settings, tmp_path, monkeypatch
+):
     monkeypatch.setattr(gateway, "EXTRACTION_DEADLINE_S", 0)
 
-    async def hold_the_balance(held: asyncio.Event, until: asyncio.Event) -> None:
-        async with db.create_session() as session:
-            await session.exec(select(UserSubscription).with_for_update())
-            held.set()
-            await until.wait()
-
     app = gateway_for_reader(gemini_settings)
-    with set_when_logged("Cutting off 1 extractions") as cut_off:
+    with (
+        set_when_logged("Cutting off 1 extractions") as cut_off,
+        set_when_logged("Page 1: ") as first_answered,
+        set_when_logged("Page 2: ") as second_answered,
+    ):
         async with serving(app) as client:
             extract_through(app, PageGemini(), tmp_path)
+            store = app.state.extraction_cache.store
+
+            async def store_once_cut_off(key: str, data: bytes):
+                await cut_off.wait()
+                return await store(key, data)
+
+            monkeypatch.setattr(app.state.extraction_cache, "store", store_once_cut_off)
             await subscribe_reader()
-            prepared = await _upload(client, 1)
-            held = asyncio.Event()
-            holding = asyncio.create_task(hold_the_balance(held, until=cut_off))
-            await asyncio.wait_for(held.wait(), 10)
+            prepared = await _upload(client, 2)
             async with yolo_worker(app.state.redis_client):
                 extraction_id = await extract(client, prepared)
-                await pages_extracted(client, extraction_id, [0])
-    await holding
+                await asyncio.wait_for(asyncio.gather(first_answered.wait(), second_answered.wait()), 10)
 
-    app = gateway_for_reader(gemini_settings)
-    async with serving(app) as client:
-        assert (await poll_for_document(client, extraction_id)).error
-        assert await get_reservation(app.state.redis_client, READER.id, prepared.content_hash) is None
-        assert await pages_billed() == [0]
+    async with serving(gateway_for_reader(gemini_settings)) as client:
+        assert (await poll_for_document(client, extraction_id)).error == CUT_OFF
+        assert await pages_billed() == [0, 1]
+
+
+async def test_a_document_stored_as_the_gateway_cuts_its_extraction_off_reaches_its_reader(own_settings, monkeypatch):
+    monkeypatch.setattr(gateway, "EXTRACTION_DEADLINE_S", 0)
+    stored = asyncio.Event()
+
+    app = gateway_for_reader(own_settings)
+    with set_when_logged("Cutting off 1 extractions") as cut_off:
+
+        @contextlib.asynccontextmanager
+        async def session_slow_to_close():
+            async with db.create_session() as session:
+                yield session
+            stored.set()
+            await cut_off.wait()
+
+        monkeypatch.setattr(documents, "create_session", session_slow_to_close)
+        async with serving(app) as client:
+            extraction_id = await extract(client, await _upload(client, 1), ai_transform=False)
+            await asyncio.wait_for(stored.wait(), 10)
+
+    async with serving(gateway_for_reader(own_settings)) as client:
+        seen = await poll_for_document(client, extraction_id)
+        [document] = (await client.get("/v1/documents")).json()
+        assert str(seen.document_id) == document["id"]
+
+
+async def test_a_free_extraction_a_stopping_gateway_cuts_off_says_so(own_settings, monkeypatch):
+    monkeypatch.setattr(gateway, "EXTRACTION_DEADLINE_S", 0)
+
+    async def never_done(content, pages):
+        await asyncio.Event().wait()
+        yield
+
+    monkeypatch.setattr(documents.pdf, "extract", never_done)
+    async with serving(gateway_for_reader(own_settings)) as client:
+        extraction_id = await extract(client, await _upload(client, 1), ai_transform=False)
+
+    async with serving(gateway_for_reader(own_settings)) as client:
+        assert (await poll_for_document(client, extraction_id)).error == CUT_OFF
 
 
 async def test_library_warnings_reach_the_gateways_log_file_once_migrations_have_run(own_settings, tmp_path):

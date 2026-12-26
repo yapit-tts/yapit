@@ -41,7 +41,7 @@ This allows showing page count, title, cached AI pages before committing. Text/m
 
 Document creation returns **202 Accepted**. Extraction runs in a background task keyed by `extraction_id`, result delivered via polling. The status poll (`POST /v1/documents/extraction/status`) sends `extraction_id` alone: on accepting the extraction the gateway keeps what the poll needs (content hash, requested pages, AI or not, prompt hash) under that id, and an id it doesn't know is a 404. The frontend stops polling on a 4xx other than 408 or 429 and shows the error; anything else is retried. Cancellable via `POST /v1/documents/extraction/cancel`.
 
-The background task lives in one gateway process alone, as does a batch's preparation until Gemini has the batch. A stopping gateway waits up to `EXTRACTION_DEADLINE_S` for both. What is not done by then ends with a message to the reader, gives its reservation back, and bills the pages it did extract; those are cached, so trying again extracts and bills only the rest.
+The background task lives in one gateway process alone, as does a batch's preparation until Gemini has the batch. A stopping gateway waits up to `EXTRACTION_DEADLINE_S` for both. What is not done by then ends with a message to the reader and gives its reservation back. An extraction also bills the pages it finished; those are cached, so trying again extracts and bills only the rest.
 
 ### Batch Mode
 

@@ -67,6 +67,7 @@ from yapit.gateway.document.orchestration import (
     check_extraction_cache,
     process_pages_to_document,
     process_with_billing,
+    uninterrupted,
 )
 from yapit.gateway.document.pdf import PER_PAGE_TOLERANCE, estimate_document_tokens
 from yapit.gateway.document.processors import epub
@@ -1168,32 +1169,36 @@ async def _run_extraction(
         processed = await asyncio.get_running_loop().run_in_executor(
             cpu_executor, process_pages_to_document, extraction_result.pages, transformer
         )
-        ext_log.info("Creating document in DB")
-        async with create_session() as db:
-            doc = Document.from_content(
-                user_id=user_id,
-                title=title,
-                original_text=processed.extracted_text,
-                structured_content=processed.structured_content,
-                metadata=metadata,
-                extraction_method=extraction_result.extraction_method,
-                is_public=is_public,
-                content_hash=content_hash,
-            )
-            db.add(doc)
-            await db.commit()
 
-        await redis.set(
-            result_key,
-            json.dumps(
-                {
-                    "document_id": str(doc.id),
-                    "title": doc.title,
-                    "failed_pages": extraction_result.failed_pages,
-                }
-            ),
-            ex=ASYNC_EXTRACTION_RESULT_TTL,
-        )
+        async def store_document() -> None:
+            async with create_session() as db:
+                doc = Document.from_content(
+                    user_id=user_id,
+                    title=title,
+                    original_text=processed.extracted_text,
+                    structured_content=processed.structured_content,
+                    metadata=metadata,
+                    extraction_method=extraction_result.extraction_method,
+                    is_public=is_public,
+                    content_hash=content_hash,
+                )
+                db.add(doc)
+                await db.commit()
+
+            await redis.set(
+                result_key,
+                json.dumps(
+                    {
+                        "document_id": str(doc.id),
+                        "title": doc.title,
+                        "failed_pages": extraction_result.failed_pages,
+                    }
+                ),
+                ex=ASYNC_EXTRACTION_RESULT_TTL,
+            )
+
+        ext_log.info("Creating document in DB")
+        await uninterrupted(store_document())
     except asyncio.CancelledError:
         ext_log.warning("Extraction cut off by shutdown")
         await redis.set(
@@ -1238,12 +1243,10 @@ async def _run_extraction(
         except Exception:
             ext_log.exception("Failed to store extraction error")
     finally:
-        try:
-            await redis.decr(ratelimit_key)
-        finally:
-            # Billed per page above; release the precheck reservation.
-            if ai_transform:
-                await release_reservation(redis, user_id, content_hash)
+        # Billed per page above; release the precheck reservation.
+        if ai_transform:
+            await release_reservation(redis, user_id, content_hash)
+        await redis.decr(ratelimit_key)
 
 
 @router.post(

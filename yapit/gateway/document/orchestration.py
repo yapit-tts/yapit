@@ -2,8 +2,7 @@
 
 import asyncio
 import re
-from collections.abc import AsyncGenerator, Coroutine
-from contextlib import aclosing
+from collections.abc import AsyncIterator, Coroutine
 from itertools import pairwise
 
 from loguru import logger
@@ -65,7 +64,7 @@ async def check_extraction_cache(
 
 async def process_with_billing(
     config: ProcessorConfig,
-    extractor: AsyncGenerator[PageResult, None],
+    extractor: AsyncIterator[PageResult],
     user_id: str,
     content_type: str,
     content_hash: str,
@@ -114,6 +113,7 @@ async def process_with_billing(
     failed_pages: list[int] = []
     provider_out_of_credit = False
     billing_records: list[dict] = []
+    keeping: list[asyncio.Task[None]] = []
 
     async def keep(result: PageResult, page: ExtractedPage) -> None:
         if config.extraction_cache_prefix:
@@ -143,6 +143,9 @@ async def process_with_billing(
 
     # 4. Bill all successful pages in one short DB session
     async def bill() -> None:
+        await asyncio.gather(*keeping, return_exceptions=True)
+        if not billing_records:
+            return
         async with create_session() as db:
             for record in billing_records:
                 await record_usage(
@@ -158,18 +161,19 @@ async def process_with_billing(
             await db.commit()
 
     try:
-        async with aclosing(extractor):
-            async for result in extractor:
-                if result.cancelled:
-                    logger.info(f"Page {result.page_idx + 1} was cancelled")
-                elif result.page is None:
-                    failed_pages.append(result.page_idx)
-                    provider_out_of_credit |= result.error_status == 402
-                else:
-                    await _uninterrupted(keep(result, result.page))
+        # Nothing is awaited between two pages: a cancellation would lose those that came in meanwhile.
+        async for result in extractor:
+            if result.cancelled:
+                logger.info(f"Page {result.page_idx + 1} was cancelled")
+            elif result.page is None:
+                failed_pages.append(result.page_idx)
+                provider_out_of_credit |= result.error_status == 402
+            else:
+                keeping.append(asyncio.create_task(keep(result, result.page)))
     finally:
-        if billing_records:
-            await _uninterrupted(bill())
+        await uninterrupted(bill())
+    for kept in keeping:
+        kept.result()
 
     # 5. Merge cached + fresh, sort by page index
     all_pages = {**cached_pages, **fresh_pages}
@@ -183,7 +187,7 @@ async def process_with_billing(
     )
 
 
-async def _uninterrupted(work: Coroutine[None, None, None]) -> None:
+async def uninterrupted(work: Coroutine[None, None, None]) -> None:
     """Await work that a cancellation of the caller lets finish before it takes effect."""
     task = asyncio.ensure_future(work)
     try:
