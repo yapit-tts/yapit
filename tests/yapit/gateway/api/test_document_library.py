@@ -6,13 +6,13 @@ import datetime as dt
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import event
 from sqlmodel import select
 
 from yapit.gateway.api.v1 import documents
 from yapit.gateway.auth import User, authenticate
-from yapit.gateway.db import get_engine
 from yapit.gateway.domain_models import Document, Plan, PlanTier, SubscriptionStatus, UserSubscription
+
+from .conftest import recorded_statements
 
 NOW = dt.datetime.now(dt.UTC)
 
@@ -48,17 +48,9 @@ async def test_the_library_lists_documents_without_reading_their_text(client, as
     )
     session.add(book)
     await session.commit()
-    statements = []
 
-    def record(conn, cursor, statement, parameters, context, executemany):
-        statements.append(statement)
-
-    engine = get_engine().sync_engine
-    event.listen(engine, "before_cursor_execute", record)
-    try:
+    with recorded_statements() as statements:
         listed = await client.get("/v1/documents")
-    finally:
-        event.remove(engine, "before_cursor_execute", record)
 
     assert listed.json() == [
         {"id": str(book.id), "title": "War and Peace", "created": "2026-12-26T09:30:00+00:00", "is_public": True}

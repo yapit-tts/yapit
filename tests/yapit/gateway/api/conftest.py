@@ -14,6 +14,7 @@ import pytest_asyncio
 import redis.asyncio as aioredis
 from fastapi import FastAPI
 from httpx import AsyncClient
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel import SQLModel, text
 from testcontainers.postgres import PostgresContainer
@@ -327,6 +328,22 @@ async def browser(app, real_auth):
     """A client at the app's origin that keeps cookies, like the browser the frontend runs in."""
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=APP_URL) as client:
         yield client
+
+
+@contextmanager
+def recorded_statements():
+    """Collects the SQL sent to the database."""
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    engine = get_engine().sync_engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
 
 
 # Signing in through the API, as the frontend does
