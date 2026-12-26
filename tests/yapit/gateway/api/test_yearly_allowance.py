@@ -51,6 +51,7 @@ class Reader:
         async with create_session() as db:
             await record_usage(self.id, UsageType.ocr_tokens, tokens, db, reference_id="a-document")
             await record_usage(self.id, UsageType.premium_voice, tokens // 10, db)
+            await record_usage(self.id, UsageType.server_kokoro, tokens, db)
 
     async def see(self, path: str = "subscription") -> dict:
         self.app.dependency_overrides[authenticate] = lambda: User(id=self.id, is_anonymous=False)
@@ -68,8 +69,8 @@ class Reader:
         unused = max(0, seen["limits"]["ocr_tokens"] - seen["usage"]["ocr_tokens"])
         return unused + balances["rollover_tokens"] + balances["purchased_tokens"]
 
-    async def update(self, start, end, price: str = "price_basic_y") -> None:
-        changed = subscription(self.stripe_id, price=price, start=start, end=end)
+    async def update(self, start, end, price: str = "price_basic_y", status: str = "active") -> None:
+        changed = subscription(self.stripe_id, price=price, start=start, end=end, status=status)
         self.stripe_api.subscriptions[self.stripe_id] = changed
         await self.accepts("customer.subscription.updated", changed)
 
@@ -218,21 +219,15 @@ async def test_a_renewal_the_previous_version_carried_over_is_not_carried_again(
     assert await reader.available() == 1000
 
 
-async def test_an_invoice_for_the_period_it_opens_carries_nothing_over(subscribe, set_time):
-    reader = await subscribe()
-    set_time(YEAR)
-    names_the_new_year = invoice(
-        "in_1",
-        reader.stripe_id,
-        reason="subscription_cycle",
-        start=YEAR,
-        end=NEXT_YEAR,
-        lines=[invoice_line(YEAR, NEXT_YEAR)],
-    )
+async def test_a_renewal_under_way_while_the_version_changes_is_carried_over_once(subscribe, set_time):
+    """The previous version had moved the subscription to its new period, and left no row where nothing was used."""
+    reader = await subscribe("monthly", start=DAYS[1], end=DAYS[2])
+    set_time(DAYS[1])
 
-    await reader.accepts("invoice.payment_succeeded", names_the_new_year)
+    for _ in range(2):
+        await reader.pay(DAYS[0], DAYS[1], DAYS[2])
 
-    assert await reader.available() == 1000
+    assert await reader.available() == 1000 + 1000
 
 
 async def test_requests_racing_into_a_new_month_carry_the_last_one_over_once(subscribe, set_time):
@@ -300,6 +295,16 @@ async def test_a_subscriber_whose_access_ended_keeps_what_was_carried_over_and_g
     # Access again: what is there now is what the ended year left, less what was used since.
     await reader.accepts("checkout.session.completed", _checkout(reader, stripe_api, DAYS[5], DAYS[6]))
     assert await reader.available() == 2 * 1000 - 500 + 1000
+
+
+async def test_a_change_of_tier_told_with_the_end_of_access_opens_no_month(subscribe, set_time, plus):
+    reader = await subscribe()
+    set_time(DAYS[2])
+
+    await reader.update(YEAR, NEXT_YEAR, "price_plus_y", status="canceled")
+
+    seen = await reader.see()
+    assert (seen["plan"]["tier"], seen["period"]) == ("free", None)
 
 
 def _checkout(reader: Reader, stripe_api, start, end) -> dict:

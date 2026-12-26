@@ -641,10 +641,7 @@ async def _handle_invoice_paid(invoice: stripe.Invoice, db: DbSession) -> None:
 
     ended_period_start = datetime.fromtimestamp(invoice.period_start, tz=dt.UTC)
     ended_period_end = datetime.fromtimestamp(invoice.period_end, tz=dt.UTC)
-    if new_period_start and ended_period_start >= new_period_start:
-        log.error("Renewal invoice names no ended period, cannot process rollover")
-    else:
-        await carry_over_renewed_period(subscription, ended_period_start, ended_period_end, db)
+    await carry_over_renewed_period(subscription, ended_period_start, ended_period_end, db)
     await db.commit()
 
 
