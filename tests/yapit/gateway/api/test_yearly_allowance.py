@@ -153,13 +153,18 @@ async def test_a_yearly_and_a_monthly_subscriber_have_the_same_balances_all_year
 
 
 async def test_months_nobody_asked_for_anything_in_are_carried_over_by_the_next_request(subscribe, set_time):
-    reader = await subscribe()
+    reader = await subscribe(purchased_tokens=300, purchased_voice_chars=30)
     set_time(YEAR)
     await reader.use(400)
 
     set_time(DAYS[8])
     for _ in range(2):
-        assert await reader.available() == 600 + 7 * 1000 + 1000
+        assert (await reader.see())["extra_balances"] == {
+            "rollover_tokens": 600 + 7 * 1000,
+            "rollover_voice_chars": 60 + 7 * 100,
+            "purchased_tokens": 300,
+            "purchased_voice_chars": 30,
+        }
         await reader.use(0)
 
 
@@ -242,6 +247,26 @@ async def test_requests_racing_into_a_new_month_carry_the_last_one_over_once(sub
     assert (seen["usage"]["ocr_tokens"], seen["extra_balances"]["rollover_tokens"]) == (500, 600)
 
 
+async def test_a_renewal_whose_events_race_carries_the_year_over_once(subscribe, set_time, stripe_api):
+    reader = await subscribe()
+    set_time(YEAR)
+    await reader.use(400)
+
+    set_time(NEXT_YEAR + DAY)
+    stripe_api.subscriptions[reader.stripe_id] = subscription(
+        reader.stripe_id, price="price_basic_y", start=NEXT_YEAR, end=YEAR_AFTER
+    )
+    await asyncio.gather(
+        reader.update(NEXT_YEAR, YEAR_AFTER),
+        reader.pay(YEAR, NEXT_YEAR, YEAR_AFTER),
+        reader.pay(YEAR, NEXT_YEAR, YEAR_AFTER),
+        reader.sync(),
+        reader.use(50),
+    )
+
+    assert await reader.available() == 12 * 1000 - 400 + 1000 - 50
+
+
 @pytest.mark.parametrize("told_by", ["webhook", "sync"])
 async def test_a_change_of_tier_counts_from_the_month_it_happens_in(subscribe, set_time, stripe_api, plus, told_by):
     reader = await subscribe()
@@ -276,6 +301,25 @@ async def test_a_downgrade_at_the_renewal_leaves_the_old_year_its_tier(subscribe
 
 
 @pytest.mark.parametrize("told_by", ["webhook", "sync"])
+async def test_a_downgrade_heard_of_a_month_late_counts_from_the_renewal(
+    subscribe, set_time, stripe_api, plus, told_by
+):
+    reader = await subscribe(plan=plus)
+    set_time(DAYS[13])
+
+    if told_by == "webhook":
+        await reader.update(NEXT_YEAR, YEAR_AFTER, "price_basic_y")
+    else:
+        stripe_api.subscriptions[reader.stripe_id] = subscription(
+            reader.stripe_id, price="price_basic_y", start=NEXT_YEAR, end=YEAR_AFTER
+        )
+        await reader.sync()
+    await reader.pay(YEAR, NEXT_YEAR, YEAR_AFTER)
+
+    assert await reader.available() == 12 * 3000 + 1000 + 1000
+
+
+@pytest.mark.parametrize("told_by", ["webhook", "sync"])
 async def test_a_subscriber_whose_access_ended_keeps_what_was_carried_over_and_gets_no_new_month(
     subscribe, set_time, stripe_api, told_by
 ):
@@ -293,7 +337,7 @@ async def test_a_subscriber_whose_access_ended_keeps_what_was_carried_over_and_g
     await reader.use(500)
 
     # Access again: what is there now is what the ended year left, less what was used since.
-    await reader.accepts("checkout.session.completed", _checkout(reader, stripe_api, DAYS[5], DAYS[6]))
+    await reader.accepts("checkout.session.completed", _checkout(reader, stripe_api, "sub_again", DAYS[5], DAYS[6]))
     assert await reader.available() == 2 * 1000 - 500 + 1000
 
 
@@ -307,15 +351,15 @@ async def test_a_change_of_tier_told_with_the_end_of_access_opens_no_month(subsc
     assert (seen["plan"]["tier"], seen["period"]) == ("free", None)
 
 
-def _checkout(reader: Reader, stripe_api, start, end) -> dict:
-    stripe_api.subscriptions["sub_again"] = subscription(
-        "sub_again", price="price_basic_m", start=start, end=end, plan_tier="basic"
+def _checkout(reader: Reader, stripe_api, stripe_id: str, start, end) -> dict:
+    stripe_api.subscriptions[stripe_id] = subscription(
+        stripe_id, price="price_basic_y", start=start, end=end, plan_tier="basic"
     )
     return {
         "object": "checkout.session",
         "mode": "subscription",
         "metadata": {"user_id": reader.id},
-        "subscription": "sub_again",
+        "subscription": stripe_id,
         "customer": "cus_1",
     }
 
@@ -323,11 +367,12 @@ def _checkout(reader: Reader, stripe_api, start, end) -> dict:
 async def test_a_checkout_delivered_again_in_the_next_year_keeps_the_old_years_months(subscribe, set_time, stripe_api):
     reader = await subscribe()
     set_time(NEXT_YEAR)
-    checkout = _checkout(reader, stripe_api, NEXT_YEAR, YEAR_AFTER)
+    checkout = _checkout(reader, stripe_api, reader.stripe_id, NEXT_YEAR, YEAR_AFTER)
 
     await reader.accepts("checkout.session.completed", checkout)
+    await reader.pay(YEAR, NEXT_YEAR, YEAR_AFTER)
 
-    assert await reader.available() == 11 * 1000 + 1000
+    assert await reader.available() == 12 * 1000 + 1000
 
 
 async def test_the_reader_sees_the_month_and_the_year(subscribe, set_time, kokoro):
@@ -346,10 +391,10 @@ async def test_the_reader_sees_the_month_and_the_year(subscribe, set_time, kokor
 
 
 async def test_an_extended_trial_goes_on_as_one_month(subscribe, set_time):
-    reader = await subscribe(start=YEAR, end=YEAR + 3 * DAY)
+    reader = await subscribe(start=YEAR, end=YEAR + 3 * DAY, status=SubscriptionStatus.trialing)
     set_time(YEAR)
     await reader.use(400)
-    await reader.update(YEAR, YEAR + 10 * DAY)
+    await reader.update(YEAR, YEAR + 10 * DAY, status="trialing")
     set_time(YEAR + 5 * DAY)
     await reader.use(100)
 

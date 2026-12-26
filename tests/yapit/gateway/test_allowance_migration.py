@@ -103,7 +103,7 @@ async def test_in_its_first_month_a_year_goes_on_with_what_was_left(database, db
     upgrade_to_head()
 
     assert await tokens_available(db) == LEFT
-    second_month = allowance_months(start, end)[1].start
+    second_month = start.replace(year=start.year + start.month // 12, month=start.month % 12 + 1)
     assert datetime.fromisoformat((await get_usage_summary("reader", db))["period"]["end"]) == second_month
     await record_usage("reader", UsageType.ocr_tokens, 100, db)
     assert await tokens_available(db) == LEFT - 100
@@ -112,10 +112,14 @@ async def test_in_its_first_month_a_year_goes_on_with_what_was_left(database, db
     assert await tokens_available(db) == LEFT - 100 + LIMIT
 
 
-@pytest.mark.parametrize("used", [USED, LIMIT, None], ids=["some used", "all used", "never used"])
-async def test_later_a_year_starts_afresh_in_the_month_it_is_in(database, db, monkeypatch, used):
+@pytest.mark.parametrize(
+    "used, status",
+    [(USED, "active"), (LIMIT, "active"), (None, "active"), (USED, "past_due")],
+    ids=["some used", "all used", "never used", "payment overdue"],
+)
+async def test_later_a_year_starts_afresh_in_the_month_it_is_in(database, db, monkeypatch, used, status):
     start, end = a_year_begun(days_ago=100)
-    subscribed(database, "reader", start, end, used=used)
+    subscribed(database, "reader", start, end, status=status, used=used)
 
     upgrade_to_head()
 

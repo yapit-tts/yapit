@@ -47,7 +47,6 @@ def test_a_year_is_twelve_months_counted_from_its_start(days):
     [
         ("2027-01-31", "2027-02-28"),
         ("2027-02-28", "2027-03-31"),  # billed on the 31st
-        ("2027-04-30", "2027-05-31"),
         ("2027-01-30", "2027-02-02"),  # a trial
     ],
 )

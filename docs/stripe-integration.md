@@ -83,7 +83,7 @@ Upgrades remain immediate with `always_invoice` proration. Stripe natively keeps
 
 **Grace period fields** (`grace_tier`, `grace_until`, `previous_plan_id`) have been dropped from the `UserSubscription` table (migration `86c4c0dd6eeb`).
 
-### Allowance Months: a Plan's Limits Are per Month (2026-12)
+### Allowance months: a plan's limits are per month (2026-12)
 
 Stripe's billing period is a month or a year, and `UserSubscription.current_period_*` is always Stripe's: the renewal and cancellation dates are read from it.
 `yapit/gateway/allowance.py` splits it into allowance months, one `UsagePeriod` row each, and everything that asks about usage goes through it:
@@ -286,7 +286,7 @@ Fix: With Issue 1 fixed, script now reaches product updates. Re-run `stripe_setu
 ### Debugging Webhook Issues
 - **Webhook 500 errors** — Check gateway container logs for the actual traceback, not just Stripe dashboard/CLI status codes.
 - **Webhook event ordering** — Stripe doesn't guarantee order. `checkout.session.completed` and `customer.subscription.created` can race. We use PostgreSQL `INSERT ON CONFLICT` upserts by `user_id` to handle this atomically.
-- **Webhook idempotency** — Handlers must be idempotent (Stripe retries on non-2xx). UserSubscription is upserted; UsagePeriod rows are written under the subscription's row lock (see Allowance Months). No event ID tracking needed.
+- **Webhook idempotency** — Handlers must be idempotent (Stripe retries on non-2xx). UserSubscription is upserted; UsagePeriod rows are written under the subscription's row lock (see Allowance months). No event ID tracking needed.
 - **subscription.deleted not found** — Idempotent no-op (200). Account deletion anonymizes `user_id` but keeps the row, so webhook lookups fall back to `stripe_subscription_id`. A delete-before-checkout race self-heals: checkout.completed fetches authoritative status from Stripe, and hourly billing sync reconciles any drift. (Previously 500'd to force Stripe retry — caused 3-day retry storms for deleted users.)
 
 ### Assumptions / Corners Cut

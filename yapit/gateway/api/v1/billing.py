@@ -494,7 +494,7 @@ async def _handle_subscription_updated(
         return
 
     # Row exists and matches — apply updates
-    await settle(subscription, db)
+    month = await settle(subscription, db)
     old_status = subscription.status
     new_status = SubscriptionStatus.from_stripe(stripe_sub.status)
 
@@ -513,7 +513,7 @@ async def _handle_subscription_updated(
         )
         new_plan = plan_result.first()
         if new_plan and new_plan.id and new_plan.id != subscription.plan_id:
-            await apply_plan_change(subscription, new_plan, db, log)
+            apply_plan_change(subscription, new_plan, month, log)
 
     subscription.updated = now
     await db.commit()

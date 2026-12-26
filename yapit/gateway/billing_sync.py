@@ -66,7 +66,7 @@ async def sync_subscription(
         if not subscription:
             return False
 
-        await settle(subscription, db)
+        month = await settle(subscription, db)
 
         # Snapshot all reconcilable fields before mutation — can't use
         # db.is_modified() because the select(Plan) query below triggers
@@ -112,7 +112,7 @@ async def sync_subscription(
             )
             plan = plan_result.first()
             if plan and plan.id and plan.id != subscription.plan_id:
-                await apply_plan_change(subscription, plan, db, log)
+                apply_plan_change(subscription, plan, month, log)
 
         if subscription.status == SubscriptionStatus.active and not subscription.ever_paid:
             subscription.ever_paid = True

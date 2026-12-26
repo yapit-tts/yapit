@@ -11,10 +11,13 @@ const MONTH_ENDS = "2027-02-28T12:00:00+00:00";
 const day = (moment: string) => new Date(moment).toLocaleDateString();
 
 describe("the subscriber's plan", () => {
-  it("shows a yearly plan's renewal and when the month's quota starts again", async () => {
-    renderPage({ monthEnds: MONTH_ENDS, periodEnds: YEAR_ENDS });
+  it.each([
+    ["Renews", null],
+    ["Access until", YEAR_ENDS],
+  ])("shows until when a yearly plan runs (%s) and when the month's quota starts again", async (runs, cancelAt) => {
+    renderPage({ monthEnds: MONTH_ENDS, periodEnds: YEAR_ENDS, cancelAt });
 
-    expect(await screen.findByText(`Renews ${day(YEAR_ENDS)}`)).toBeInTheDocument();
+    expect(await screen.findByText(`${runs} ${day(YEAR_ENDS)}`)).toBeInTheDocument();
     expect(screen.getByText(`Fresh quota on ${day(MONTH_ENDS)}`)).toBeInTheDocument();
     expect(screen.getByText("2M / 5M")).toBeInTheDocument();
   });

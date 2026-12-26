@@ -1,35 +1,36 @@
 """Shared billing business logic.
 
-Used by both the webhook handlers (api/v1/billing.py) and the reconciliation loop (billing_sync.py).
+Pure functions that operate on domain models. Used by both the webhook
+handlers (api/v1/billing.py) and the reconciliation loop (billing_sync.py).
 """
 
-from sqlmodel.ext.asyncio.session import AsyncSession
-
-from yapit.gateway.allowance import settle
 from yapit.gateway.domain_models import (
     Plan,
+    UsagePeriod,
     UserSubscription,
     tier_rank,
 )
 
 
-async def apply_plan_change(
+def apply_plan_change(
     subscription: UserSubscription,
     new_plan: Plan,
-    db: AsyncSession,
+    month: UsagePeriod | None,
     log,
 ) -> None:
-    """Update the plan of the subscription and of its current allowance month, and track highest tier.
+    """Update subscription plan and track highest tier.
+
+    `month` is what `settle` returned before the subscription was changed. It takes the new plan too, unless
+    the subscription has since moved to a new billing period: then it is the old period's last month.
 
     Caller must ensure new_plan.id != subscription.plan_id before calling.
     Mutates subscription in-place; caller is responsible for committing.
     """
-    month = await settle(subscription, db)
     old_tier = subscription.plan.tier
     assert new_plan.id is not None
 
     subscription.plan_id = new_plan.id
-    if month:
+    if month and month.period_start >= subscription.current_period_start:
         month.plan_id = new_plan.id
     if tier_rank(new_plan.tier) > tier_rank(subscription.highest_tier_subscribed):
         subscription.highest_tier_subscribed = new_plan.tier

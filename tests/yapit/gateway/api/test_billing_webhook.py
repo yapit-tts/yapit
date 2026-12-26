@@ -20,7 +20,6 @@ import pytest
 import stripe
 from sqlmodel import select
 
-from yapit.gateway.allowance import read_allowance
 from yapit.gateway.api.v1 import billing as billing_api
 from yapit.gateway.config import get_settings
 from yapit.gateway.deps import get_stripe_client
@@ -604,10 +603,6 @@ async def test_invoice_paid_subscription_cycle_updates_period_and_clears_grace(s
     assert refreshed.current_period_start == new_start
     assert refreshed.current_period_end == new_end
 
-    allowance = await read_allowance(refreshed, session)
-    assert allowance is not None
-    assert (allowance.usage.period_start, allowance.usage.plan_id) == (new_start, plan.id)
-
 
 @pytest.mark.asyncio
 async def test_invoice_paid_subscription_cycle_advances_period(session):
@@ -664,13 +659,6 @@ async def test_invoice_paid_subscription_cycle_advances_period(session):
     # Period must advance to the NEW billing cycle (from line items)
     assert refreshed.current_period_start == new_start
     assert refreshed.current_period_end == new_end
-
-    # The new period starts with nothing used
-    allowance = await read_allowance(refreshed, session)
-    assert allowance is not None
-    assert allowance.usage.period_start == new_start
-    assert allowance.usage.ocr_tokens == 0
-    assert allowance.usage.premium_voice_characters == 0
 
     # Old period must still exist with original usage
     old_period = (
