@@ -56,10 +56,6 @@ const appBody = () =>
         The text of a shared document at <code>/listen/{"{id}"}</code> is at <code>/listen/{"{id}"}/md</code>, as
         markdown.
       </p>
-      <p>
-        What Yapit is: <a href="/about" className="text-primary underline">About</a>,{" "}
-        <a href="/tips" className="text-primary underline">Tips</a>.
-      </p>
     </div>,
   );
 
