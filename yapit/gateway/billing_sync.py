@@ -169,41 +169,40 @@ LEADER_LOCK_KEY = "billing_sync:leader"
 LEADER_LOCK_TTL_S = 3600  # Same as sync interval — if a run takes this long, something is very wrong
 
 
-async def run_billing_sync_loop(stripe_secret_key: str, redis_client: Redis, interval_s: int = 3600) -> None:
+async def run_billing_sync_loop(client: stripe.StripeClient, redis_client: Redis, interval_s: int = 3600) -> None:
     """Background task: reconcile all subscriptions with Stripe every interval_s."""
-    client = stripe.StripeClient(stripe_secret_key, max_network_retries=2)
     await asyncio.sleep(120)
-
     while True:
         try:
             # Leader lock: only one gateway instance runs the sync
-            if not await redis_client.set(LEADER_LOCK_KEY, "1", nx=True, ex=LEADER_LOCK_TTL_S):
-                await asyncio.sleep(interval_s)
-                continue
-
-            async with create_session() as db:
-                result = await db.exec(
-                    select(
-                        UserSubscription.user_id,
-                        UserSubscription.stripe_subscription_id,
-                    ).where(col(UserSubscription.stripe_subscription_id).is_not(None))
-                )
-                sub_refs = result.all()
-
-            drift_count = 0
-            for user_id, stripe_sub_id in sub_refs:
-                try:
-                    if await sync_subscription(user_id, stripe_sub_id, client):
-                        drift_count += 1
-                except Exception:
-                    logger.bind(user_id=user_id).exception("Billing sync failed for subscription")
-
-            log = logger.bind(total=len(sub_refs), drift=drift_count)
-            if drift_count:
-                log.warning("Billing sync complete")
-            else:
-                log.info("Billing sync complete")
+            if await redis_client.set(LEADER_LOCK_KEY, "1", nx=True, ex=LEADER_LOCK_TTL_S):
+                await _sync_all_subscriptions(client)
         except Exception:
             logger.exception("Billing sync loop error")
 
         await asyncio.sleep(interval_s)
+
+
+async def _sync_all_subscriptions(client: stripe.StripeClient) -> None:
+    async with create_session() as db:
+        result = await db.exec(
+            select(
+                UserSubscription.user_id,
+                UserSubscription.stripe_subscription_id,
+            ).where(col(UserSubscription.stripe_subscription_id).is_not(None))
+        )
+        sub_refs = result.all()
+
+    drift_count = 0
+    for user_id, stripe_sub_id in sub_refs:
+        try:
+            if await sync_subscription(user_id, stripe_sub_id, client):
+                drift_count += 1
+        except Exception:
+            logger.bind(user_id=user_id).exception("Billing sync failed for subscription")
+
+    log = logger.bind(total=len(sub_refs), drift=drift_count)
+    if drift_count:
+        log.warning("Billing sync complete")
+    else:
+        log.info("Billing sync complete")

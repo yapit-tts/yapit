@@ -2,6 +2,7 @@
 
 import datetime as dt
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 
 from loguru import logger
@@ -95,37 +96,36 @@ async def get_or_create_usage_period(
     return result.one()
 
 
+# The column holding a usage type, under one name on Plan (what it allows) and on UsagePeriod (what was used).
+_COLUMN = {
+    UsageType.server_kokoro: "server_kokoro_characters",
+    UsageType.premium_voice: "premium_voice_characters",
+    UsageType.ocr_tokens: "ocr_tokens",
+}
+
+
+@dataclass(frozen=True)
+class _ExtraBalances:
+    """The columns of UserSubscription a usage type spills into once the plan's allowance is used up."""
+
+    rollover: str
+    purchased: str
+
+
+_EXTRA_BALANCES = {
+    UsageType.premium_voice: _ExtraBalances(rollover="rollover_voice_chars", purchased="purchased_voice_chars"),
+    UsageType.ocr_tokens: _ExtraBalances(rollover="rollover_tokens", purchased="purchased_tokens"),
+}
+
+
 def get_limit_for_usage_type(plan: Plan, usage_type: UsageType) -> int | None:
     """Get the limit for a usage type from a plan. None means unlimited."""
-    match usage_type:
-        case UsageType.server_kokoro:
-            return plan.server_kokoro_characters
-        case UsageType.premium_voice:
-            return plan.premium_voice_characters
-        case UsageType.ocr_tokens:
-            return plan.ocr_tokens
-
-
-def _get_current_usage(usage_period: UsagePeriod, usage_type: UsageType) -> int:
-    """Get current usage for a type from a usage period."""
-    match usage_type:
-        case UsageType.server_kokoro:
-            return usage_period.server_kokoro_characters
-        case UsageType.premium_voice:
-            return usage_period.premium_voice_characters
-        case UsageType.ocr_tokens:
-            return usage_period.ocr_tokens
+    return getattr(plan, _COLUMN[usage_type])
 
 
 def _increment_usage(usage_period: UsagePeriod, usage_type: UsageType, amount: int) -> None:
-    """Increment usage counter for a type."""
-    match usage_type:
-        case UsageType.server_kokoro:
-            usage_period.server_kokoro_characters += amount
-        case UsageType.premium_voice:
-            usage_period.premium_voice_characters += amount
-        case UsageType.ocr_tokens:
-            usage_period.ocr_tokens += amount
+    column = _COLUMN[usage_type]
+    setattr(usage_period, column, getattr(usage_period, column) + amount)
 
 
 def _get_total_available(
@@ -138,20 +138,10 @@ def _get_total_available(
     Note: rollover can be negative (debt from past overages). A negative
     rollover reduces total_available, potentially blocking new operations.
     """
-    if not subscription:
+    extra = _EXTRA_BALANCES.get(usage_type)
+    if not subscription or not extra:
         return subscription_remaining
-
-    match usage_type:
-        case UsageType.ocr_tokens:
-            rollover = subscription.rollover_tokens
-            purchased = subscription.purchased_tokens
-        case UsageType.premium_voice:
-            rollover = subscription.rollover_voice_chars
-            purchased = subscription.purchased_voice_chars
-        case _:
-            return subscription_remaining
-
-    return subscription_remaining + rollover + purchased
+    return subscription_remaining + getattr(subscription, extra.rollover) + getattr(subscription, extra.purchased)
 
 
 async def get_available_usage(
@@ -185,7 +175,7 @@ async def get_available_usage(
     current = 0
     if subscription and subscription.status in ENTITLED_STATUSES:
         usage_period = await get_or_create_usage_period(user_id, subscription, db)
-        current = _get_current_usage(usage_period, usage_type)
+        current = getattr(usage_period, _COLUMN[usage_type])
 
     subscription_remaining = max(0, limit - current)
     total_available = _get_total_available(subscription, usage_type, subscription_remaining)
@@ -230,7 +220,7 @@ def _consume_from_tiers(
 ) -> dict:
     """Consume usage from subscription → rollover → purchased. Returns breakdown."""
     # Get current period usage and limit
-    current = _get_current_usage(usage_period, usage_type)
+    current = getattr(usage_period, _COLUMN[usage_type])
     limit = get_limit_for_usage_type(plan, usage_type) or 0
 
     subscription_remaining = max(0, limit - current)
@@ -248,49 +238,24 @@ def _consume_from_tiers(
         return breakdown
 
     # Consume from: rollover (if positive) → purchased (pure, to 0) → rollover (debt)
-    match usage_type:
-        case UsageType.ocr_tokens:
-            # Only consume from rollover if positive
-            if subscription.rollover_tokens > 0:
-                from_rollover = min(remaining, subscription.rollover_tokens)
-                subscription.rollover_tokens -= from_rollover
-                remaining -= from_rollover
-                breakdown["from_rollover"] = from_rollover
+    extra = _EXTRA_BALANCES[usage_type]
+    rollover = getattr(subscription, extra.rollover)
+    purchased = getattr(subscription, extra.purchased)
 
-            # Consume from purchased (pure pool, stops at 0)
-            if remaining > 0 and subscription.purchased_tokens > 0:
-                from_purchased = min(remaining, subscription.purchased_tokens)
-                subscription.purchased_tokens -= from_purchased
-                remaining -= from_purchased
-                breakdown["from_purchased"] = from_purchased
+    from_rollover = min(remaining, max(0, rollover))
+    remaining -= from_rollover
+    from_purchased = min(remaining, max(0, purchased))
+    overflow = remaining - from_purchased
 
-            # Any overflow goes to rollover as debt
-            if remaining > 0:
-                subscription.rollover_tokens -= remaining
-                breakdown["overflow_to_debt"] = remaining
-                logger.bind(user_id=subscription.user_id, usage_type="ocr_tokens").warning(
-                    f"rollover_tokens went to debt: {subscription.rollover_tokens} (overflow {remaining})"
-                )
+    setattr(subscription, extra.rollover, rollover - from_rollover - overflow)
+    setattr(subscription, extra.purchased, purchased - from_purchased)
+    breakdown |= {"from_rollover": from_rollover, "from_purchased": from_purchased}
 
-        case UsageType.premium_voice:
-            if subscription.rollover_voice_chars > 0:
-                from_rollover = min(remaining, subscription.rollover_voice_chars)
-                subscription.rollover_voice_chars -= from_rollover
-                remaining -= from_rollover
-                breakdown["from_rollover"] = from_rollover
-
-            if remaining > 0 and subscription.purchased_voice_chars > 0:
-                from_purchased = min(remaining, subscription.purchased_voice_chars)
-                subscription.purchased_voice_chars -= from_purchased
-                remaining -= from_purchased
-                breakdown["from_purchased"] = from_purchased
-
-            if remaining > 0:
-                subscription.rollover_voice_chars -= remaining
-                breakdown["overflow_to_debt"] = remaining
-                logger.bind(user_id=subscription.user_id, usage_type="premium_voice").warning(
-                    f"rollover_voice_chars went to debt: {subscription.rollover_voice_chars} (overflow {remaining})"
-                )
+    if overflow > 0:
+        breakdown["overflow_to_debt"] = overflow
+        logger.bind(user_id=subscription.user_id, usage_type=usage_type.value).warning(
+            f"{extra.rollover} went to debt: {getattr(subscription, extra.rollover)} (overflow {overflow})"
+        )
 
     return breakdown
 
@@ -349,7 +314,7 @@ async def record_usage(
         plan = await get_effective_plan(subscription, db)
         usage_period = await get_or_create_usage_period(user_id, subscription, db)
 
-        if usage_type in (UsageType.ocr_tokens, UsageType.premium_voice):
+        if usage_type in _EXTRA_BALANCES:
             breakdown = _consume_from_tiers(subscription, usage_period, plan, usage_type, amount)
         else:
             _increment_usage(usage_period, usage_type, amount)
@@ -536,18 +501,17 @@ async def _document_breakdown(
     # Resolve document titles via content_hash
     content_hashes = [r.content_hash for r in rows if r.content_hash]
     doc_map: dict[str, tuple[str, str | None]] = {}  # content_hash → (doc_id, title)
-    if content_hashes:
-        docs = (
-            await db.exec(
-                select(Document.content_hash, Document.id, Document.title).where(
-                    col(Document.content_hash).in_(content_hashes),
-                    col(Document.user_id) == user_id,
-                )
+    docs = (
+        await db.exec(
+            select(Document.content_hash, Document.id, Document.title).where(
+                col(Document.content_hash).in_(content_hashes),
+                col(Document.user_id) == user_id,
             )
-        ).all()
-        for d in docs:
-            if d.content_hash not in doc_map:
-                doc_map[d.content_hash] = (str(d.id), d.title)
+        )
+    ).all()
+    for d in docs:
+        if d.content_hash not in doc_map:
+            doc_map[d.content_hash] = (str(d.id), d.title)
 
     return [
         {

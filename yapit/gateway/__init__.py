@@ -34,7 +34,7 @@ from yapit.gateway.cache import Cache
 from yapit.gateway.cache_persister import run_cache_persister
 from yapit.gateway.config import Settings, get_settings
 from yapit.gateway.db import close_db, create_session, init_db, prepare_database
-from yapit.gateway.deps import create_cache, create_image_storage
+from yapit.gateway.deps import create_cache, create_image_storage, get_stripe_client
 from yapit.gateway.document.batch_poller import BatchPoller
 from yapit.gateway.document.defuddle_client import close_defuddle_client, init_defuddle_client
 from yapit.gateway.document.processors.gemini import GeminiExtractor, create_gemini_config
@@ -248,13 +248,10 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(supervised("guest-cleanup", _guest_cleanup_task(app.state.image_storage)))
     )
 
-    if settings.stripe_secret_key:
+    if stripe_client := get_stripe_client(settings):
         background_tasks.append(
             asyncio.create_task(
-                supervised(
-                    "billing-sync",
-                    run_billing_sync_loop(settings.stripe_secret_key, app.state.redis_client),
-                )
+                supervised("billing-sync", run_billing_sync_loop(stripe_client, app.state.redis_client))
             )
         )
 
