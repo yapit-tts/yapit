@@ -2,12 +2,15 @@
 
 import asyncio
 
+import pytest
+
 from tests.deadline import NEVER_S
 from yapit.contracts import TTS_AUDIO_CACHE, TTS_PERSIST, TTS_TIMESTAMPS_CACHE
 from yapit.gateway import cache_persister
 from yapit.gateway.cache_persister import run_cache_persister
 
 from .test_playback import running
+from .test_tts_queue import StandingStill, stop
 
 
 async def finish(redis, variant_hash: str, audio: bytes | None, timestamps: bytes | None = None) -> None:
@@ -59,3 +62,45 @@ async def test_audio_that_finishes_after_a_quiet_time_is_still_persisted(app, pe
         await persisted(1)
 
     assert await cache.exists("late")
+
+
+@pytest.mark.parametrize("command", ["rpop", "mget", "store"])
+async def test_a_batch_being_written_as_the_gateway_stops_reaches_the_disk(app, command):
+    redis, cache = app.state.redis_client, app.state.audio_cache
+    owner = cache if command == "store" else redis
+    under_way = asyncio.Event()
+
+    async def answered_as_it_stops(*args, **options):
+        answer = await getattr(owner, command)(*args, **options)
+        under_way.set()
+        await asyncio.sleep(0)
+        return answer
+
+    calls = {command: answered_as_it_stops}
+    await finish(redis, "one", b"OggS one")
+    await finish(redis, "two", b"OggS two")
+    persister = asyncio.create_task(run_cache_persister(StandingStill(redis, **calls), StandingStill(cache, **calls)))
+    await asyncio.wait_for(under_way.wait(), timeout=NEVER_S)
+    await stop(persister)
+
+    assert await cache.batch_retrieve(["one", "two"]) == {"one": b"OggS one", "two": b"OggS two"}
+
+
+async def test_a_write_that_fails_as_the_gateway_stops_is_reported_and_holds_nothing_up(app, metrics_events):
+    redis = app.state.redis_client
+    writing, full = asyncio.Event(), asyncio.Event()
+
+    async def disk_is_full():
+        writing.set()
+        await full.wait()
+        raise OSError("database or disk is full")
+
+    await finish(redis, "one", b"OggS one")
+    persister = asyncio.create_task(
+        run_cache_persister(redis, StandingStill(app.state.audio_cache, commit=disk_is_full))
+    )
+    await asyncio.wait_for(writing.wait(), timeout=NEVER_S)
+    asyncio.get_running_loop().call_soon(full.set)
+    await stop(persister)
+
+    assert [e["event_type"] for e in metrics_events()] == ["error"]
