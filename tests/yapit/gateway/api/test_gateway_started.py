@@ -2,12 +2,15 @@
 
 import asyncio
 import contextlib
+import json
+import logging
 import socket
 import uuid
 
 import asyncpg
 import httpx
 import pytest
+import uvicorn
 from alembic import command
 from fastapi import FastAPI
 from sqlalchemy.engine import make_url
@@ -111,6 +114,21 @@ async def test_a_gateway_configured_by_its_environment_starts_with_everything_it
         assert app.dependency_overrides[get_settings]() == configured
 
     assert asyncio.all_tasks() == tasks_before
+
+
+async def test_library_warnings_reach_the_gateways_log_file_once_migrations_have_run(own_settings, tmp_path):
+    libraries = ["stripe", "httpx", "uvicorn.error"]
+    uvicorn.Config(create_app)  # sets up uvicorn's loggers, as the server does before it makes the app
+
+    async with serving(create_app(own_settings)):
+        for library in libraries:
+            logging.getLogger(library).info("%s is fine", library)
+            logging.getLogger(library).warning("%s is in trouble", library)
+
+    lines = (tmp_path / "logs" / "gateway.jsonl").read_text().splitlines()
+    messages = [json.loads(line)["record"]["message"] for line in lines]
+    assert [m for m in messages if m.endswith("is in trouble")] == [f"{library} is in trouble" for library in libraries]
+    assert not [m for m in messages if m.endswith("is fine")]
 
 
 async def test_a_selfhosted_database_from_before_alembic_is_upgraded_keeping_its_documents(own_settings):

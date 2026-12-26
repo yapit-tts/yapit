@@ -3,11 +3,16 @@
 ## Unreleased
 
 * **Security:** an uploaded EPUB could make the server read image files from its own disk and fetch addresses on its internal network, and show them to the uploader. EPUBs are now converted sandboxed, with images taken only from the book itself. Every release up to v1.2.1 is affected, so selfhosts should update.
+* When two readers submit the same large PDF for batch extraction at the same time, each now gets their document. Before, the first one's status page stopped working and their document never arrived.
 * EPUB images with brackets or an ampersand in their file name now show.
 * The home page, tips, about, plans, terms, privacy and fetcher pages can be read without JavaScript, each with its own title and description, so search engines and AI assistants see what they say.
 * ChatGPT, Claude and Perplexity get a shared document's text when someone hands them its `/listen/<id>` link. Shared documents stay out of search results.
 * `/llms.txt` says how to add documents from a script, links to markdown, and says where the current prices are, as the plans page does for a reader without JavaScript. A selfhost's pages no longer name yapit.md as their address.
 * A yearly plan now gives its AI tokens and premium voice characters every month, as the monthly plan does, and what a month leaves unused rolls over into the next. The subscription page shows when the next fresh quota comes.
+* Batch mode is no longer offered for images, where it always failed.
+* An equation that stands alone in a list item with a list under it now shows.
+* A link to an empty file is refused with a message that says so.
+* Warnings and errors from the libraries the gateway uses are in `gateway.jsonl` again.
 
 ## v1.2.1 — 2026-12-26
 

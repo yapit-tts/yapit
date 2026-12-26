@@ -12,7 +12,7 @@ from typing import TypedDict
 from google import genai
 from google.genai import types
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 
 from yapit.gateway.metrics import log_event
@@ -25,7 +25,6 @@ class BatchPageRequest(TypedDict):
 
 
 BATCH_JOB_TTL_SECONDS = 48 * 60 * 60  # 48 hours
-ACTIVE_BATCH_JOBS_KEY = "active_batch_jobs"
 
 
 class BatchJobStatus(StrEnum):
@@ -56,45 +55,79 @@ class BatchJobInfo(BaseModel):
     poll_count: int = 0
     document_id: str | None = None
     error: str | None = None
+    # Stored by a gateway from before batches were kept per reader
+    by_file_alone: bool = Field(default=False, exclude=True)
 
 
-def _batch_job_key(content_hash: str) -> str:
-    return f"batch:{content_hash}"
+@dataclass(frozen=True)
+class _Store:
+    key_prefix: str
+    active_set: str
 
 
-async def get_batch_job(redis: Redis, content_hash: str) -> BatchJobInfo | None:
-    key = _batch_job_key(content_hash)
-    data = await redis.get(key)
-    if data:
-        return BatchJobInfo.model_validate_json(data)
-    return None
+_BY_READER = _Store("batch_job:", "active_batch_jobs_by_reader")
+# An older gateway polls and writes these for as long as it runs beside this one during a deploy.
+_BY_FILE_ALONE = _Store("batch:", "active_batch_jobs")
+
+
+def _place(job: BatchJobInfo) -> tuple[_Store, str]:
+    if job.by_file_alone:
+        return _BY_FILE_ALONE, job.content_hash
+    return _BY_READER, _reader_and_file(job.user_id, job.content_hash)
+
+
+def _reader_and_file(user_id: str, content_hash: str) -> str:
+    return f"{user_id}:{content_hash}"
+
+
+async def _load(redis: Redis, store: _Store, job_id: str) -> BatchJobInfo | None:
+    data = await redis.get(store.key_prefix + job_id)
+    if data is None:
+        return None
+    job = BatchJobInfo.model_validate_json(data)
+    job.by_file_alone = store is _BY_FILE_ALONE
+    return job
+
+
+async def get_batch_job(redis: Redis, user_id: str, content_hash: str) -> BatchJobInfo | None:
+    if job := await _load(redis, _BY_READER, _reader_and_file(user_id, content_hash)):
+        return job
+    job = await _load(redis, _BY_FILE_ALONE, content_hash)
+    return job if job and job.user_id == user_id else None
 
 
 async def save_batch_job(redis: Redis, job: BatchJobInfo) -> None:
-    key = _batch_job_key(job.content_hash)
-    await redis.set(key, job.model_dump_json(), ex=BATCH_JOB_TTL_SECONDS)
+    """Store the job in place of any other its reader has for the same file."""
+    store, job_id = _place(job)
+    await redis.set(store.key_prefix + job_id, job.model_dump_json(), ex=BATCH_JOB_TTL_SECONDS)
+    if store is _BY_READER:
+        replaced = await _load(redis, _BY_FILE_ALONE, job.content_hash)
+        if replaced and replaced.user_id == job.user_id:
+            await redis.delete(_BY_FILE_ALONE.key_prefix + job.content_hash)
+            await remove_from_active_set(redis, replaced)
 
 
-async def add_to_active_set(redis: Redis, content_hash: str) -> None:
-    await redis.sadd(ACTIVE_BATCH_JOBS_KEY, content_hash)
+async def add_to_active_set(redis: Redis, job: BatchJobInfo) -> None:
+    store, job_id = _place(job)
+    await redis.sadd(store.active_set, job_id)
 
 
-async def remove_from_active_set(redis: Redis, content_hash: str) -> None:
-    await redis.srem(ACTIVE_BATCH_JOBS_KEY, content_hash)
+async def remove_from_active_set(redis: Redis, job: BatchJobInfo) -> None:
+    store, job_id = _place(job)
+    await redis.srem(store.active_set, job_id)
 
 
 async def list_pending_batch_jobs(redis: Redis) -> list[BatchJobInfo]:
     """List all batch jobs that need polling."""
-    content_hashes = await redis.smembers(ACTIVE_BATCH_JOBS_KEY)
     jobs = []
-    for ch in content_hashes:
-        content_hash = ch.decode()
-        job = await get_batch_job(redis, content_hash)
-        if job and job.status in (BatchJobStatus.PENDING, BatchJobStatus.RUNNING):
-            jobs.append(job)
-        elif job is None:
-            # Stale entry — job expired via TTL but Set wasn't cleaned
-            await remove_from_active_set(redis, content_hash)
+    for store in (_BY_READER, _BY_FILE_ALONE):
+        for member in await redis.smembers(store.active_set):
+            job = await _load(redis, store, member.decode())
+            if job and job.status in (BatchJobStatus.PENDING, BatchJobStatus.RUNNING):
+                jobs.append(job)
+            elif job is None:
+                # Stale entry — job expired via TTL but Set wasn't cleaned
+                await redis.srem(store.active_set, member)
     return jobs
 
 
@@ -193,7 +226,7 @@ async def submit_batch_job(
     )
 
     await save_batch_job(redis, job_info)
-    await add_to_active_set(redis, content_hash)
+    await add_to_active_set(redis, job_info)
 
     logger.info(f"Batch job submitted: {job_info.job_name} ({len(page_requests)} pages)")
     await log_event(

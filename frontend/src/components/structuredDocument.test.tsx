@@ -1,6 +1,6 @@
 import { beforeAll, describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { AudioContent, BlockErrorBoundary } from "./structuredDocument";
+import { AudioContent, BlockErrorBoundary, StructuredDocumentView } from "./structuredDocument";
 import type { InlineContent, AudioChunk } from "./structuredDocument";
 import { SettingsProvider } from "@/hooks/useSettings";
 
@@ -99,6 +99,23 @@ describe("AudioContent", () => {
     ];
     const { container } = renderWithSettings(<AudioContent audioChunks={chunks} />);
     expect(container.querySelector("strong")?.textContent).toBe("bold");
+  });
+});
+
+// --- Lists ---
+
+describe("a list item with a list under it", () => {
+  it("shows an equation that is all it says itself", () => {
+    const inner: InlineContent = { type: "list", ordered: false, items: [[{ type: "text", content: "inner" }]] };
+    const item = { ast: [{ type: "math_inline", content: "x" }, inner], audio_chunks: [makeChunk(0, "inner", [inner])] };
+    const block = { type: "list", id: "b0", ordered: false, items: [item], audio_chunks: [] };
+
+    const { container } = renderWithSettings(
+      <StructuredDocumentView structuredContent={JSON.stringify({ version: "1.0", blocks: [block] })} />,
+    );
+
+    expect(container.querySelector("li > .math-inline .katex")).toBeInTheDocument();
+    expect(container.querySelector("li li")?.textContent).toBe("inner");
   });
 });
 
