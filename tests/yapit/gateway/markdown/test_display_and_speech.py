@@ -274,3 +274,24 @@ def test_a_document_with_a_block_over_the_limit_is_still_made():
     made = process_pages_to_document({0: ExtractedPage(markdown=f"> [!NOTE] {title}", images=[])}, transformer)
 
     assert StructuredDocument.model_validate_json(made.structured_content).get_audio_blocks() == [title.strip()]
+
+
+def test_only_the_annotation_itself_is_left_out_of_the_text():
+    doc = transform("$$\nx\n$$\n\n<yap-speak>x</yap-speak>\n\n> First.\n>\n> Second.\n>\n> Third.")
+
+    assert doc.get_audio_blocks() == ["x", "First.", "Second.", "Third."]
+
+
+@pytest.mark.parametrize("shown", ["<yap-show>\n$$\ny\n$$\n</yap-show>", "> [!NOTE] Title\n>\n> $$\n> y\n> $$"])
+def test_an_equation_after_an_annotated_first_one_does_not_say_its_annotation(shown):
+    doc = transform(f"$$\nx\n$$\n\n<yap-speak>x</yap-speak>\n\n{shown}")
+
+    assert doc.get_audio_blocks() in (["x"], ["x", "Title"])
+
+
+@pytest.mark.parametrize("quote", ["> ", "> [!NOTE]\n>\n> "])
+def test_an_equation_in_a_quote_says_its_annotation(quote):
+    [block] = transform(f"{quote}$$\n> x\n> $$\n>\n> <yap-speak>x</yap-speak>").blocks
+
+    [math] = block.blocks
+    assert [chunk.text for chunk in math.audio_chunks] == ["x"]

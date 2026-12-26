@@ -779,7 +779,6 @@ class DocumentTransformer:
         self.splitter = TextSplitter(max_block_chars, soft_limit_mult, min_chunk_size)
         self._block_counter = 0
         self._audio_idx_counter = 0
-        self._skip_indices: set[int] = set()
 
     def _next_block_id(self) -> str:
         id_ = f"b{self._block_counter}"
@@ -795,10 +794,6 @@ class DocumentTransformer:
         """Transform AST root to StructuredDocument."""
         self._block_counter = 0
         self._audio_idx_counter = 0
-        self._skip_indices = set()
-
-        # Pre-process: find display math followed by yap-speak paragraphs
-        self._find_math_annotations(ast)
 
         blocks = self._transform_children(ast)
         doc = StructuredDocument(blocks=blocks)
@@ -892,17 +887,10 @@ class DocumentTransformer:
         for item in footnote_items:
             item.has_ref = item.label in ref_labels
 
-    def _find_math_annotations(self, ast: SyntaxTreeNode) -> None:
-        """Find display math blocks followed by yap-speak annotation paragraphs.
-
-        Marks those paragraphs for skipping.
-        """
-        children = ast.children
-        for i, child in enumerate(children):
-            if child.type == "math_block" and i + 1 < len(children):
-                next_child = children[i + 1]
-                if self._is_speak_only_paragraph(next_child):
-                    self._skip_indices.add(i + 1)
+    def _annotates_math(self, node: SyntaxTreeNode) -> bool:
+        """Whether node is the paragraph right after display math that says what the math does not."""
+        math = node.previous_sibling
+        return math is not None and math.type == "math_block" and self._is_speak_only_paragraph(node)
 
     def _is_speak_only_paragraph(self, node: SyntaxTreeNode) -> bool:
         """Check if paragraph contains only <yap-speak>...</yap-speak>."""
@@ -927,10 +915,7 @@ class DocumentTransformer:
         yap_show_acc: list[ContentBlock] | None = None
         saved_audio_idx = 0
 
-        for i, child in enumerate(node.children):
-            if i in self._skip_indices:
-                continue
-
+        for child in node.children:
             if child.type == "html_block":
                 content = (child.content or "").strip()
 
@@ -944,10 +929,10 @@ class DocumentTransformer:
                         if inner:
                             inner_tree = parse_markdown(inner)
                             for c in inner_tree.children:
-                                yap_show_acc.extend(self._transform_node(c, inner_tree))
+                                yap_show_acc.extend(self._transform_node(c))
                         continue
                     # Self-contained or other html_block — normal dispatch
-                    blocks.extend(self._transform_node(child, parent=node, index=i))
+                    blocks.extend(self._transform_node(child))
                     continue
 
                 # In accumulation mode — check for close tag
@@ -956,7 +941,7 @@ class DocumentTransformer:
                     if before_close:
                         inner_tree = parse_markdown(before_close)
                         for c in inner_tree.children:
-                            yap_show_acc.extend(self._transform_node(c, inner_tree))
+                            yap_show_acc.extend(self._transform_node(c))
                     _strip_audio_recursive(yap_show_acc)
                     self._audio_idx_counter = saved_audio_idx
                     blocks.extend(yap_show_acc)
@@ -965,24 +950,24 @@ class DocumentTransformer:
                 # html_block inside yap-show without close tag — re-parse its content
                 inner_tree = parse_markdown(content)
                 for c in inner_tree.children:
-                    yap_show_acc.extend(self._transform_node(c, inner_tree))
+                    yap_show_acc.extend(self._transform_node(c))
                 continue
 
             if yap_show_acc is not None:
                 if _node_contains_inline_tag(child, YAP_SHOW_CLOSE):
                     # Close tag ended up as html_inline (blank line in yap-show
                     # block causes markdown-it to split it across nodes)
-                    yap_show_acc.extend(self._transform_node(child, parent=node, index=i))
+                    yap_show_acc.extend(self._transform_node(child))
                     _strip_audio_recursive(yap_show_acc)
                     self._audio_idx_counter = saved_audio_idx
                     blocks.extend(yap_show_acc)
                     yap_show_acc = None
                     continue
                 # Non-html_block inside yap-show — transform normally, accumulate
-                yap_show_acc.extend(self._transform_node(child, parent=node, index=i))
+                yap_show_acc.extend(self._transform_node(child))
                 continue
 
-            blocks.extend(self._transform_node(child, parent=node, index=i))
+            blocks.extend(self._transform_node(child))
 
         # Unclosed yap-show at end of document — include content anyway
         if yap_show_acc:
@@ -995,10 +980,10 @@ class DocumentTransformer:
     def _transform_node(
         self,
         node: SyntaxTreeNode,
-        parent: SyntaxTreeNode | None = None,
-        index: int = 0,
     ) -> Sequence[ContentBlock]:
         """Transform a single AST node to ContentBlock(s)."""
+        if self._annotates_math(node):
+            return []
         handlers = {
             "heading": self._transform_heading,
             "paragraph": self._transform_paragraph,
@@ -1009,7 +994,7 @@ class DocumentTransformer:
             "blockquote": self._transform_blockquote,
             "table": self._transform_table,
             "hr": self._transform_hr,
-            "math_block": lambda n: self._transform_math(n, parent, index),
+            "math_block": self._transform_math,
             "footnote_block": self._transform_footnote_block,
             "html_block": self._transform_html_block,
         }
@@ -1464,17 +1449,14 @@ class DocumentTransformer:
     def _transform_math(
         self,
         node: SyntaxTreeNode,
-        parent: SyntaxTreeNode | None,
-        index: int,
     ) -> list[MathBlock]:
         """Transform display math block."""
         content = node.content or ""
 
-        # Check if followed by yap-speak paragraph (already marked for skipping)
+        following = node.next_sibling
         tts_text = ""
-        if parent and index + 1 in self._skip_indices:
-            next_node = parent.children[index + 1]
-            tts_text = self._extract_speak_from_paragraph(next_node)
+        if following and self._annotates_math(following):
+            tts_text = self._extract_speak_from_paragraph(following)
 
         audio_chunks: list[AudioChunk] = []
         if tts_text.strip():
@@ -1539,7 +1521,7 @@ class DocumentTransformer:
             inner_tree = parse_markdown(inner_md)
             blocks: list[ContentBlock] = []
             for child in inner_tree.children:
-                blocks.extend(self._transform_node(child, inner_tree))
+                blocks.extend(self._transform_node(child))
             _strip_audio_recursive(blocks)
             self._audio_idx_counter = saved_audio_idx
             return blocks
