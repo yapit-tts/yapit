@@ -348,6 +348,19 @@ async def test_pages_read_under_the_readers_own_prompt_are_kept_apart_from_the_s
     assert [line["key"] for line in gemini.uploaded] == ["page_0", "page_1"]
 
 
+async def test_a_batch_cancelled_at_gemini_says_it_failed_and_frees_the_readers_balance(
+    client, app, reader, gemini, poller
+):
+    submitted = await submit(client, app)
+    gemini.state = "JOB_STATE_CANCELLED"
+
+    await poller.poll()
+
+    ended = await status(client, submitted)
+    assert (ended["status"], ended["error"]) == ("FAILED", "Job ended with status: FAILED")
+    assert await get_reservation(app.state.redis_client, reader.id, submitted["content_hash"]) is None
+
+
 async def test_the_poller_asks_every_fifteen_seconds_and_through_an_outage(app, gemini, poller, monkeypatch):
     polls: list[str] = []
     waits: list[float] = []

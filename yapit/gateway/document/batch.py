@@ -34,7 +34,7 @@ class BatchJobStatus(StrEnum):
     RUNNING = "RUNNING"
     SUCCEEDED = "SUCCEEDED"
     FAILED = "FAILED"
-    CANCELLED = "CANCELLED"
+    CANCELLED = "CANCELLED"  # only in jobs stored before a cancelled batch counted as failed
     EXPIRED = "EXPIRED"
 
 
@@ -104,7 +104,6 @@ def _map_gemini_state_to_status(state_name: str) -> BatchJobStatus:
         "JOB_STATE_RUNNING": BatchJobStatus.RUNNING,
         "JOB_STATE_SUCCEEDED": BatchJobStatus.SUCCEEDED,
         "JOB_STATE_FAILED": BatchJobStatus.FAILED,
-        "JOB_STATE_CANCELLED": BatchJobStatus.CANCELLED,
         "JOB_STATE_EXPIRED": BatchJobStatus.EXPIRED,
     }
     return mapping.get(state_name, BatchJobStatus.FAILED)
