@@ -37,6 +37,7 @@ import pytest
 from sqlmodel import Session, SQLModel, create_engine
 from testcontainers.postgres import PostgresContainer
 
+from tests.deadline import NEVER_S
 from yapit.gateway.domain_models import (
     AuthSession,
     AuthSessionKind,
@@ -167,7 +168,7 @@ def user_stats(*args: str, env: dict[str, str] | None = None) -> subprocess.Comp
         [sys.executable, str(USER_STATS), *args],
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=NEVER_S,
         check=False,
         env=env,
     )

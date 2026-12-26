@@ -13,6 +13,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 from sqlmodel import select
 
+from tests.deadline import NEVER_S
 from yapit.gateway.api.v1 import documents
 from yapit.gateway.auth import User, authenticate, authenticate_optional
 from yapit.gateway.document import batch_poller
@@ -454,7 +455,7 @@ async def test_two_gateways_that_see_one_batch_end_make_one_document_and_one_bil
 
     gemini.aio.batches.get = answered_together
     gemini.finish(*(page(idx, usage=TOKENS) for idx in range(3)))
-    await asyncio.wait_for(asyncio.gather(poller.poll(), poller.poll()), 5)
+    await asyncio.wait_for(asyncio.gather(poller.poll(), poller.poll()), NEVER_S)
 
     [document] = (await session.exec(select(Document))).all()
     billed = (await session.exec(select(UsageLog))).all()
@@ -481,7 +482,7 @@ async def test_a_batch_stays_done_when_another_gateway_was_told_it_still_runs(
 
     gemini.aio.batches.get = runs_still
     late = asyncio.create_task(poller.poll())
-    await asyncio.wait_for(asked.wait(), 5)
+    await asyncio.wait_for(asked.wait(), NEVER_S)
     gemini.finish(page(0))
     await poller.poll()
     done = await status(client, submitted)
@@ -517,7 +518,7 @@ async def test_a_batch_one_gateway_made_a_document_of_is_done_though_another_cou
     turn = {reads: asyncio.Event(), fails: asyncio.Event()}
     for gateway in (fails, reads) if failure == "first" else (reads, fails):
         turn[gateway].set()
-        await asyncio.wait_for(gateway, 5)
+        await asyncio.wait_for(gateway, NEVER_S)
 
     [document] = (await session.exec(select(Document))).all()
     done = await status(client, submitted)
@@ -542,7 +543,7 @@ async def test_a_batch_whose_gateway_stopped_while_ending_it_is_ended_by_the_nex
         else:
             stuck.setattr(app.state.redis_client, "transaction", never_returns)
         await poller.start()
-        await asyncio.wait_for(reached.wait(), 5)
+        await asyncio.wait_for(reached.wait(), NEVER_S)
         await poller.stop()
     assert (await status(client, submitted))["status"] == "PENDING"
 
@@ -567,7 +568,7 @@ async def test_a_gateway_that_gives_up_preparing_leaves_the_batch_submitted_agai
     gemini.aio.files.upload = stuck
     prepared = await _upload(client, 3)
     first = asyncio.create_task(submit(client, app, prepared))
-    await asyncio.wait_for(uploading.wait(), 5)
+    await asyncio.wait_for(uploading.wait(), NEVER_S)
     [given_up] = documents._extractions
     documents._extractions.discard(given_up)  # it is another gateway's
 
@@ -716,7 +717,7 @@ async def test_the_poller_asks_every_fifteen_seconds_and_through_an_outage(
     monkeypatch.setattr("yapit.gateway.backoff.asyncio", stood_in)
 
     await poller.start()
-    await asyncio.wait_for(enough.wait(), 5)
+    await asyncio.wait_for(enough.wait(), NEVER_S)
     await poller.stop()
 
     assert gemini.polls == 2

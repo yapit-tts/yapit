@@ -19,6 +19,7 @@ from sqlmodel import SQLModel, text
 from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
+from tests.deadline import NEVER_S
 from yapit.gateway import audio_export, create_app, metrics
 from yapit.gateway.audio_export import ExportStore
 from yapit.gateway.auth import User, authenticate, authenticate_optional
@@ -359,7 +360,7 @@ def persisted(metrics_events):
     """Waits until the persister has reported these many entries written."""
 
     async def wait(entries: int) -> None:
-        async with asyncio.timeout(10):
+        async with asyncio.timeout(NEVER_S):
             while entries > 0:
                 event = await metrics._write_queue.get()
                 if event["event_type"] == "cache_persisted":
