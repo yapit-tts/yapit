@@ -4,6 +4,7 @@
 
 * Playing a long book no longer holds up everyone else on the server. Before, each request for audio from a book as long as *War and Peace* stopped all other requests for several seconds.
 * Opening the library no longer makes the server load the whole text of every document it lists, several megabytes for a long book.
+* Selfhosts updating from v1.2.1 or earlier: let batch extractions finish first. A batch still running then never becomes a document, and its status page only says that the check failed.
 
 ## v1.3.0 — 2026-12-26
 
