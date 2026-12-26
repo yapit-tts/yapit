@@ -87,6 +87,8 @@ def _test_settings(postgres_container, redis_container, tmp_path_factory):
         audio_export_dir=str(scratch / "audio_exports"),
         document_cache_config=CacheConfig(path=str(scratch / "document_cache")),
         extraction_cache_config=CacheConfig(path=str(scratch / "extraction_cache")),
+        image_storage_type="local",
+        images_dir=str(scratch / "images"),
         app_url=APP_URL,
         smtp_host="",
         tts_processors_file="tests/empty_processors.json",
