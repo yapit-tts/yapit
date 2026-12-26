@@ -3,6 +3,7 @@
 Pandoc, sandboxed, handles EPUB parsing, spine ordering, MathML→LaTeX, tables,
 footnotes, and XHTML→markdown.
 Images are read from the EPUB's ZIP.
+Whatever reads a book, or text made from one, is called through `within_limits`.
 """
 
 import asyncio
@@ -16,17 +17,20 @@ import re
 import subprocess
 import zipfile
 import zlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from copy import copy
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import PurePosixPath
 from urllib.parse import unquote, unquote_to_bytes
 from xml.etree import ElementTree as ET
+from xml.parsers import expat
 
 from loguru import logger
 
+from yapit.gateway.document.contained import run_contained
 from yapit.gateway.document.types import ExtractedPage, PageResult, ProcessorConfig, cpu_executor
+from yapit.gateway.exceptions import ValidationError
 from yapit.gateway.markdown.transformer import informative_alt
 from yapit.gateway.storage import ImageStorage
 
@@ -40,8 +44,14 @@ config = ProcessorConfig(
     extraction_cache_prefix=None,
 )
 
-PANDOC_TIMEOUT_SECONDS = 60
-PANDOC_MEMORY_LIMIT = 2 * 1024**3
+# Shorter than any proxy in front of the gateway waits: the uploader's request is held meanwhile.
+UPLOAD_SECONDS = 30
+CONVERT_SECONDS = 120
+IMAGE_STORE_SECONDS = 120
+# From markdown to the stored document.
+STRUCTURE_SECONDS = 60
+# For each process: a book's own, and the pandoc it runs.
+MEMORY_LIMIT = 2 * 1024**3
 
 MAX_UNCOMPRESSED_SIZE = 200 * 1024 * 1024
 MAX_ZIP_ENTRIES = 500
@@ -70,8 +80,20 @@ _PRESENTATION_IMG = re.compile(r'<img\s[^>]*role="presentation"[^>]*/?\s*>')
 _TOC_SECTION = re.compile(r"\n#{1,2}\s+(?:Contents|Table of Contents)\s*\n(?:(?!\n#).)*", re.DOTALL)
 _BLANK_LINES = re.compile(r"\n{3,}")
 
+_PANDOC_NO_MEMORY = re.compile(r"out of memory|Cannot allocate memory|heap exhausted", re.IGNORECASE)
+
 _PX_VALUE = re.compile(r"(\d+(?:\.\d+)?)(?:px)?")
 _MARKDOWN_PUNCTUATION = re.compile(r"[!-/:-@\[-`{-~]")
+
+
+def within_limits[T](seconds: float, task: Callable[..., T], *args: object) -> T:
+    """Call `task` apart from the gateway, and refuse the book that needs more than `seconds` or MEMORY_LIMIT."""
+    try:
+        return run_contained(seconds, MEMORY_LIMIT, task, *args)
+    except TimeoutError as e:
+        raise ValidationError("This EPUB takes too long to convert.") from e
+    except MemoryError as e:
+        raise ValidationError("This EPUB takes too much memory to convert.") from e
 
 
 @dataclass(frozen=True)
@@ -173,6 +195,15 @@ _ESCAPED_BRACKETS_AROUND_FOOTNOTES = re.compile(r"\\\[((?:\[\^\d+\](?:,\s*)?)+)\
 _SPRINGER_BIBLIOGRAPHY = re.compile(r"\n\nBibliography\n(?:\n+\d+\\\.\n+[^\n]+)+")
 
 
+def _parse_xml(text: str | bytes) -> ET.Element:
+    try:
+        return ET.fromstring(text)
+    except ET.ParseError as e:
+        if e.code == expat.errors.codes[expat.errors.XML_ERROR_NO_MEMORY]:
+            raise MemoryError from e
+        raise
+
+
 def _get_text_content(el: ET.Element) -> str:
     """Get all text content from an XML element, stripping tags."""
     return "".join(el.itertext()).strip()
@@ -271,7 +302,7 @@ def extract_footnotes_from_zip(content: bytes) -> dict[str, str]:
                 # Strip XML namespace declarations so ET gives us clean tag names
                 xhtml = re.sub(r'\s+xmlns(?::\w+)?="[^"]*"', "", xhtml)
                 xhtml = re.sub(r"\bepub:", "", xhtml)
-                root = ET.fromstring(xhtml)
+                root = _parse_xml(xhtml)
             except (ET.ParseError, KeyError):
                 continue
 
@@ -368,7 +399,7 @@ def convert_footnotes(markdown: str, notes: dict[str, str]) -> str:
 
 def _opf_path(epub: zipfile.ZipFile) -> str | None:
     """Path in the ZIP of the OPF, the package file that lists the book's contents."""
-    container = ET.fromstring(epub.read("META-INF/container.xml"))
+    container = _parse_xml(epub.read("META-INF/container.xml"))
     rootfile = container.find(".//{*}rootfile")
     return None if rootfile is None else rootfile.get("full-path", "")
 
@@ -376,15 +407,16 @@ def _opf_path(epub: zipfile.ZipFile) -> str | None:
 def extract_document_info(content: bytes) -> tuple[int, str | None]:
     """Extract title from EPUB metadata via OPF.
 
-    Raises on corrupt/invalid EPUBs (bad ZIP, missing container.xml).
+    Raises on EPUBs past the size limits and on corrupt/invalid ones (bad ZIP, missing container.xml).
     Returns (1, None) only when the EPUB is valid but has no title element.
     """
+    _validate_epub_zip(content)
     with zipfile.ZipFile(BytesIO(content)) as zf:
         opf_path = _opf_path(zf)
         if opf_path is None:
             return 1, None
 
-        opf = ET.fromstring(zf.read(opf_path))
+        opf = _parse_xml(zf.read(opf_path))
 
         for ns_uri in ["http://purl.org/dc/elements/1.1/", "http://purl.org/dc/terms/"]:
             title_el = opf.find(f".//{{{ns_uri}}}title")
@@ -396,15 +428,16 @@ def extract_document_info(content: bytes) -> tuple[int, str | None]:
 
 def _pandoc(*args: str, stdin: bytes) -> bytes:
     result = subprocess.run(
-        ["sh", "-c", 'ulimit -d "$0" && exec pandoc --sandbox "$@"', str(PANDOC_MEMORY_LIMIT // 1024), *args],
+        ["pandoc", "--sandbox", *args],
         input=stdin,
         capture_output=True,
-        timeout=PANDOC_TIMEOUT_SECONDS,
         check=False,
     )
     if result.returncode != 0:
         stderr = result.stderr.decode(errors="replace")
         logger.error("pandoc failed (exit {code}): {stderr}", code=result.returncode, stderr=stderr)
+        if _PANDOC_NO_MEMORY.search(stderr):
+            raise MemoryError
         raise RuntimeError(f"EPUB extraction failed: {stderr[:200]}")
     return result.stdout
 
@@ -435,10 +468,17 @@ def _read_zip_image(epub: zipfile.ZipFile, path: str) -> BookImage | None:
 
 
 def _convert(content: bytes) -> tuple[str, dict[str, BookImage]]:
-    """Convert an EPUB to markdown that names each image by a token, and return the images by token.
+    """Convert an EPUB to markdown that names each image by a token, and return the images by token, in the order of their paths.
 
     A reference to anything the book does not hold becomes its alt text.
     """
+    _validate_epub_zip(content)
+
+    # Extract footnotes from ZIP before pandoc (pandoc drops cross-file EPUB3 notes — #5531)
+    footnotes = extract_footnotes_from_zip(content)
+    if footnotes:
+        logger.info("Extracted {count} footnotes from EPUB ZIP", count=len(footnotes))
+
     ast = _pandoc("-f", "epub", "-t", "json", stdin=content)
 
     images: dict[str, BookImage] = {}
@@ -473,35 +513,26 @@ def _convert(content: bytes) -> tuple[str, dict[str, BookImage]]:
     markdown = _pandoc(
         "-f", "json", "-t", PANDOC_OUTPUT_FORMAT, "--wrap=none", stdin=json.dumps(resolved).encode()
     ).decode()
-    return _clean_pandoc_output(markdown), images
+    markdown = convert_footnotes(_clean_pandoc_output(markdown), footnotes)
+
+    def image_tag_to_markdown(match: re.Match) -> str:
+        src = match.group(1) or match.group(2) or match.group(3)
+        if src not in images:
+            return match.group(0)
+        return f"![{_img_attr(match.group(0), 'alt') or ''}]({src})"
+
+    markdown = _IMG_TAG_PATTERN.sub(image_tag_to_markdown, markdown)
+    return markdown, dict(sorted(images.items(), key=lambda item: PurePosixPath(item[1].path)))
 
 
-async def _store_images_and_rewrite(
-    markdown: str,
-    images: dict[str, BookImage],
-    image_storage: ImageStorage,
-    content_hash: str,
-) -> tuple[str, list[str]]:
-    """Store the book's images and put their URLs in place of their tokens.
-
-    Handles both markdown image refs ![alt](token) and HTML <img src="token"> tags.
-    """
+async def _store_images(images: dict[str, BookImage], image_storage: ImageStorage, content_hash: str) -> dict[str, str]:
+    """Store the book's images, given in the order of their paths, and return their URLs by token."""
     urls: dict[str, str] = {}
     # Every document made from this book shares its content hash, so an image keeps its number from one run to the next.
-    by_path = sorted(images.items(), key=lambda item: PurePosixPath(item[1].path))
-    for number, (token, image) in enumerate(by_path):
+    for number, (token, image) in enumerate(images.items()):
         ext = PurePosixPath(image.path).suffix or ".png"
         urls[token] = await image_storage.store(content_hash, f"{number}{ext}", image.data, image.mime)
-
-    def replace_img_tag(match: re.Match) -> str:
-        url = urls.get(match.group(1) or match.group(2) or match.group(3))
-        if not url:
-            return match.group(0)
-        return f"![{_img_attr(match.group(0), 'alt') or ''}]({url})"
-
-    markdown = _IMAGE_TOKEN_REF.sub(lambda m: f"]({urls.get(m.group(1), m.group(1))})", markdown)
-    markdown = _IMG_TAG_PATTERN.sub(replace_img_tag, markdown)
-    return markdown, list(urls.values())
+    return urls
 
 
 def _holds_more_than_declared(epub: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
@@ -550,21 +581,20 @@ async def extract(
     """Extract text from EPUB via pandoc. Yields a single PageResult."""
     log = logger.bind(content_hash=content_hash)
 
-    await asyncio.get_running_loop().run_in_executor(cpu_executor, _validate_epub_zip, content)
-
-    # Extract footnotes from ZIP before pandoc (pandoc drops cross-file EPUB3 notes — #5531)
-    footnotes = await asyncio.get_running_loop().run_in_executor(cpu_executor, extract_footnotes_from_zip, content)
-    if footnotes:
-        log.info("Extracted {count} footnotes from EPUB ZIP", count=len(footnotes))
-
-    markdown, images = await asyncio.get_running_loop().run_in_executor(cpu_executor, _convert, content)
-
-    if footnotes:
-        markdown = convert_footnotes(markdown, footnotes)
+    loop = asyncio.get_running_loop()
+    markdown, images = await loop.run_in_executor(cpu_executor, within_limits, CONVERT_SECONDS, _convert, content)
 
     image_urls: list[str] = []
     if images and image_storage and content_hash:
-        markdown, image_urls = await _store_images_and_rewrite(markdown, images, image_storage, content_hash)
+        try:
+            async with asyncio.timeout(IMAGE_STORE_SECONDS):
+                urls = await _store_images(images, image_storage, content_hash)
+        except TimeoutError as e:
+            raise ValidationError("This EPUB has too many images to store in time.") from e
+        image_urls = list(urls.values())
+        markdown = await loop.run_in_executor(
+            cpu_executor, _IMAGE_TOKEN_REF.sub, lambda m: f"]({urls.get(m.group(1), m.group(1))})", markdown
+        )
 
     log.info("EPUB extracted: {chars} chars, {images} images", chars=len(markdown), images=len(image_urls))
 

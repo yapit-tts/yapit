@@ -7,6 +7,7 @@ import time
 from collections.abc import Sequence
 from datetime import datetime
 from email.message import EmailMessage
+from functools import partial
 from html import escape as html_escape
 from html import unescape as html_unescape
 from pathlib import Path
@@ -1168,9 +1169,10 @@ async def _run_extraction(
             return
 
         ext_log.info("Building structured document")
-        processed = await asyncio.get_running_loop().run_in_executor(
-            cpu_executor, process_pages_to_document, extraction_result.pages, transformer
-        )
+        structure = partial(process_pages_to_document, extraction_result.pages, transformer)
+        if processor_slug == "epub":
+            structure = partial(epub.within_limits, epub.STRUCTURE_SECONDS, structure)
+        processed = await asyncio.get_running_loop().run_in_executor(cpu_executor, structure)
 
         async def store_document() -> None:
             async with create_session() as db:
@@ -1815,8 +1817,9 @@ def _extract_document_info(content: bytes, content_type: str) -> tuple[int, str 
                 title = pdf.metadata["title"]
     elif content_type.lower() == "application/epub+zip":
         try:
-            epub._validate_epub_zip(content)
-            total_pages, title = epub.extract_document_info(content)
+            total_pages, title = epub.within_limits(epub.UPLOAD_SECONDS, epub.extract_document_info, content)
+        except APIError:
+            raise
         except ValueError as e:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)) from e
         except Exception as e:

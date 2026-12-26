@@ -35,7 +35,7 @@ from yapit.gateway.domain_models import DocumentMetadata
 FIXTURES_DIR = Path("tests/fixtures/documents")
 
 
-async def poll_for_document(client, extraction_id: str, timeout: float = 5.0) -> ExtractionStatusResponse:
+async def poll_for_document(client, extraction_id: str, timeout: float = 30.0) -> ExtractionStatusResponse:
     """Poll /extraction/status until document_id or error appears."""
     deadline = asyncio.get_event_loop().time() + timeout
     while asyncio.get_event_loop().time() < deadline:

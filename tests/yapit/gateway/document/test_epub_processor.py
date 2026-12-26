@@ -1,5 +1,6 @@
 """Tests for EPUB extraction processor."""
 
+import asyncio
 import base64
 import io
 import shutil
@@ -13,10 +14,13 @@ from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
+from loguru import logger
 
 from yapit.gateway.api.v1.documents import _extract_document_info
+from yapit.gateway.document.contained import run_contained
 from yapit.gateway.document.processors import epub
-from yapit.gateway.document.processors.epub import _clean_pandoc_output, extract, extract_document_info
+from yapit.gateway.document.processors.epub import _clean_pandoc_output, _convert, extract, extract_document_info
+from yapit.gateway.exceptions import ValidationError
 from yapit.gateway.storage import LocalImageStorage
 
 FIXTURES_DIR = Path("tests/fixtures/documents")
@@ -437,27 +441,30 @@ def little_memory():
     assert peak < 8 * 2**20
 
 
+def read_long_attribute() -> None:
+    epub._parse_xml(f'<a b="{"a" * (90 * 2**20)}"/>')
+
+
 class TestSizeLimits:
     @pytest.mark.parametrize("liar", ["META-INF/container.xml", "OEBPS/content.opf", "OEBPS/ch.xhtml", "OEBPS/a.png"])
-    @pytest.mark.asyncio
-    async def test_entry_holding_more_than_it_declares_is_refused_unread(self, liar):
+    @pytest.mark.parametrize("read", [extract_document_info, _convert])
+    def test_entry_holding_more_than_it_declares_is_refused_unread(self, liar, read):
         content = lying_epub(liar)
         with little_memory(), pytest.raises(ValueError, match=f"{liar}.*holds more data than it declares"):
-            _ = [r async for r in extract(content)]
+            read(content)
 
-    def test_upload_refuses_an_entry_holding_more_than_it_declares_unread(self):
+    def test_upload_refuses_an_entry_holding_more_than_it_declares(self):
         content = lying_epub("OEBPS/content.opf")
-        with little_memory(), pytest.raises(HTTPException, match="holds more data than it declares") as refusal:
+        with pytest.raises(HTTPException, match="holds more data than it declares") as refusal:
             _extract_document_info(content, "application/epub+zip")
         assert refusal.value.status_code == 422
 
-    @pytest.mark.asyncio
-    async def test_compression_epub_does_not_allow_is_refused_unread(self):
+    def test_compression_epub_does_not_allow_is_refused_unread(self):
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_BZIP2) as zf:
             zf.writestr("OEBPS/ch.xhtml", b"a" * (64 * 2**20))
         with little_memory(), pytest.raises(ValueError, match="compressed in a way EPUB does not allow"):
-            _ = [r async for r in extract(buf.getvalue())]
+            _convert(buf.getvalue())
 
     @pytest.mark.asyncio
     async def test_book_declaring_too_much_is_refused(self):
@@ -468,10 +475,35 @@ class TestSizeLimits:
         with pytest.raises(ValueError, match="too large when uncompressed"):
             _ = [r async for r in extract(buf.getvalue())]
 
+    @pytest.mark.asyncio
+    async def test_book_whose_notes_cannot_be_read_within_its_memory_is_refused(self, monkeypatch):
+        monkeypatch.setattr(epub, "MEMORY_LIMIT", 400 * 2**20)
+        with pytest.raises(ValidationError, match="too much memory"):
+            _ = [r async for r in extract(make_epub("<p/>" * (4 * 2**20)))]
+
+    def test_xml_whose_one_attribute_outgrows_the_memory_is_told_from_broken_xml(self):
+        with pytest.raises(MemoryError):
+            run_contained(60, 500 * 2**20, read_long_attribute)
+
     @needs_pandoc
     @pytest.mark.asyncio
-    async def test_book_pandoc_cannot_convert_within_its_memory_fails_alone(self, monkeypatch):
-        content = make_epub("<p>word</p>" * 100_000)
-        monkeypatch.setattr(epub, "PANDOC_MEMORY_LIMIT", 64 * 2**20)
-        with pytest.raises(RuntimeError, match="out of memory|Cannot allocate memory"):
-            _ = [r async for r in extract(content)]
+    async def test_book_pandoc_cannot_convert_within_its_memory_is_refused(self, monkeypatch):
+        monkeypatch.setattr(epub, "MEMORY_LIMIT", 500 * 2**20)
+        said: list[str] = []
+        sink = logger.add(said.append, level="ERROR")
+        with pytest.raises(ValidationError, match="too much memory"):
+            _ = [r async for r in extract(make_epub("<p>word</p>" * 300_000))]
+        logger.remove(sink)
+        assert "pandoc failed" in said[0]
+
+    @needs_pandoc
+    @pytest.mark.asyncio
+    async def test_images_that_take_too_long_to_store_refuse_their_book(self, monkeypatch, tmp_path):
+        class StuckStorage(LocalImageStorage):
+            async def store(self, content_hash, filename, data, content_type="image/png"):
+                return await asyncio.Future()
+
+        monkeypatch.setattr(epub, "IMAGE_STORE_SECONDS", 0.01)
+        content = make_epub('<p><img src="a.png"/></p>', files={"OEBPS/a.png": b"the image"})
+        with pytest.raises(ValidationError, match="too many images"):
+            _ = [r async for r in extract(content, None, StuckStorage(tmp_path), "book")]

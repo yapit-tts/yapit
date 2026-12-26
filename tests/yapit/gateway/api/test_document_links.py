@@ -110,9 +110,9 @@ async def test_a_broken_epub_is_refused_at_upload(client, as_test_user, content)
     assert "Invalid EPUB file" in response.json()["detail"]
 
 
-async def test_an_epub_with_too_many_files_is_refused_at_upload(client, as_test_user, monkeypatch):
-    monkeypatch.setattr(documents.epub, "MAX_ZIP_ENTRIES", 2)
-    files = {"file": ("book.epub", book("<p>x</p>"), "application/epub+zip")}
+async def test_an_epub_with_too_many_files_is_refused_at_upload(client, as_test_user):
+    content = book("<p>x</p>", files={f"{number}.png": b"" for number in range(500)})
+    files = {"file": ("book.epub", content, "application/epub+zip")}
 
     response = await client.post("/v1/documents/prepare/upload", files=files)
 
