@@ -86,23 +86,29 @@ dev-user:
 dev-token:
 	@uv run python scripts/create_user.py 2>/dev/null
 
-test: test-unit test-frontend test-extraction test-integration
+test: test-unit test-frontend test-serving test-extraction test-integration
 
-test-local: test-unit test-frontend test-extraction test-integration-local
+test-local: test-unit test-frontend test-serving test-extraction test-integration-local
 
 test-unit:
-	uv run pytest tests --ignore=tests/integration -v -m "not gemini and not live"
+	uv run pytest tests --ignore=tests/integration --ignore=tests/serving -v -m "not gemini and not live"
 
 # Line and branch coverage of yapit in the unit tests, which fails under 100%.
 # TESTS="tests/a.py tests/b.py" runs those files alone, without the threshold.
 # Each of the JOBS processes starts its own Postgres and Redis containers.
 JOBS ?= 5
 coverage:
-	uv run pytest $(or $(TESTS),tests) --ignore=tests/integration -q -m "not gemini and not live" \
+	uv run pytest $(or $(TESTS),tests) --ignore=tests/integration --ignore=tests/serving -q -m "not gemini and not live" \
 		-n $(JOBS) --dist worksteal --cov --cov-report=term $(if $(TESTS),--cov-fail-under=0)
 
 test-frontend:
 	npm test --prefix frontend
+
+# What the frontend image's nginx answers to each kind of reader, for the hosted image and for the selfhost one.
+test-serving:
+	image=$$(docker build -q frontend) && \
+	selfhost=$$(docker build -q --build-arg VITE_ENV_FILE=.env.selfhost frontend) && \
+	FRONTEND_IMAGE=$$image SELFHOST_FRONTEND_IMAGE=$$selfhost uv run pytest tests/serving -v
 
 # The extraction service's tests run in its own image, against the Chromium it ships, with no network:
 # the web they fetch is a stub inside the test process.

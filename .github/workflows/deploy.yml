@@ -89,6 +89,11 @@ jobs:
         with:
           enable-cache: true
       - run: uv venv && uv pip install ".[test]"
+      - name: Install the gateway image's pandoc
+        run: |
+          version=$(grep -oP 'pandoc/releases/download/\K[^/]+' yapit/gateway/Dockerfile)
+          wget -q "https://github.com/jgm/pandoc/releases/download/$version/pandoc-$version-1-amd64.deb"
+          sudo dpkg -i "pandoc-$version-1-amd64.deb"
       - run: make test-unit
 
   test-integration:
@@ -131,6 +136,11 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci --prefix frontend
       - run: npm test --prefix frontend
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv venv && uv pip install ".[test]"
+      - run: make test-serving
 
   test-extraction:
     if: ${{ inputs.skip_tests != true && !contains(github.event.head_commit.message, '[skip tests]') }}

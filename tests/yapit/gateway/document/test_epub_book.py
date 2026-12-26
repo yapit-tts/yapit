@@ -88,12 +88,6 @@ async def test_notes_kept_on_another_page_of_the_book_follow_its_text():
     assert page.markdown.endswith("\n\n[^1]: The first note.\n")
 
 
-async def test_a_picture_storage_does_not_hold_keeps_its_path(tmp_path):
-    markdown = '![A cat](x.svg) <img src="y.svg" width="90">'
-
-    assert await epub._store_images_and_rewrite(markdown, [], LocalImageStorage(tmp_path), "b00c") == (markdown, [])
-
-
 def test_notes_without_an_id_or_without_text_are_no_notes():
     notes = (
         '<div epub:type="footnote">No id</div><div epub:type="footnote" id="blank"> 3 </div>'

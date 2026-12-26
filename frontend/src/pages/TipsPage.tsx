@@ -46,7 +46,7 @@ const FAQ_ITEMS: { q: string; a: React.ReactNode }[] = [
 ];
 
 const FaqItem = ({ q, a }: { q: string; a: React.ReactNode }) => {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(import.meta.env.SSR);
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger asChild>
