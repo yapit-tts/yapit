@@ -418,9 +418,11 @@ function ListBlockView({
         if (hasNestedLists) {
           // Items with nested lists: render inline text and nested lists separately.
           // Can't use AudioContent because <ul> inside <span> is invalid HTML.
-          const visibleChunks = item.audio_chunks.filter(c => c.ast?.some(n => n.type !== "list"));
+          const showsInline = (c: AudioChunk) =>
+            [c.ast, c.silent_before, c.silent_after].some(nodes => nodes?.some(n => n.type !== "list"));
+          const visibleChunks = item.audio_chunks.filter(showsInline);
           const lostChunkIdxs = item.audio_chunks
-            .filter(c => !c.ast?.some(n => n.type !== "list"))
+            .filter(c => !showsInline(c))
             .map(c => c.audio_block_idx);
 
           return (

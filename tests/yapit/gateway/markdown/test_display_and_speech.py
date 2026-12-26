@@ -218,7 +218,6 @@ def test_each_paragraph_and_list_in_a_list_item_is_said_in_order():
     ("paragraphs", "shown"),
     [
         (["$x$", "Said."], [("$x$", "Said.", "")]),
-        (["Said.", "$x$"], [("", "Said.", "$x$")]),
         (["One.", "$x$", "$y$", "Two.", "$z$"], [("", "One.", ""), ("$x$ $y$", "Two.", "$z$")]),
         (["$x$", "Some words. More words.", "$y$"], [("$x$", "Some words.", ""), ("", "More words.", "$y$")]),
     ],
@@ -232,8 +231,17 @@ def test_a_silent_paragraph_beside_a_list_stays_with_its_spoken_neighbour(paragr
 
     *chunks, inner = block.items[0].audio_chunks
     assert [(text(c.silent_before), text(c.ast), text(c.silent_after)) for c in chunks] == shown
+    assert text(n for c in chunks for n in [*c.silent_before, *c.ast, *c.silent_after]) == " ".join(paragraphs)
     assert [c.text for c in chunks] == [said for _, said, _ in shown]
     assert (inner.text, inner.silent_before, inner.silent_after) == ("inner", [], [])
+
+
+def test_a_silent_list_under_spoken_text_is_not_shown_beside_it_too():
+    [block] = transform("- Said.\n  - $x$").blocks
+
+    [chunk] = block.items[0].audio_chunks
+    assert (chunk.text, chunk.silent_before, chunk.silent_after) == ("Said.", [], [])
+    assert [node.type for node in block.items[0].ast] == ["text", "text", "list"]
 
 
 def test_a_heading_without_text_says_nothing():

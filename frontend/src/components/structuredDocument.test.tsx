@@ -138,6 +138,24 @@ describe("a list item with a list under it", () => {
     expect(highlighted.previousElementSibling?.querySelector("annotation")?.textContent).toBe("x");
     expect(highlighted.nextElementSibling?.querySelector("annotation")?.textContent).toBe("y");
   });
+
+  it("shows an equation beside the rest of an image's long description", () => {
+    const inner: InlineContent = { type: "list", ordered: false, items: [[{ type: "text", content: "inner" }]] };
+    const image: InlineContent = { type: "inline_image", src: "a.png", alt: "A cat. On a mat." };
+    const x: InlineContent = { type: "math_inline", content: "x" };
+    const chunks = [
+      makeChunk(0, "A cat.", [image]),
+      { ...makeChunk(1, "On a mat.", []), silent_after: [x] },
+      makeChunk(2, "inner", [inner]),
+    ];
+    const block = { type: "list", id: "b0", ordered: false, audio_chunks: [], items: [{ ast: [image, x, inner], audio_chunks: chunks }] };
+
+    const { container } = renderWithSettings(
+      <StructuredDocumentView structuredContent={JSON.stringify({ version: "1.0", blocks: [block] })} />,
+    );
+
+    expect(container.querySelector("li > .math-inline annotation")?.textContent).toBe("x");
+  });
 });
 
 // --- BlockErrorBoundary ---

@@ -209,7 +209,7 @@ Returns a `SyntaxTreeNode` AST.
 Each block gets:
 - `id` — Unique block ID (`b0`, `b1`, ...)
 - `ast` — `InlineContent[]` — the full block's inline AST
-- `audio_chunks` — `AudioChunk(text, audio_block_idx, ast)` — each chunk carries its own sliced AST
+- `audio_chunks` — `AudioChunk`s, each with its own sliced AST and the silent paragraphs beside it (Nested Lists, below)
 
 ### Inline Content Types
 

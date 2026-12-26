@@ -305,7 +305,7 @@ class DocumentCreateRequest(BasePreparedDocumentCreateRequest):
     Args:
         pages: List of page indices to process (0-indexed). None = all pages.
         ai_transform: Use AI-powered extraction (requires subscription). False = free extraction.
-        batch_mode: Submit as batch job (50% cheaper, async). Only valid with ai_transform=True.
+        batch_mode: Submit as batch job (50% cheaper, async). Only valid for a PDF, with ai_transform=True.
         extraction_prompt: Per-request override for the AI extraction prompt. Falls back
             to the user's stored preference, then the server default. Requires ai_transform=true.
     """
@@ -604,7 +604,7 @@ async def prepare_document_upload(
             uncached_pages=uncached_pages,
         )
 
-    content_type = file.content_type or "application/octet-stream"
+    content_type = (file.content_type or "application/octet-stream").lower()
     if content_type in ("application/octet-stream", "application/zip"):
         from yapit.gateway.document.http import sniff_content_type
 
