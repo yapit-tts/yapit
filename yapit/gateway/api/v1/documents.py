@@ -52,8 +52,15 @@ from yapit.gateway.deps import (
     RedisClient,
     SettingsDep,
 )
-from yapit.gateway.document.batch import BatchJobInfo, BatchJobStatus, get_batch_job, save_batch_job, submit_batch_job
-from yapit.gateway.document.batch_poller import create_document_from_batch
+from yapit.gateway.document.batch import (
+    BatchJobInfo,
+    BatchJobStatus,
+    get_batch_job,
+    save_batch_job,
+    submit_batch_job,
+    update_batch_job,
+)
+from yapit.gateway.document.batch_poller import document_from_batch
 from yapit.gateway.document.defuddle_client import extract_html, extract_page, fetch_link
 from yapit.gateway.document.http import resolve_relative_urls
 from yapit.gateway.document.orchestration import (
@@ -155,6 +162,7 @@ async def _fetch_arxiv_html(arxiv_id: str, max_size: int) -> tuple[str, str] | N
 
 
 _background_tasks: set[asyncio.Task] = set()
+_batch_preparations: set[asyncio.Task] = set()
 
 
 class FormatInfo(BaseModel):
@@ -859,7 +867,9 @@ async def _submit_batch_extraction(
             pages_submitted=[],
             figure_urls_by_page={},
         )
-        doc = await create_document_from_batch(job_info, cached_pages, transformer)
+        doc = await document_from_batch(job_info, cached_pages, transformer)
+        db.add(doc)
+        await db.commit()
         job_info.document_id = str(doc.id)
         await save_batch_job(redis, job_info)
         return BatchSubmittedResponse(
@@ -906,23 +916,16 @@ async def _submit_batch_extraction(
 
     task = asyncio.create_task(
         _prepare_and_submit_batch(
+            job=job_info,
             content=content,
-            content_hash=content_hash,
             pages=uncached_list,
-            user_id=user_id,
-            is_public=is_public,
             ai_extractor=ai_extractor,
             redis=redis,
-            title=title,
-            content_type=content_type,
-            file_size=file_size,
-            pages_requested=pages_requested,
-            pages_submitted=uncached_list,
             extraction_prompt=extraction_prompt,
         )
     )
-    _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
+    _batch_preparations.add(task)
+    task.add_done_callback(_batch_preparations.discard)
 
     return BatchSubmittedResponse(
         content_hash=content_hash,
@@ -933,56 +936,64 @@ async def _submit_batch_extraction(
 
 
 async def _prepare_and_submit_batch(
+    job: BatchJobInfo,
     content: bytes,
-    content_hash: str,
-    pages: list[int] | None,
-    user_id: str,
-    is_public: bool,
+    pages: list[int],
     ai_extractor: AiExtractorDep,
     redis: RedisClient,
-    title: str | None,
-    content_type: str,
-    file_size: int,
-    pages_requested: list[int],
-    pages_submitted: list[int],
     extraction_prompt: str | None = None,
 ) -> None:
     """Background task: run YOLO detection + submit batch."""
     assert isinstance(ai_extractor, BatchExtractor)
     try:
-        batch_requests, figure_urls_by_page = await ai_extractor.prepare_for_batch(
-            content,
-            content_hash,
-            pages,
-            prompt_override=extraction_prompt,
-        )
+        try:
+            batch_requests, figure_urls_by_page = await ai_extractor.prepare_for_batch(
+                content,
+                job.content_hash,
+                pages,
+                prompt_override=extraction_prompt,
+            )
 
-        await submit_batch_job(
-            client=ai_extractor.client,
-            redis=redis,
-            user_id=user_id,
-            content_hash=content_hash,
-            model=ai_extractor.model,
-            page_requests=batch_requests,
-            title=title,
-            content_type=content_type,
-            file_size=file_size,
-            is_public=is_public,
-            pages_requested=pages_requested,
-            pages_submitted=pages_submitted,
-            figure_urls_by_page=figure_urls_by_page,
-            prompt_hash=_hash_prompt(extraction_prompt) if extraction_prompt else None,
-        )
-    except Exception as e:
-        logger.exception(f"Batch preparation failed for {content_hash}")
-        await log_error(f"Batch preparation failed: {e}", content_hash=content_hash, user_id=user_id)
-        out_of_credit = await ai_extractor.provider_failed(e) == 402
-        await release_reservation(redis, user_id, content_hash)
-        job = await get_batch_job(redis, user_id, content_hash)
-        if job:
+            await submit_batch_job(
+                client=ai_extractor.client,
+                redis=redis,
+                user_id=job.user_id,
+                content_hash=job.content_hash,
+                model=ai_extractor.model,
+                page_requests=batch_requests,
+                title=job.title,
+                content_type=job.content_type,
+                file_size=job.file_size,
+                is_public=job.is_public,
+                pages_requested=job.pages_requested,
+                pages_submitted=pages,
+                figure_urls_by_page=figure_urls_by_page,
+                prompt_hash=_hash_prompt(extraction_prompt) if extraction_prompt else None,
+            )
+        except Exception as e:
+            logger.exception(f"Batch preparation failed for {job.content_hash}")
+            await log_error(f"Batch preparation failed: {e}", content_hash=job.content_hash, user_id=job.user_id)
+            out_of_credit = await ai_extractor.provider_failed(e) == 402
             job.status = BatchJobStatus.FAILED
             job.error = AI_OUT_OF_CREDIT_MESSAGE if out_of_credit else "Batch preparation failed. Please try again."
-            await save_batch_job(redis, job)
+            await update_batch_job(redis, job)
+    except asyncio.CancelledError:
+        logger.warning(f"Batch preparation for {job.content_hash} cut off by shutdown")
+        job.status = BatchJobStatus.FAILED
+        job.error = "The server restarted while preparing your document. Please try again."
+        await update_batch_job(redis, job)
+        raise
+
+
+async def finish_batch_preparations(deadline_s: float) -> None:
+    """Wait until every batch being prepared is with Gemini; those that are not by the deadline fail."""
+    if not _batch_preparations:
+        return
+    logger.info(f"Waiting for {len(_batch_preparations)} batch preparations")
+    _, unfinished = await asyncio.wait(_batch_preparations, timeout=deadline_s)
+    for task in unfinished:
+        task.cancel()
+    await asyncio.gather(*unfinished, return_exceptions=True)
 
 
 ASYNC_EXTRACTION_RESULT_TTL = 3600

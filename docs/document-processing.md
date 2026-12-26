@@ -47,6 +47,8 @@ Document creation returns **202 Accepted**. Extraction runs in a background task
 
 For large documents (auto-toggled at >100 pages), extraction uses the Gemini Batch API: JSONL upload → background poller → document creation on completion. Frontend shows `/batch/:contentHash` status page. A batch is stored by reader and file, so readers submitting the same file each have their own batch, status and bill. Batch is a per-processor capability (`ProcessorConfig.supports_batch`) — currently only Gemini supports it. It takes PDFs alone: `FormatInfo.batch` is false for every other format, and for PDFs too when the configured extractor doesn't support batch, and the frontend then hides the batch toggle. A batch asked for any other format answers 422.
 
+During a deploy two gateways poll the same batches. A batch's document id is derived from its Gemini name, and the document is stored in one transaction with its bill, so whichever gateway comes second stores and bills nothing. A poll that is cut off is done again by the next one. Until Gemini has a batch, its preparation runs in the gateway alone: a stopping gateway waits up to `BATCH_PREPARATION_DEADLINE_S` for the preparations under way, and those not done by then fail with a message to the reader and give their reservation back.
+
 ### arXiv URLs
 
 arXiv URLs (arxiv.org, alphaxiv.org, ar5iv) are detected in `documents.py` via `_detect_arxiv_id()`. In `prepare`, the URL is rewritten to `arxiv.org/pdf/{id}` so it downloads as a PDF (surfacing the free vs AI toggle). On the free path, `_run_extraction` fetches and extracts `arxiv.org/html/{id}` first. Where that gives no readable page (no HTML version, any refusal), it falls back to pymupdf on the downloaded PDF.

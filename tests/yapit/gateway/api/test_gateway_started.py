@@ -6,6 +6,7 @@ import json
 import logging
 import socket
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import asyncpg
 import httpx
@@ -13,18 +14,24 @@ import pytest
 import uvicorn
 from alembic import command
 from fastapi import FastAPI
+from loguru import logger
 from sqlalchemy.engine import make_url
 from sqlmodel import select
 
 from tests.yapit.gateway.test_auth_migration import alembic_config
 from yapit import gateway
 from yapit.gateway import create_app, db, web_bot_auth
+from yapit.gateway.auth import User, authenticate, authenticate_optional
 from yapit.gateway.config import Settings, get_settings
 from yapit.gateway.document.processors.gemini import GeminiExtractor
 from yapit.gateway.document.processors.openai_compat import OpenAIExtractor
-from yapit.gateway.domain_models import Document, Plan
+from yapit.gateway.domain_models import Document, Plan, SubscriptionStatus, UserSubscription
+from yapit.gateway.reservations import get_reservation
 
+from ..yolo_stand_in import yolo_worker
 from .conftest import put_in_environment
+from .test_ai_extraction_billing import _upload
+from .test_batch_extraction import Gemini
 
 LEGACY_SELFHOST = "86c4c0dd6eeb"
 
@@ -114,6 +121,94 @@ async def test_a_gateway_configured_by_its_environment_starts_with_everything_it
         assert app.dependency_overrides[get_settings]() == configured
 
     assert asyncio.all_tasks() == tasks_before
+
+
+READER = User(id="reader", is_anonymous=False)
+
+
+@pytest.fixture
+def batch_settings(own_settings) -> Settings:
+    return own_settings.model_copy(update={"ai_processor": "gemini", "google_api_key": "no-such-key"})
+
+
+def gateway_for_reader(settings: Settings) -> FastAPI:
+    app = create_app(settings)
+    for dependency in (authenticate, authenticate_optional):
+        app.dependency_overrides[dependency] = lambda: READER
+    return app
+
+
+async def submit_batch(client: httpx.AsyncClient) -> str:
+    """Subscribe the reader and submit a file of theirs as a batch; returns its content hash."""
+    async with db.create_session() as session:
+        plan = (await session.exec(select(Plan).where(Plan.name == "Basic"))).one()
+        now = datetime.now(UTC)
+        session.add(
+            UserSubscription(
+                user_id=READER.id,
+                plan_id=plan.id,
+                status=SubscriptionStatus.active,
+                current_period_start=now,
+                current_period_end=now + timedelta(days=30),
+            )
+        )
+        await session.commit()
+    prepared = await _upload(client, 1)
+    body = {"hash": prepared.hash, "ai_transform": True, "batch_mode": True}
+    response = await client.post("/v1/documents/document", json=body)
+    assert response.status_code == 202, response.text
+    return prepared.content_hash
+
+
+async def seen_at_the_next_gateway(settings: Settings, content_hash: str) -> tuple[str, str | None, bool]:
+    """The batch's status and error, and whether its reservation is held."""
+    app = gateway_for_reader(settings.model_copy(update={"ai_processor": None}))  # one that asks Gemini nothing
+    async with serving(app) as client:
+        batch = (await client.get(f"/v1/documents/batch/{content_hash}/status")).json()
+        reservation = await get_reservation(app.state.redis_client, READER.id, content_hash)
+    return batch["status"], batch["error"], reservation is not None
+
+
+async def test_a_gateway_told_to_stop_finishes_the_batch_it_is_preparing(batch_settings, tmp_path):
+    app = gateway_for_reader(batch_settings)
+    uploading, waited_for = asyncio.Event(), asyncio.Event()
+
+    class SlowGemini(Gemini):
+        async def upload(self, file, config):
+            uploading.set()
+            await waited_for.wait()
+            return await super().upload(file, config)
+
+    def watch(message: str) -> None:
+        if "Waiting for 1 batch preparations" in message:
+            waited_for.set()
+
+    sink = logger.add(watch)
+    async with serving(app) as client:
+        prompt = tmp_path / "prompt.txt"
+        prompt.write_text("Extract this page.")
+        app.state.ai_extractor = GeminiExtractor(
+            client=SlowGemini(),
+            redis=app.state.redis_client,
+            image_storage=app.state.image_storage,
+            prompt_path=prompt,
+        )
+        async with yolo_worker(app.state.redis_client):
+            content_hash = await submit_batch(client)
+            await asyncio.wait_for(uploading.wait(), 10)
+    logger.remove(sink)
+
+    assert await seen_at_the_next_gateway(batch_settings, content_hash) == ("PENDING", None, True)
+
+
+async def test_a_stopped_gateway_says_the_batch_it_could_not_finish_preparing_failed(batch_settings, monkeypatch):
+    monkeypatch.setattr(gateway, "BATCH_PREPARATION_DEADLINE_S", 0)
+
+    async with serving(gateway_for_reader(batch_settings)) as client:
+        content_hash = await submit_batch(client)  # no YOLO worker runs, so it waits for its figures
+
+    message = "The server restarted while preparing your document. Please try again."
+    assert await seen_at_the_next_gateway(batch_settings, content_hash) == ("FAILED", message, False)
 
 
 async def test_library_warnings_reach_the_gateways_log_file_once_migrations_have_run(own_settings, tmp_path):
