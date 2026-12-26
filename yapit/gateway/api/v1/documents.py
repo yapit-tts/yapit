@@ -869,7 +869,7 @@ async def _submit_batch_extraction(
             file_size=file_size,
             is_public=is_public,
             pages_requested=pages_requested,
-            pages_submitted=[],
+            pages_submitted=set(),
             figure_urls_by_page={},
         )
         doc = await document_from_batch(job_info, cached_pages, transformer)
@@ -914,7 +914,7 @@ async def _submit_batch_extraction(
         file_size=file_size,
         is_public=is_public,
         pages_requested=pages_requested,
-        pages_submitted=uncached_list,
+        pages_submitted=uncached_pages,
         figure_urls_by_page={},
     )
     await save_batch_job(redis, job_info)
@@ -923,7 +923,6 @@ async def _submit_batch_extraction(
         _prepare_and_submit_batch(
             job=job_info,
             content=content,
-            pages=uncached_list,
             ai_extractor=ai_extractor,
             redis=redis,
             extraction_prompt=extraction_prompt,
@@ -943,7 +942,6 @@ async def _submit_batch_extraction(
 async def _prepare_and_submit_batch(
     job: BatchJobInfo,
     content: bytes,
-    pages: list[int],
     ai_extractor: AiExtractorDep,
     redis: RedisClient,
     extraction_prompt: str | None = None,
@@ -955,7 +953,7 @@ async def _prepare_and_submit_batch(
             batch_requests, figure_urls_by_page = await ai_extractor.prepare_for_batch(
                 content,
                 job.content_hash,
-                pages,
+                sorted(job.pages_submitted),
                 prompt_override=extraction_prompt,
             )
 
@@ -971,7 +969,7 @@ async def _prepare_and_submit_batch(
                 file_size=job.file_size,
                 is_public=job.is_public,
                 pages_requested=job.pages_requested,
-                pages_submitted=pages,
+                pages_submitted=job.pages_submitted,
                 figure_urls_by_page=figure_urls_by_page,
                 prompt_hash=_hash_prompt(extraction_prompt) if extraction_prompt else None,
             )

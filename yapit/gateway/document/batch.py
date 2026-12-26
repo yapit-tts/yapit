@@ -52,7 +52,7 @@ class BatchJobInfo(BaseModel):
     content_type: str
     file_size: int
     pages_requested: list[int]  # all pages the user wants in the final document
-    pages_submitted: list[int] | None = None  # pages sent to Gemini (None = all, for in-flight jobs pre-deploy)
+    pages_submitted: set[int]  # pages sent to Gemini
     figure_urls_by_page: dict[int, list[str]]
     is_public: bool
     prompt_hash: str | None = None  # the reader's own extraction prompt, None for the server's
@@ -178,7 +178,7 @@ async def submit_batch_job(
     file_size: int,
     is_public: bool,
     pages_requested: list[int],
-    pages_submitted: list[int],
+    pages_submitted: set[int],
     figure_urls_by_page: dict[int, list[str]],
     prompt_hash: str | None,
 ) -> BatchJobInfo:

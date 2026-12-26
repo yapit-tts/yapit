@@ -259,8 +259,7 @@ class BatchPoller:
 
         pages = dict(read.pages)
         # Merge in cached pages that were skipped during batch submission
-        pages_submitted = set(job.pages_submitted if job.pages_submitted is not None else job.pages_requested)
-        cached_page_indices = set(job.pages_requested) - pages_submitted
+        cached_page_indices = set(job.pages_requested) - job.pages_submitted
         if cached_page_indices:
             cache_key_map = {
                 self._config.extraction_cache_key(job.content_hash, idx, job.prompt_hash): idx
