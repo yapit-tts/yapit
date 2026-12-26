@@ -1,13 +1,17 @@
 """Tests for EPUB extraction processor."""
 
+import base64
 import io
 import shutil
+import threading
 import zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
 
-from yapit.gateway.document.processors.epub import _clean_pandoc_output, _run_pandoc, extract_document_info
+from yapit.gateway.document.processors.epub import _clean_pandoc_output, extract, extract_document_info
+from yapit.gateway.storage import LocalImageStorage
 
 FIXTURES_DIR = Path("tests/fixtures/documents")
 
@@ -132,28 +136,250 @@ class TestCleanPandocOutput:
         assert "A.M." in result
 
 
-@needs_pandoc
-class TestRunPandoc:
-    def test_returns_cleaned_markdown(self):
-        content = (FIXTURES_DIR / "test.epub").read_bytes()
-        markdown, _images = _run_pandoc(content)
-        assert len(markdown) > 0
-        assert "<span" not in markdown
+def make_epub(
+    body: str = "",
+    files: dict[str, bytes] | None = None,
+    links: dict[str, str] | None = None,
+    head: str = "",
+    metadata: str = "",
+    manifest: str = "",
+    spine: str = "",
+    chapter: str = "ch.xhtml",
+) -> bytes:
+    """An EPUB of one chapter, at OEBPS/`chapter`, with `files` and symbolic `links` in the ZIP."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(
+            "META-INF/container.xml",
+            '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">'
+            '<rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>',
+        )
+        zf.writestr(
+            "OEBPS/content.opf",
+            f'<package xmlns="http://www.idpf.org/2007/opf"><metadata>{metadata}</metadata>'
+            f'<manifest><item id="ch" href="{chapter}" media-type="application/xhtml+xml"/>{manifest}</manifest>'
+            f'<spine>{spine}<itemref idref="ch"/></spine></package>',
+        )
+        zf.writestr(
+            f"OEBPS/{chapter}",
+            f'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:xlink="http://www.w3.org/1999/xlink">'
+            f"<head>{head}</head><body><h1>Chapter</h1>{body}</body></html>",
+        )
+        for name, data in (files or {}).items():
+            zf.writestr(name, data)
+        for name, target in (links or {}).items():
+            info = zipfile.ZipInfo(name)
+            info.create_system = 3
+            info.external_attr = 0o120777 << 16
+            zf.writestr(info, target)
+    return buf.getvalue()
 
-    def test_invalid_epub_raises(self):
-        with pytest.raises(RuntimeError, match="EPUB extraction failed"):
-            _run_pandoc(b"not an epub")
+
+async def convert(content: bytes, tmp_path: Path) -> tuple[str, dict[str, bytes]]:
+    """The document's markdown, and the stored images by URL."""
+    [result] = [r async for r in extract(content, None, LocalImageStorage(tmp_path / "stored"), "book")]
+    assert result.page is not None
+    images = {url: (tmp_path / "stored" / url.removeprefix("/images/")).read_bytes() for url in result.page.images}
+    return result.page.markdown, images
+
+
+OUTSIDE = b"outside the book"
+
+
+@pytest.fixture
+def server():
+    """A web server on this machine that records what it is asked for."""
+    requests: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.end_headers()
+            self.wfile.write(OUTSIDE)
+
+        def log_message(self, format, *args):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Handler) as httpd:
+        thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        yield f"http://127.0.0.1:{httpd.server_port}", requests
+        httpd.shutdown()
+        thread.join()
+
+
+UP = "../" * 20
+
+# {png} and {txt} are files on this machine outside the book, {url} a server on it.
+OUTSIDE_REFERENCES = {
+    "absolute path": {"body": '<p><img src="{png}" alt="Alt"/></p>'},
+    "absolute path, percent-encoded": {"body": '<p><img src="{png_encoded}" alt="Alt"/></p>'},
+    "file that is no image": {"body": '<p><img src="{txt}" alt="Alt"/></p>'},
+    "file URL": {"body": '<p><img src="file://{png}" alt="Alt"/></p>'},
+    "parent directories": {"body": '<p><img src="{up}{png}" alt="Alt"/></p>'},
+    "image in a table": {"body": '<table><tr><td><img src="{png}" alt="Alt"/><p>b</p></td></tr></table>'},
+    "image in a picture": {"body": '<picture><source srcset="{png}"/><img src="{png}" alt="Alt"/></picture>'},
+    "cover in the manifest": {
+        "manifest": '<item id="cv" href="{png}" media-type="image/png" properties="cover-image"/>'
+    },
+    "cover in the metadata": {"metadata": '<meta name="cover" content="{png}"/>'},
+    "cover at an address": {
+        "manifest": '<item id="cv" href="{url}/i.png" media-type="image/png" properties="cover-image"/>'
+    },
+    "image in the spine": {
+        "manifest": '<item id="im" href="{png}" media-type="image/png"/>',
+        "spine": '<itemref idref="im"/>',
+    },
+    "address": {"body": '<p><img src="{url}/i.png" alt="Alt"/></p>'},
+    "stylesheets": {
+        "head": '<link rel="stylesheet" href="{txt}"/><link rel="stylesheet" href="{url}/s.css"/>'
+        '<style>@import url("{url}/i.css"); p {{ background: url("{png}") }}</style>',
+        "body": '<p style="background: url({png})">Text</p>',
+    },
+    "SVG in the text": {
+        "body": '<svg xmlns="http://www.w3.org/2000/svg"><image xlink:href="{png}"/><image href="{url}/i.png"/></svg>'
+    },
+    "embedded documents": {
+        "body": '<iframe src="{txt}"></iframe><iframe src="{url}/f"></iframe><object data="{png}"></object>'
+    },
+}
+
+
+@needs_pandoc
+class TestBookIsReadAlone:
+    @pytest.mark.parametrize("reference", OUTSIDE_REFERENCES)
+    @pytest.mark.asyncio
+    async def test_reference_out_of_the_book_reaches_nothing(self, reference, tmp_path, server):
+        url, requests = server
+        png, txt = tmp_path / "outside.png", tmp_path / "outside.txt"
+        png.write_bytes(OUTSIDE)
+        txt.write_bytes(OUTSIDE)
+        places = {"png": png, "png_encoded": str(png).replace("/", "%2F"), "txt": txt, "up": UP, "url": url}
+        book = {part: xml.format(**places) for part, xml in OUTSIDE_REFERENCES[reference].items()}
+
+        markdown, images = await convert(make_epub(**book), tmp_path)
+
+        assert markdown.startswith("# Chapter")
+        assert "![" not in markdown
+        assert "<img" not in markdown
+        assert OUTSIDE.decode() not in markdown
+        assert images == {}
+        assert requests == []
+
+    @pytest.mark.asyncio
+    async def test_link_inside_the_zip_is_not_followed(self, tmp_path):
+        outside = tmp_path / "outside.png"
+        outside.write_bytes(OUTSIDE)
+        content = make_epub('<p><img src="link.png" alt="Alt"/></p>', links={"OEBPS/link.png": str(outside)})
+        _markdown, images = await convert(content, tmp_path)
+        assert list(images.values()) == [str(outside).encode()]
+
+    @pytest.mark.parametrize("src", ["missing.png", "notes.txt", "damaged.png", "data:image/png;base64,A"])
+    @pytest.mark.asyncio
+    async def test_image_the_book_cannot_show_becomes_its_alt_text(self, src, tmp_path):
+        content = make_epub(
+            f'<p>See <img src="{src}" alt="a *chart*"/>.</p>',
+            files={"OEBPS/notes.txt": b"notes", "OEBPS/damaged.png": b"DAMAGED"},
+        ).replace(b"DAMAGED", b"damaged")
+        assert await convert(content, tmp_path) == ("# Chapter\n\nSee a \\*chart\\*.", {})
+
+
+@needs_pandoc
+class TestImages:
+    @pytest.mark.parametrize(
+        "src, name",
+        [
+            ("images/a.png", "OEBPS/images/a.png"),
+            ("../images/a.png", "images/a.png"),
+            ("a%20b.png", "OEBPS/a b.png"),
+            ("fig(1).png", "OEBPS/fig(1).png"),
+            ("drawing.svg", "OEBPS/drawing.svg"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_image_in_the_zip_shows(self, src, name, tmp_path):
+        content = make_epub(f'<p><img src="{src}" alt="Alt"/></p>', files={name: b"the image"})
+        url = f"/images/book/0{Path(name).suffix}"
+        assert await convert(content, tmp_path) == (f"# Chapter\n\n![Alt]({url})", {url: b"the image"})
+
+    @pytest.mark.parametrize(
+        "attributes, alt",
+        [
+            ('alt="see [1]"', r"see \[1\]"),
+            ('alt="Alt" title="a &quot;title&quot;"', "Alt"),
+            ('alt="Alt" width="300"', "Alt"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_image_shows_whatever_its_attributes(self, attributes, alt, tmp_path):
+        content = make_epub(f'<p><img src="a.png" {attributes}/></p>', files={"OEBPS/a.png": b"the image"})
+        markdown, _images = await convert(content, tmp_path)
+        assert markdown == f"# Chapter\n\n![{alt}](/images/book/0.png)"
+
+    @pytest.mark.asyncio
+    async def test_image_path_starts_from_its_chapter(self, tmp_path):
+        content = make_epub(
+            '<p><img src="../images/a.png" alt="Alt"/></p>',
+            files={"OEBPS/images/a.png": b"the image"},
+            chapter="text/ch.xhtml",
+        )
+        assert await convert(content, tmp_path) == (
+            "# Chapter\n\n![Alt](/images/book/0.png)",
+            {"/images/book/0.png": b"the image"},
+        )
+
+    @pytest.mark.asyncio
+    async def test_cover_in_the_zip_shows(self, tmp_path):
+        content = make_epub(
+            manifest='<item id="cv" href="cover.png" media-type="image/png" properties="cover-image"/>',
+            files={"OEBPS/cover.png": b"the cover"},
+        )
+        assert await convert(content, tmp_path) == (
+            "![](/images/book/0.png)\n\n# Chapter",
+            {"/images/book/0.png": b"the cover"},
+        )
+
+    @pytest.mark.asyncio
+    async def test_image_written_into_the_text_shows(self, tmp_path):
+        src = f"data:image/png;base64,{base64.b64encode(b'the image').decode()}"
+        markdown, images = await convert(make_epub(f'<p><img src="{src}" alt="Alt"/></p>'), tmp_path)
+        assert (markdown, images) == ("# Chapter\n\n![Alt](/images/book/0.png)", {"/images/book/0.png": b"the image"})
+
+    @pytest.mark.asyncio
+    async def test_images_are_numbered_by_path_in_the_book(self, tmp_path):
+        """Documents already made from the same book point at these numbers."""
+        content = make_epub(
+            '<p><img src="b.png" alt="B"/> <img src="a.png" alt="A"/> <img src="b.png" alt="B again"/></p>',
+            files={"OEBPS/a.png": b"image a", "OEBPS/b.png": b"image b"},
+        )
+        markdown, images = await convert(content, tmp_path)
+        assert images == {"/images/book/0.png": b"image a", "/images/book/1.png": b"image b"}
+        assert markdown.endswith("![B](/images/book/1.png) ![A](/images/book/0.png) ![B again](/images/book/1.png)")
+
+    @pytest.mark.asyncio
+    async def test_markdown_shown_as_code_stays(self, tmp_path):
+        content = make_epub("<p>Write <code>![Alt](/path/to/a.png)</code>.</p>")
+        assert await convert(content, tmp_path) == ("# Chapter\n\nWrite `![Alt](/path/to/a.png)`.", {})
 
 
 @needs_pandoc
 class TestExtract:
     @pytest.mark.asyncio
     async def test_yields_single_page_result(self):
-        from yapit.gateway.document.processors.epub import extract
-
         content = (FIXTURES_DIR / "test.epub").read_bytes()
         results = [r async for r in extract(content)]
         assert len(results) == 1
         assert results[0].page_idx == 0
         assert results[0].page is not None
         assert len(results[0].page.markdown) > 0
+        assert "<span" not in results[0].page.markdown
+
+    @pytest.mark.asyncio
+    async def test_zip_that_is_no_epub_raises(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("a.txt", "text")
+        with pytest.raises(RuntimeError, match="EPUB extraction failed"):
+            _ = [r async for r in extract(buf.getvalue())]
