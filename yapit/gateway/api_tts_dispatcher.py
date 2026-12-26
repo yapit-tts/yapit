@@ -41,8 +41,7 @@ async def run_api_tts_dispatcher(redis_url: str, model: str, adapter: SynthAdapt
     logger.info(f"API dispatcher {worker_id} adapter initialized")
 
     client = await redis.from_url(redis_url, decode_responses=False)
-    speaking: set[asyncio.Task[WorkerResult]] = set()
-    in_flight: set[asyncio.Task[None]] = set()
+    in_flight: dict[asyncio.Task[None], asyncio.Task[WorkerResult]] = {}  # delivery -> speech
 
     async def speak(pulled: PulledJob) -> WorkerResult:
         job = SynthesisJob.model_validate_json(pulled.raw_job)
@@ -64,11 +63,9 @@ async def run_api_tts_dispatcher(redis_url: str, model: str, adapter: SynthAdapt
                 if pulled is None:
                     continue
                 spoken = asyncio.create_task(speak(pulled))
-                speaking.add(spoken)
-                spoken.add_done_callback(speaking.discard)
                 delivery = asyncio.create_task(deliver(pulled, spoken))
-                in_flight.add(delivery)
-                delivery.add_done_callback(in_flight.discard)
+                in_flight[delivery] = spoken
+                delivery.add_done_callback(in_flight.pop)
 
                 backoff.reset()
 
@@ -81,7 +78,7 @@ async def run_api_tts_dispatcher(redis_url: str, model: str, adapter: SynthAdapt
 
     except asyncio.CancelledError:
         logger.info(f"API dispatcher {worker_id} shutting down")
-        for spoken in speaking:
+        for spoken in in_flight.values():
             spoken.cancel()
         await asyncio.gather(*in_flight, return_exceptions=True)
         raise

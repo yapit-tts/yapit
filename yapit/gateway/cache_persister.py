@@ -5,12 +5,10 @@ arrives, RPOP drains the rest, then one SQLite transaction for the whole batch.
 """
 
 import asyncio
-import contextlib
 import time
 
 from loguru import logger
 from redis.asyncio import Redis
-from redis.exceptions import RedisError
 
 from yapit.contracts import TTS_AUDIO_CACHE, TTS_PERSIST, TTS_TIMESTAMPS_CACHE
 from yapit.gateway.backoff import Backoff
@@ -32,18 +30,11 @@ async def run_cache_persister(redis: Redis, cache: Cache) -> None:
             if first is None:
                 continue
 
-            hashes = [first.decode()]
-            persisting = asyncio.create_task(_persist_batch(redis, cache, hashes))
+            persisting = asyncio.create_task(_persist_batch(redis, cache, first))
             try:
                 await asyncio.shield(persisting)
             except asyncio.CancelledError:
-                try:
-                    await persisting
-                except Exception as e:
-                    with contextlib.suppress(RedisError):
-                        await redis.rpush(TTS_PERSIST, *reversed(hashes))
-                    logger.exception(f"Cache persister error while stopping: {e}")
-                    await log_error(f"Cache persister error while stopping: {e}")
+                await asyncio.gather(persisting, return_exceptions=True)
                 raise
 
             backoff.reset()
@@ -56,14 +47,22 @@ async def run_cache_persister(redis: Redis, cache: Cache) -> None:
             await backoff.sleep()
 
 
-async def _persist_batch(redis: Redis, cache: Cache, hashes: list[str]) -> None:
-    """Add what else is waiting to `hashes`, then write the audio of them all to the cache."""
-    while len(hashes) < MAX_BATCH:
-        raw = await redis.rpop(TTS_PERSIST)
-        if raw is None:
-            break
-        hashes.append(raw.decode())
+async def _persist_batch(redis: Redis, cache: Cache, first: bytes) -> None:
+    """Write the audio of `first` and of what else is waiting to the cache, or leave them all waiting."""
+    hashes = [first.decode()]
+    try:
+        while len(hashes) < MAX_BATCH:
+            raw = await redis.rpop(TTS_PERSIST)
+            if raw is None:
+                break
+            hashes.append(raw.decode())
+        await _write(redis, cache, hashes)
+    except Exception:
+        await redis.rpush(TTS_PERSIST, *reversed(hashes))
+        raise
 
+
+async def _write(redis: Redis, cache: Cache, hashes: list[str]) -> None:
     audio_values = await redis.mget([TTS_AUDIO_CACHE.format(hash=h) for h in hashes])
     ts_values = await redis.mget([TTS_TIMESTAMPS_CACHE.format(hash=h) for h in hashes])
 

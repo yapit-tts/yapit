@@ -102,7 +102,7 @@ Pops from `tts:results`, spawns a task per result. No Postgres, no SQLite.
 
 **Cache persister** — `yapit/gateway/cache_persister.py`
 
-Drain-on-wake from `tts:persist` (same pattern as billing consumer). MGET audio from Redis, batch-write to SQLite in one transaction (one COMMIT = one fsync for the whole batch). Turns 40 fsyncs into 1. A gateway that stops finishes the batch it is writing.
+Drain-on-wake from `tts:persist` (same pattern as billing consumer). MGET audio from Redis, batch-write to SQLite in one transaction (one COMMIT = one fsync for the whole batch). Turns 40 fsyncs into 1. A gateway that stops finishes the batch it is writing; a batch whose write fails goes back on `tts:persist`.
 
 **Billing consumer (cold path)** — `yapit/gateway/billing_consumer.py`
 
