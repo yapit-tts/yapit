@@ -10,6 +10,7 @@
 * Audio that is finished at the moment the server stops for an update now reaches its listener. Before, it could be lost, and the block stayed silent.
 * A block that an OpenAI-compatible speech server is speaking when Yapit stops for an update is now spoken again after the restart. Before, it stayed silent for up to ten minutes.
 * Audio being saved to the disk cache when the server stops for an update is now saved first. Before, it could be synthesized and billed a second time.
+* Playing a long book no longer holds up everyone else on the server. Before, each request for audio from a book as long as *War and Peace* stopped all other requests for several seconds.
 * EPUB images with brackets or an ampersand in their file name now show.
 * The home page, tips, about, plans, terms, privacy and fetcher pages can be read without JavaScript, each with its own title and description, so search engines and AI assistants see what they say.
 * ChatGPT, Claude and Perplexity get a shared document's text when someone hands them its `/listen/<id>` link. Shared documents stay out of search results.

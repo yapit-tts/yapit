@@ -30,6 +30,7 @@ from yapit.gateway.cache import CacheConfig
 from yapit.gateway.config import get_settings
 from yapit.gateway.domain_models import BlockVariant, Document
 from yapit.gateway.result_consumer import _process_result
+from yapit.gateway.spoken_texts import spoken_texts
 from yapit.workers.kokoro.ogg_opus import pcm_to_ogg_opus
 
 from .conftest import DEFAULT_TEST_USER
@@ -54,8 +55,8 @@ async def book(client, session, kokoro, app, monkeypatch) -> uuid.UUID:
     response = await client.post("/v1/documents/text", json={"content": content, "title": "A Short Book"})
     assert response.status_code == 201, response.text
     document_id = uuid.UUID(response.json()["id"])
-    texts = (await session.get(Document, document_id)).audio_texts
-    for idx, (text, samples) in enumerate(zip(texts, BLOCK_SAMPLES)):
+    texts = await spoken_texts(session, document_id)
+    for idx, (text, samples) in enumerate(zip(texts.values(), BLOCK_SAMPLES)):
         variant_hash = BlockVariant.get_hash(
             text=text, model_slug="kokoro", voice_slug="af_heart", parameters=kokoro.parameters
         )
@@ -316,7 +317,7 @@ def as_guest(app):
 
 
 async def test_an_export_with_a_block_not_prepared_is_refused(client, app, book, session, kokoro):
-    texts = (await session.get(Document, book)).audio_texts
+    texts = await spoken_texts(session, book)
     gone = BlockVariant.get_hash(
         text=texts[2], model_slug="kokoro", voice_slug="af_heart", parameters=kokoro.parameters
     )
@@ -329,7 +330,7 @@ async def test_an_export_with_a_block_not_prepared_is_refused(client, app, book,
 
 
 async def test_an_export_leaves_out_a_block_with_no_audio(client, app, book, session, kokoro):
-    texts = (await session.get(Document, book)).audio_texts
+    texts = await spoken_texts(session, book)
     silent = BlockVariant.get_hash(
         text=texts[2], model_slug="kokoro", voice_slug="af_heart", parameters=kokoro.parameters
     )
@@ -363,7 +364,7 @@ def no_audio(document_id: uuid.UUID, block_idx: int, variant_hash: str) -> Worke
 async def test_an_export_whose_audio_leaves_the_cache_while_it_is_built_fails_rather_than_skip_it(
     client, app, book, session, kokoro, monkeypatch
 ):
-    texts = (await session.get(Document, book)).audio_texts
+    texts = await spoken_texts(session, book)
     evicted = BlockVariant.get_hash(
         text=texts[2], model_slug="kokoro", voice_slug="af_heart", parameters=kokoro.parameters
     )
@@ -383,7 +384,7 @@ async def test_an_export_whose_audio_leaves_the_cache_while_it_is_built_fails_ra
 
 
 async def test_an_export_of_audio_that_does_not_decode_fails(client, app, book, session, kokoro, metrics_events):
-    texts = (await session.get(Document, book)).audio_texts
+    texts = await spoken_texts(session, book)
     cut_short = BlockVariant.get_hash(
         text=texts[2], model_slug="kokoro", voice_slug="af_heart", parameters=kokoro.parameters
     )
@@ -448,7 +449,7 @@ async def test_a_job_whose_audio_would_not_fit_the_audio_cache_is_refused_before
     # 270,000 characters at the estimate's 14 a second: 5.4 hours, some 74 MiB of 32 kbps Opus
     content = "\n\n".join("A sentence of about fifty characters, read aloud here." * 5 for _ in range(1000))
     document_id = uuid.UUID((await client.post("/v1/documents/text", json={"content": content})).json()["id"])
-    blocks = len((await session.get(Document, document_id)).audio_texts)
+    blocks = len(await spoken_texts(session, document_id))
 
     whole = {
         "model": "kokoro",

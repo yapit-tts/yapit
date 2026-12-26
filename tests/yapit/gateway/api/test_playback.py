@@ -26,6 +26,7 @@ from yapit.gateway import backoff, result_consumer, synthesis
 from yapit.gateway.auth import authenticate_ws
 from yapit.gateway.domain_models import BlockVariant, Document
 from yapit.gateway.result_consumer import run_result_consumer
+from yapit.gateway.spoken_texts import spoken_texts
 from yapit.synth import SynthAdapter
 from yapit.workers.tts_loop import run_tts_worker
 
@@ -143,7 +144,7 @@ async def synthesis_running(app, tab, _test_settings):
 
 
 async def variant_hash(session, document_id: uuid.UUID, block: int, voice) -> str:
-    text = (await session.get(Document, document_id)).audio_texts[block]
+    text = (await spoken_texts(session, document_id))[block]
     return BlockVariant.get_hash(text=text, model_slug="kokoro", voice_slug=voice.slug, parameters=voice.parameters)
 
 

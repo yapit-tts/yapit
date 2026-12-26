@@ -322,10 +322,12 @@ Stored as JSON in `Document.structured_content`.
 - `original_text` — Raw input markdown
 - `structured_content` — JSON StructuredDocument (single source of truth for block data)
 - `audio_characters` — Precomputed `sum(len(t) for t in get_audio_blocks())`, used for stats
-- `audio_texts` — Cached property: `get_audio_blocks()` result derived from `structured_content`
 - `from_content()` — Class method for creating documents
 
-All block data is derived from `structured_content` via `Document.audio_texts`. There is no Block table.
+There is no Block table.
+`spoken_texts()` (`gateway/spoken_texts.py`) has Postgres read what the blocks say out of `structured_content`, all of them or the ones asked for.
+The gateway never parses a stored document: validating a book's takes seconds, on the event loop every request shares.
+A request that needs only a document's other columns loads it with `WITHOUT_CONTENT`.
 
 **BlockVariant:** Links a content hash to synthesized audio. See [[tts-flow]] for variant caching.
 

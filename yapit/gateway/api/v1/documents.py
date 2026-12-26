@@ -19,7 +19,8 @@ import pymupdf
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import HTMLResponse
 from loguru import logger
-from pydantic import BaseModel, Field, HttpUrl, StringConstraints, UrlConstraints, ValidationError
+from pydantic import BaseModel, Field, HttpUrl, StringConstraints, UrlConstraints
+from sqlalchemy.orm.interfaces import ORMOption
 from sqlmodel import col, func, select, update
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -86,6 +87,7 @@ from yapit.gateway.exceptions import APIError, ResourceNotFoundError, UsageLimit
 from yapit.gateway.metrics import log_error, log_event
 from yapit.gateway.rate_limit import limiter
 from yapit.gateway.reservations import create_reservation, release_reservation
+from yapit.gateway.spoken_texts import WITHOUT_CONTENT, spoken_texts
 from yapit.gateway.storage import ImageStorage
 from yapit.gateway.usage import check_usage_limit, get_available_usage
 
@@ -1502,9 +1504,11 @@ class DocumentDetailResponse(BaseModel):
     is_owner: bool
 
 
-async def _get_document_with_optional_auth(document_id: UUID, db: DbSession, user: User | None) -> Document:
+async def _get_document_with_optional_auth(
+    document_id: UUID, db: DbSession, user: User | None, options: Sequence[ORMOption] = ()
+) -> Document:
     """Fetch document: public docs for anyone, private docs for owner only."""
-    result = await db.exec(select(Document).where(Document.id == document_id))
+    result = await db.exec(select(Document).options(*options).where(Document.id == document_id))
     document = result.first()
     if not document:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
@@ -1632,22 +1636,12 @@ class AudioBlock(BaseModel):
     est_duration_ms: int
 
 
-def _get_audio_blocks(doc: Document) -> list[AudioBlock]:
-    try:
-        texts = doc.audio_texts
-    except ValidationError:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="This document was created with an older version and is no longer compatible. Please re-upload it.",
-        )
-    return [AudioBlock(idx=i, text=t, est_duration_ms=estimate_duration_ms(len(t))) for i, t in enumerate(texts)]
-
-
 @public_router.get("/{document_id}/blocks")
 async def get_document_blocks(document_id: UUID, db: DbSession, user: OptionalUser) -> list[AudioBlock]:
     """Get audio blocks. Public docs need no auth; private docs require ownership."""
-    document = await _get_document_with_optional_auth(document_id, db, user)
-    return _get_audio_blocks(document)
+    await _get_document_with_optional_auth(document_id, db, user, options=WITHOUT_CONTENT)
+    texts = await spoken_texts(db, document_id)
+    return [AudioBlock(idx=i, text=t, est_duration_ms=estimate_duration_ms(len(t))) for i, t in texts.items()]
 
 
 class PositionUpdate(BaseModel):

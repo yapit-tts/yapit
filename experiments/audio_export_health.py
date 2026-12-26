@@ -26,7 +26,8 @@ import pytest
 
 from tests.yapit.gateway.api.conftest import DEFAULT_TEST_USER
 from yapit.contracts import TTS_AUDIO_CACHE, get_pubsub_channel
-from yapit.gateway.domain_models import BlockVariant, Document, TTSModel, Voice
+from yapit.gateway.domain_models import BlockVariant, TTSModel, Voice
+from yapit.gateway.spoken_texts import spoken_texts
 
 
 def _benchmark():
@@ -83,10 +84,10 @@ async def test_health_while_a_ten_hour_selection_is_built(client, app, session, 
     content = "\n\n".join(f"Paragraph {i} of the book is read aloud." for i in range(len(hashes)))
     response = await client.post("/v1/documents/text", json={"content": content, "title": "A Long Book"})
     document_id = uuid.UUID(response.json()["id"])
-    texts = (await session.get(Document, document_id)).audio_texts
+    texts = await spoken_texts(session, document_id)
     assert len(texts) == len(hashes)
     redis = app.state.redis_client
-    for text, h in zip(texts, hashes):
+    for text, h in zip(texts.values(), hashes):
         variant = BlockVariant.get_hash(
             text=text, model_slug="kokoro", voice_slug="af_heart", parameters=voice.parameters
         )
