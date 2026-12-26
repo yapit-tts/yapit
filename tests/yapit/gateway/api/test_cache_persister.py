@@ -86,7 +86,7 @@ async def test_a_batch_being_written_as_the_gateway_stops_reaches_the_disk(app, 
     assert await cache.batch_retrieve(["one", "two"]) == {"one": b"OggS one", "two": b"OggS two"}
 
 
-async def test_a_write_that_fails_as_the_gateway_stops_is_reported_and_holds_nothing_up(app, metrics_events):
+async def test_a_batch_whose_write_fails_as_the_gateway_stops_is_left_for_the_next(app, metrics_events):
     redis = app.state.redis_client
     writing, full = asyncio.Event(), asyncio.Event()
 
@@ -96,6 +96,7 @@ async def test_a_write_that_fails_as_the_gateway_stops_is_reported_and_holds_not
         raise OSError("database or disk is full")
 
     await finish(redis, "one", b"OggS one")
+    await finish(redis, "two", b"OggS two")
     persister = asyncio.create_task(
         run_cache_persister(redis, StandingStill(app.state.audio_cache, commit=disk_is_full))
     )
@@ -103,4 +104,5 @@ async def test_a_write_that_fails_as_the_gateway_stops_is_reported_and_holds_not
     asyncio.get_running_loop().call_soon(full.set)
     await stop(persister)
 
+    assert [await redis.rpop(TTS_PERSIST), await redis.rpop(TTS_PERSIST)] == [b"one", b"two"]
     assert [e["event_type"] for e in metrics_events()] == ["error"]

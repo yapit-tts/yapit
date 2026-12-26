@@ -13,6 +13,7 @@ import httpx
 import numpy as np
 import openai
 import pytest
+import redis
 
 from tests.deadline import NEVER_S
 from yapit.contracts import (
@@ -23,12 +24,13 @@ from yapit.contracts import (
     WorkerResult,
     get_queue_name,
 )
-from yapit.gateway import backoff, openai_tts_adapter
+from yapit.gateway import api_tts_dispatcher, backoff, openai_tts_adapter
 from yapit.gateway.api_tts_dispatcher import run_api_tts_dispatcher
 from yapit.gateway.openai_tts_adapter import OpenAITTSAdapter
 from yapit.queue import QueueConfig, push_job
 
 from .test_playback import running
+from .test_tts_queue import StandingStill
 
 RATE = 48_000
 STILL_SPEAKING = object()
@@ -51,13 +53,13 @@ def tone(seconds: float, container: str) -> bytes:
 @pytest.fixture
 def server(monkeypatch):
     """The speech server: answers the queued responses in turn, and keeps the requests and the waits between them."""
-    server = SimpleNamespace(responses=[], requests=[], waits=[], speaking=asyncio.Event())
+    server = SimpleNamespace(responses=[], requests=[], waits=[], speaking=asyncio.Semaphore(0))
 
     async def respond(request: httpx.Request) -> httpx.Response:
         server.requests.append(json.loads(request.content))
         response = server.responses.pop(0)
         if response is STILL_SPEAKING:
-            server.speaking.set()
+            server.speaking.release()
             await asyncio.Future()
         if isinstance(response, Exception):
             raise response
@@ -200,15 +202,40 @@ async def test_the_dispatcher_goes_on_after_an_error_and_past_an_evicted_block(a
     assert (await speak()).error is None
 
 
-async def test_a_block_being_spoken_as_the_gateway_stops_is_spoken_by_the_next(app, server, gateway):
+async def test_the_blocks_being_spoken_as_the_gateway_stops_are_spoken_by_the_next(app, server, gateway):
     redis = app.state.redis_client
-    server.responses = [STILL_SPEAKING, httpx.Response(200, content=tone(0.5, "ogg"))]
+    server.responses = [STILL_SPEAKING] * 2 + [httpx.Response(200, content=tone(0.5, "ogg"))] * 2
 
     async with gateway():
-        await queue_block(redis, "Hello.")
-        await asyncio.wait_for(server.speaking.wait(), timeout=NEVER_S)
+        for text in ["One.", "Two."]:
+            await queue_block(redis, text)
+            await asyncio.wait_for(server.speaking.acquire(), timeout=NEVER_S)
     async with gateway():
-        result = await next_result(redis)
+        results = [await next_result(redis), await next_result(redis)]
 
-    assert (result.variant_hash, result.error) == ("Hello.", None)
-    assert [request["input"] for request in server.requests] == ["Hello.", "Hello."]
+    assert {(result.variant_hash, result.error) for result in results} == {("One.", None), ("Two.", None)}
+
+
+async def test_a_block_spoken_before_the_gateway_stops_is_delivered(app, server, gateway, monkeypatch):
+    client = app.state.redis_client
+    delivering = asyncio.Event()
+
+    async def from_url(*args, **options):
+        dispatchers = await redis.asyncio.from_url(*args, **options)
+
+        async def delivered_slowly(*args):
+            delivering.set()
+            for _ in range(50):  # many times the round trips that ending the dispatcher's wait takes
+                await client.ping()
+            return await dispatchers.lpush(*args)
+
+        return StandingStill(dispatchers, lpush=delivered_slowly)
+
+    monkeypatch.setattr(api_tts_dispatcher, "redis", SimpleNamespace(from_url=from_url))
+    server.responses = [httpx.Response(200, content=tone(0.5, "ogg"))]
+    async with gateway():
+        await queue_block(client, "Hello.")
+        await asyncio.wait_for(delivering.wait(), timeout=NEVER_S)
+
+    assert (await next_result(client)).error is None
+    assert len(server.requests) == 1
