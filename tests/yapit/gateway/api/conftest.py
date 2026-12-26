@@ -97,6 +97,11 @@ def _test_settings(postgres_container, redis_container, tmp_path_factory):
         billing_enabled=True,
         ratelimit_enabled=False,
         metrics_database_url=None,
+        # tests/conftest.py loads .env, which holds live keys on a developer's machine
+        stripe_secret_key=None,
+        stripe_webhook_secret=None,
+        google_api_key=None,
+        openai_tts_base_url=None,
         log_dir=str(scratch / "logs"),
         db_drop_and_recreate=False,
         db_seed=False,

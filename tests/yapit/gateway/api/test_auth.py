@@ -770,6 +770,15 @@ async def test_account_deletion_deletes_the_account_and_its_sessions(browser, ap
     assert (await sign_in(browser, app, "reader@example.com"))["id"] != user["id"]
 
 
+async def test_without_accounts_deletion_clears_the_documents_of_whoever_uses_it(client, app):
+    with settings_changed(app, auth_enabled=False):
+        await client.post("/v1/documents/text", json={"content": "Hello."})
+        response = await client.delete("/v1/users/me")
+
+    assert response.status_code == 204
+    assert (await client.get("/v1/documents")).json() == []
+
+
 @pytest.mark.asyncio
 async def test_documents_made_anonymously_are_claimed_on_sign_in(browser, app, _test_settings, session):
     anonymous_id = "4f1c-guest"
