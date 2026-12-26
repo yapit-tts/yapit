@@ -67,6 +67,7 @@ from yapit.gateway.document.orchestration import (
     check_extraction_cache,
     process_pages_to_document,
     process_with_billing,
+    uninterrupted,
 )
 from yapit.gateway.document.pdf import PER_PAGE_TOLERANCE, estimate_document_tokens
 from yapit.gateway.document.processors import epub
@@ -161,8 +162,8 @@ async def _fetch_arxiv_html(arxiv_id: str, max_size: int) -> tuple[str, str] | N
     return resolve_relative_urls(markdown, fetched.site.url), method
 
 
-_background_tasks: set[asyncio.Task] = set()
-_batch_preparations: set[asyncio.Task] = set()
+_extractions: set[asyncio.Task] = set()
+"""What only this process is working on: documents being extracted, and batches that are not with Gemini yet."""
 
 
 class FormatInfo(BaseModel):
@@ -924,8 +925,8 @@ async def _submit_batch_extraction(
             extraction_prompt=extraction_prompt,
         )
     )
-    _batch_preparations.add(task)
-    task.add_done_callback(_batch_preparations.discard)
+    _extractions.add(task)
+    task.add_done_callback(_extractions.discard)
 
     return BatchSubmittedResponse(
         content_hash=content_hash,
@@ -985,12 +986,14 @@ async def _prepare_and_submit_batch(
         raise
 
 
-async def finish_batch_preparations(deadline_s: float) -> None:
-    """Wait until every batch being prepared is with Gemini; those that are not by the deadline fail."""
-    if not _batch_preparations:
+async def finish_extractions(deadline_s: float) -> None:
+    """Wait for the extractions under way; those not done by the deadline end with an error for their reader."""
+    if not _extractions:
         return
-    logger.info(f"Waiting for {len(_batch_preparations)} batch preparations")
-    _, unfinished = await asyncio.wait(_batch_preparations, timeout=deadline_s)
+    logger.info(f"Waiting for {len(_extractions)} extractions")
+    _, unfinished = await asyncio.wait(_extractions, timeout=deadline_s)
+    if unfinished:
+        logger.warning(f"Cutting off {len(unfinished)} extractions")
     for task in unfinished:
         task.cancel()
     await asyncio.gather(*unfinished, return_exceptions=True)
@@ -1166,32 +1169,45 @@ async def _run_extraction(
         processed = await asyncio.get_running_loop().run_in_executor(
             cpu_executor, process_pages_to_document, extraction_result.pages, transformer
         )
-        ext_log.info("Creating document in DB")
-        async with create_session() as db:
-            doc = Document.from_content(
-                user_id=user_id,
-                title=title,
-                original_text=processed.extracted_text,
-                structured_content=processed.structured_content,
-                metadata=metadata,
-                extraction_method=extraction_result.extraction_method,
-                is_public=is_public,
-                content_hash=content_hash,
-            )
-            db.add(doc)
-            await db.commit()
 
+        async def store_document() -> None:
+            async with create_session() as db:
+                doc = Document.from_content(
+                    user_id=user_id,
+                    title=title,
+                    original_text=processed.extracted_text,
+                    structured_content=processed.structured_content,
+                    metadata=metadata,
+                    extraction_method=extraction_result.extraction_method,
+                    is_public=is_public,
+                    content_hash=content_hash,
+                )
+                db.add(doc)
+                await db.commit()
+
+            await redis.set(
+                result_key,
+                json.dumps(
+                    {
+                        "document_id": str(doc.id),
+                        "title": doc.title,
+                        "failed_pages": extraction_result.failed_pages,
+                    }
+                ),
+                ex=ASYNC_EXTRACTION_RESULT_TTL,
+            )
+
+        ext_log.info("Creating document in DB")
+        await uninterrupted(store_document())
+    except asyncio.CancelledError:
+        ext_log.warning("Extraction cut off by shutdown")
         await redis.set(
             result_key,
-            json.dumps(
-                {
-                    "document_id": str(doc.id),
-                    "title": doc.title,
-                    "failed_pages": extraction_result.failed_pages,
-                }
-            ),
+            json.dumps({"error": "The server restarted while extracting your document. Please try again."}),
             ex=ASYNC_EXTRACTION_RESULT_TTL,
+            nx=True,
         )
+        raise
     except APIError as e:
         ext_log.warning(f"Extraction rejected: {e}")
         duration_ms = int((time.monotonic() - t0) * 1000)
@@ -1227,10 +1243,10 @@ async def _run_extraction(
         except Exception:
             ext_log.exception("Failed to store extraction error")
     finally:
-        await redis.decr(ratelimit_key)
         # Billed per page above; release the precheck reservation.
         if ai_transform:
             await release_reservation(redis, user_id, content_hash)
+        await redis.decr(ratelimit_key)
 
 
 @router.post(
@@ -1426,8 +1442,8 @@ async def create_document(
             max_download_size=settings.document_max_download_size,
         )
     )
-    _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
+    _extractions.add(task)
+    task.add_done_callback(_extractions.discard)
 
     return ExtractionAcceptedResponse(
         extraction_id=extraction_id,

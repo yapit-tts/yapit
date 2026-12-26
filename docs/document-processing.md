@@ -41,13 +41,15 @@ This allows showing page count, title, cached AI pages before committing. Text/m
 
 Document creation returns **202 Accepted**. Extraction runs in a background task keyed by `extraction_id`, result delivered via polling. The status poll (`POST /v1/documents/extraction/status`) sends `extraction_id` alone: on accepting the extraction the gateway keeps what the poll needs (content hash, requested pages, AI or not, prompt hash) under that id, and an id it doesn't know is a 404. The frontend stops polling on a 4xx other than 408 or 429 and shows the error; anything else is retried. Cancellable via `POST /v1/documents/extraction/cancel`.
 
+The background task lives in one gateway process alone, as does a batch's preparation until Gemini has the batch. A stopping gateway waits up to `EXTRACTION_DEADLINE_S` for both. What is not done by then ends with a message to the reader and gives its reservation back. An extraction also bills the pages it finished; those are cached, so trying again extracts and bills only the rest.
+
 ### Batch Mode
 
 `yapit/gateway/document/batch.py` + `yapit/gateway/document/batch_poller.py`
 
 For large documents (auto-toggled at >100 pages), extraction uses the Gemini Batch API: JSONL upload → background poller → document creation on completion. Frontend shows `/batch/:contentHash` status page. A batch is stored by reader and file, so readers submitting the same file each have their own batch, status and bill. Batch is a per-processor capability (`ProcessorConfig.supports_batch`) — currently only Gemini supports it. It takes PDFs alone: `FormatInfo.batch` is false for every other format, and for PDFs too when the configured extractor doesn't support batch, and the frontend then hides the batch toggle. A batch asked for any other format answers 422.
 
-During a deploy two gateways poll the same batches. A batch's document id is derived from its Gemini name, and the document is stored in one transaction with its bill, so whichever gateway comes second stores and bills nothing. A poll that is cut off is done again by the next one. Until Gemini has a batch, its preparation runs in the gateway alone: a stopping gateway waits up to `BATCH_PREPARATION_DEADLINE_S` for the preparations under way, and those not done by then fail with a message to the reader and give their reservation back.
+During a deploy two gateways poll the same batches. A batch's document id is derived from its Gemini name, and the document is stored in one transaction with its bill, so whichever gateway comes second stores and bills nothing. A poll that is cut off is done again by the next one.
 
 ### arXiv URLs
 

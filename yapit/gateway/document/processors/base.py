@@ -206,8 +206,13 @@ class VisionExtractor(ABC):
             for page_idx in pages_to_process
         }
 
-        for coro in asyncio.as_completed(tasks.keys()):
-            yield await coro
+        try:
+            for coro in asyncio.as_completed(tasks.keys()):
+                yield await coro
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _process_page(
         self,

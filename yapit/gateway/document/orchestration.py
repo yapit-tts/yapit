@@ -1,7 +1,8 @@
 """Document extraction orchestration: caching, page assembly, per-page billing."""
 
+import asyncio
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
 from itertools import pairwise
 
 from loguru import logger
@@ -84,7 +85,7 @@ async def process_with_billing(
     1. Validate content type and limits
     2. Nothing uncached → return the cached pages
     3. Extract uncached pages, caching each as it completes
-    4. Bill all successful pages
+    4. Bill all successful pages, also when the extraction ends early
     5. Return merged result (cached + fresh pages)
     """
     # 1. Validate
@@ -112,22 +113,13 @@ async def process_with_billing(
     failed_pages: list[int] = []
     provider_out_of_credit = False
     billing_records: list[dict] = []
+    keeping: list[asyncio.Task[None]] = []
 
-    async for result in extractor:
-        if result.cancelled:
-            logger.info(f"Page {result.page_idx + 1} was cancelled")
-            continue
-
-        if result.page is None:
-            failed_pages.append(result.page_idx)
-            provider_out_of_credit |= result.error_status == 402
-            continue
-
-        fresh_pages[result.page_idx] = result.page
-
+    async def keep(result: PageResult, page: ExtractedPage) -> None:
         if config.extraction_cache_prefix:
             cache_key = config.extraction_cache_key(content_hash, result.page_idx, prompt_hash)
-            await extraction_cache.store(cache_key, result.page.model_dump_json().encode())
+            await extraction_cache.store(cache_key, page.model_dump_json().encode())
+        fresh_pages[result.page_idx] = page
 
         if config.is_paid:
             token_equiv = (
@@ -150,7 +142,10 @@ async def process_with_billing(
             )
 
     # 4. Bill all successful pages in one short DB session
-    if billing_records:
+    async def bill() -> None:
+        await asyncio.gather(*keeping, return_exceptions=True)
+        if not billing_records:
+            return
         async with create_session() as db:
             for record in billing_records:
                 await record_usage(
@@ -165,6 +160,21 @@ async def process_with_billing(
                 )
             await db.commit()
 
+    try:
+        # Nothing is awaited between two pages: a cancellation would lose those that came in meanwhile.
+        async for result in extractor:
+            if result.cancelled:
+                logger.info(f"Page {result.page_idx + 1} was cancelled")
+            elif result.page is None:
+                failed_pages.append(result.page_idx)
+                provider_out_of_credit |= result.error_status == 402
+            else:
+                keeping.append(asyncio.create_task(keep(result, result.page)))
+    finally:
+        await uninterrupted(bill())
+    for kept in keeping:
+        kept.result()
+
     # 5. Merge cached + fresh, sort by page index
     all_pages = {**cached_pages, **fresh_pages}
     sorted_pages = dict(sorted(all_pages.items()))
@@ -175,6 +185,16 @@ async def process_with_billing(
         failed_pages=failed_pages,
         provider_out_of_credit=provider_out_of_credit,
     )
+
+
+async def uninterrupted(work: Coroutine[None, None, None]) -> None:
+    """Await work that a cancellation of the caller lets finish before it takes effect."""
+    task = asyncio.ensure_future(work)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await task
+        raise
 
 
 def process_pages_to_document(

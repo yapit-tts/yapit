@@ -231,7 +231,7 @@ async def finished(client, prepared: dict, **request) -> str:
     """Create, wait for the background work to end, and return the extraction's id."""
     accepted = await client.post("/v1/documents/document", json={"hash": prepared["hash"], **request})
     assert accepted.status_code == 202, accepted.text
-    await documents.asyncio.gather(*documents._background_tasks)
+    await documents.asyncio.gather(*documents._extractions)
     return accepted.json()["extraction_id"]
 
 
@@ -256,7 +256,7 @@ async def test_a_cancelled_extraction_makes_no_document(client, app, as_test_use
         response = await client.post("/v1/documents/extraction/cancel", json={"extraction_id": extraction})
         assert response.json() == {"status": "cancelled"}
         cancelled.set()
-        await documents.asyncio.gather(*documents._background_tasks)
+        await documents.asyncio.gather(*documents._extractions)
 
     assert (await status_of(client, extraction))["status"] == "processing"
     assert (await client.get("/v1/documents")).json() == []
