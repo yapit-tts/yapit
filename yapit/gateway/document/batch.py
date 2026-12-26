@@ -34,7 +34,6 @@ class BatchJobStatus(StrEnum):
     RUNNING = "RUNNING"
     SUCCEEDED = "SUCCEEDED"
     FAILED = "FAILED"
-    CANCELLED = "CANCELLED"  # read from stored jobs; nothing sets it
     EXPIRED = "EXPIRED"
 
 
