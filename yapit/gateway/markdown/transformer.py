@@ -113,6 +113,11 @@ def _resolve_callout_type(raw: str) -> str:
     return _CALLOUT_TYPE_MAP.get(raw, "BLUE")
 
 
+def _footnote_label(node: SyntaxTreeNode) -> str:
+    """A footnote's label. One written in the text, `^[so]`, has only its place among the document's footnotes."""
+    return node.meta.get("label") or f"note-{node.meta['id'] + 1}"
+
+
 def _footnote_sort_key(label: str) -> tuple[int, str]:
     """Sort footnotes numerically when possible, alphabetically otherwise."""
     try:
@@ -443,7 +448,7 @@ def _transform_inline_node(node: SyntaxTreeNode) -> InlineContent | None:
     elif node.type == "hardbreak":
         return HardbreakContent()
     elif node.type == "footnote_ref":
-        return FootnoteRefContent(label=node.meta["label"])
+        return FootnoteRefContent(label=_footnote_label(node))
     return None
 
 
@@ -1420,7 +1425,7 @@ class DocumentTransformer:
 
             items.append(
                 FootnoteItem(
-                    label=footnote_node.meta["label"],
+                    label=_footnote_label(footnote_node),
                     blocks=content_blocks,
                 )
             )

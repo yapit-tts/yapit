@@ -295,3 +295,12 @@ def test_an_equation_in_a_quote_says_its_annotation(quote):
 
     [math] = block.blocks
     assert [chunk.text for chunk in math.audio_chunks] == ["x"]
+
+
+def test_a_note_written_inside_the_text_is_a_note():
+    doc = transform("Ten^[two] and x^[three][^1].\n\n[^1]: Named.")
+
+    refs = [node.label for node in doc.blocks[0].ast if node.type == "footnote_ref"]
+    notes = {note.label: (ast_text(note.blocks[0].ast), note.has_ref) for note in doc.blocks[-1].items}
+    assert refs == ["note-1", "note-2", "1"]
+    assert notes == {"note-1": ("two", True), "note-2": ("three", True), "1": ("Named.", True)}
