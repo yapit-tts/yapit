@@ -296,7 +296,8 @@ async def stripe_webhook(
         elif event.type == "invoice.payment_succeeded":
             invoice = cast(stripe.Invoice, event.data.object)
             await _handle_invoice_paid(invoice, db)
-        else:  # invoice.payment_failed
+        else:
+            assert event.type == "invoice.payment_failed"
             invoice = cast(stripe.Invoice, event.data.object)
             await _handle_invoice_failed(invoice, db)
     except Exception as e:

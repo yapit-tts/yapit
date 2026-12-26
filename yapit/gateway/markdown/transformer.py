@@ -738,7 +738,8 @@ def slice_inline_node(node: InlineContent, start: int, end: int) -> list[InlineC
         case ShowContent():
             # ShowContent has 0 TTS length (display-only), include at slice start
             return [node] if start == 0 else []
-        case _:  # a nested list
+        case _:
+            assert isinstance(node, ListContent)
             # Atomic — include whole list at slice start, don't split across chunks.
             # Splitting a list produces multiple <ul>s with separate bullets,
             # which visually breaks the structure.
@@ -768,7 +769,8 @@ def get_inline_length(node: InlineContent) -> int:
         case ShowContent():
             # ShowContent is display-only, no TTS contribution
             return 0
-        case _:  # a nested list
+        case _:
+            assert isinstance(node, ListContent)
             # Items are joined with " " in TTS text, so add (N-1) join spaces
             item_lengths = [sum(get_inline_length(child) for child in item) for item in node.items]
             return sum(item_lengths) + max(0, len(node.items) - 1)

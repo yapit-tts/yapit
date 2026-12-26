@@ -181,6 +181,7 @@ async def _complete(db: AsyncSession, challenge: EmailChallenge) -> UserAccount:
     if challenge.purpose == EmailChallengePurpose.sign_in:
         account = await sign_in_by_email(db, challenge.email, now)
     else:
+        assert challenge.purpose == EmailChallengePurpose.change_email
         assert challenge.user_id is not None
         account = await db.get_one(UserAccount, challenge.user_id)
         account.email = challenge.email
