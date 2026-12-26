@@ -361,6 +361,33 @@ async def test_a_batch_cancelled_at_gemini_says_it_failed_and_frees_the_readers_
     assert await get_reservation(app.state.redis_client, reader.id, submitted["content_hash"]) is None
 
 
+async def test_a_batch_that_brought_no_page_back_says_it_failed(client, app, reader, gemini, poller):
+    submitted = await submit(client, app)
+    gemini.finish({"key": "page_0", "error": {"code": 13}}, {"key": "page_1", "status": "gone"}, {"key": "page_2"})
+
+    await poller.poll()
+
+    ended = await status(client, submitted)
+    assert (ended["status"], ended["document_id"]) == ("FAILED", None)
+    assert ended["error"] == "No page could be extracted. Please try again."
+
+
+async def test_a_batch_whose_results_cannot_be_read_says_it_failed(client, app, reader, gemini, poller):
+    submitted = await submit(client, app)
+    gemini.finish(page(0))
+
+    async def unreachable(file):
+        raise ConnectionError("no route")
+
+    gemini.aio.files.download = unreachable
+    await poller.poll()
+
+    ended = await status(client, submitted)
+    assert (ended["status"], ended["document_id"]) == ("FAILED", None)
+    assert ended["error"] == "Reading the results failed. Please try again."
+    assert await get_reservation(app.state.redis_client, reader.id, submitted["content_hash"]) is None
+
+
 async def test_the_poller_asks_every_fifteen_seconds_and_through_an_outage(app, gemini, poller, monkeypatch):
     polls: list[str] = []
     waits: list[float] = []

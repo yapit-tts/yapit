@@ -5,6 +5,7 @@ import time
 from datetime import UTC, datetime
 
 from google import genai
+from google.genai import types
 from loguru import logger
 from redis.asyncio import Redis
 
@@ -265,42 +266,57 @@ class BatchPoller:
         job, batch_job = await poll_batch_job(self._client, self._redis, job)
 
         if job.status == BatchJobStatus.SUCCEEDED:
-            results = await get_batch_results(self._client, batch_job)
-
-            pages, failed_pages = await process_batch_completion(
-                results=results,
-                job=job,
-                redis=self._redis,
-                extraction_cache=self._extraction_cache,
-                config=self._config,
-            )
-
-            # Merge in cached pages that were skipped during batch submission
-            pages_submitted = set(job.pages_submitted if job.pages_submitted is not None else job.pages_requested)
-            cached_page_indices = set(job.pages_requested) - pages_submitted
-            if cached_page_indices:
-                cache_key_map = {
-                    self._config.extraction_cache_key(job.content_hash, idx, job.prompt_hash): idx
-                    for idx in cached_page_indices
-                }
-                cached_data = await self._extraction_cache.batch_retrieve(list(cache_key_map.keys()))
-                for key, data in cached_data.items():
-                    pages[cache_key_map[key]] = ExtractedPage.model_validate_json(data)
-
-                missing = cached_page_indices - {cache_key_map[k] for k in cached_data}
-                if missing:
-                    logger.warning(
-                        f"Batch {job.job_name}: {len(missing)} cached pages evicted from extraction cache: "
-                        f"{sorted(missing)}"
-                    )
-                    failed_pages.extend(sorted(missing))
-
-            if pages:
-                doc = await create_document_from_batch(job, pages, self._transformer)
-                job.document_id = str(doc.id)
-                await save_batch_job(self._redis, job)
-
+            try:
+                document_made = await self._make_document(job, batch_job)
+            except Exception as e:
+                logger.exception(f"Batch job {job.job_name}: its results could not be read: {e}")
+                job.status = BatchJobStatus.FAILED
+                await handle_batch_failure(job, self._redis, "Reading the results failed. Please try again.")
+                return
+            if not document_made:
+                job.status = BatchJobStatus.FAILED
+                await handle_batch_failure(job, self._redis, "No page could be extracted. Please try again.")
+                return
             await remove_from_active_set(self._redis, job.content_hash)
 
         elif job.status in (BatchJobStatus.FAILED, BatchJobStatus.EXPIRED):
             await handle_batch_failure(job, self._redis)
+
+    async def _make_document(self, job: BatchJobInfo, batch_job: types.BatchJob) -> bool:
+        """Bill the pages that came back and make the document of them. False if there is no page to make it of."""
+        results = await get_batch_results(self._client, batch_job)
+
+        pages, failed_pages = await process_batch_completion(
+            results=results,
+            job=job,
+            redis=self._redis,
+            extraction_cache=self._extraction_cache,
+            config=self._config,
+        )
+
+        # Merge in cached pages that were skipped during batch submission
+        pages_submitted = set(job.pages_submitted if job.pages_submitted is not None else job.pages_requested)
+        cached_page_indices = set(job.pages_requested) - pages_submitted
+        if cached_page_indices:
+            cache_key_map = {
+                self._config.extraction_cache_key(job.content_hash, idx, job.prompt_hash): idx
+                for idx in cached_page_indices
+            }
+            cached_data = await self._extraction_cache.batch_retrieve(list(cache_key_map.keys()))
+            for key, data in cached_data.items():
+                pages[cache_key_map[key]] = ExtractedPage.model_validate_json(data)
+
+            missing = cached_page_indices - {cache_key_map[k] for k in cached_data}
+            if missing:
+                logger.warning(
+                    f"Batch {job.job_name}: {len(missing)} cached pages evicted from extraction cache: "
+                    f"{sorted(missing)}"
+                )
+                failed_pages.extend(sorted(missing))
+
+        if not pages:
+            return False
+        doc = await create_document_from_batch(job, pages, self._transformer)
+        job.document_id = str(doc.id)
+        await save_batch_job(self._redis, job)
+        return True
