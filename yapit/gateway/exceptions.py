@@ -31,7 +31,7 @@ class ResourceNotFoundError(APIError):
         self.resource_id = resource_id
 
     def to_dict(self) -> dict[str, Any]:
-        return {"detail": str(self), "resource_type": self.resource_type, "resource_id": str(self.resource_id)}
+        return super().to_dict() | {"resource_type": self.resource_type, "resource_id": str(self.resource_id)}
 
 
 class UsageLimitExceededError(APIError):
@@ -60,8 +60,7 @@ class UsageLimitExceededError(APIError):
         self.requested = requested
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "detail": str(self),
+        return super().to_dict() | {
             "usage_type": self.usage_type,
             "limit": self.limit,
             "current": self.current,
