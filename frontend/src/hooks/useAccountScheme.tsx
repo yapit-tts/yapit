@@ -19,32 +19,36 @@ export const AccountSchemeProvider: FC<PropsWithChildren> = ({ children }) => {
   const systemDark = useSystemDark();
 
   const latest = useRef({ settings, systemDark });
-  latest.current = { settings, systemDark };
-  /** Goes up when a send starts and when it is recorded, so what was asked before either is known to be stale. */
-  const sends = useRef(0);
+  useEffect(() => {
+    latest.current = { settings, systemDark };
+  }, [settings, systemDark]);
+  const sendsStarted = useRef(0);
+  const sendsUnderWay = useRef(0);
   const asking = useRef(false);
 
   const send = useCallback(async (scheme: Scheme) => {
-    const mine = ++sends.current;
+    const mine = ++sendsStarted.current;
+    sendsUnderWay.current++;
     try {
       const { data } = await api.put(SCHEME_URL, { text: writeScheme(scheme) });
-      if (sends.current !== mine) return;
-      sends.current++;
-      if (sameScheme(latest.current.settings.customScheme, scheme)) {
+      if (sendsStarted.current === mine && sameScheme(latest.current.settings.customScheme, scheme)) {
         setSettings({ schemeSent: true, schemeSetAt: data.set_at });
       }
     } catch (error) {
       console.error("Failed to send the custom scheme; the next load or focus tries again:", error);
+    } finally {
+      sendsUnderWay.current--;
     }
   }, [api, setSettings]);
 
   const meet = useCallback(async () => {
-    if (asking.current) return;
+    // An answer from before a send is recorded would put the account's old scheme back on.
+    if (asking.current || sendsUnderWay.current > 0) return;
     asking.current = true;
-    const before = sends.current;
+    const before = sendsStarted.current;
     try {
       const { data } = await api.get(SCHEME_URL);
-      if (sends.current !== before) return;
+      if (sendsStarted.current !== before) return;
       const { settings, systemDark } = latest.current;
       const meeting = meetAccount(settings, readAccountScheme(data), systemDark);
       if (meeting.updates) setSettings(meeting.updates, { endPreview: false });

@@ -62,6 +62,12 @@ describe("a browser that holds the account's scheme", () => {
   });
 });
 
+it("a scheme set aside is dropped once it is the one on", () => {
+  const before = browser({ customScheme: accounts.scheme, schemeSent: true, schemeSetAt: "1", earlierScheme: own });
+  expect(afterMeeting(before, { scheme: own, setAt: "2" }).after.earlierScheme).toBeNull();
+  expect(afterMeeting(before, { scheme: scheme("#112233"), setAt: "2" }).after.earlierScheme).toEqual(own);
+});
+
 it("a scheme of the other mode brings its theme along", () => {
   const light = { scheme: scheme("#fafafa", "light"), setAt: "2" };
   expect(afterMeeting(browser({ theme: "dark" }), light).after.theme).toBe("light");

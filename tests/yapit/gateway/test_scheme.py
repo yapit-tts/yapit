@@ -1,6 +1,6 @@
 import dataclasses
 import json
-import time
+import timeit
 from pathlib import Path
 
 import pytest
@@ -21,8 +21,7 @@ def test_text_over_the_limit_is_refused():
     assert reading.refused == ["This text is longer than 10,000 characters. Answer with the scheme alone."]
 
 
-@pytest.mark.parametrize("piece", ["/*", "mode ", "mode:", "text:rgb(", "text:" + "1" * 190, "-", " ", "text:#1 "])
+@pytest.mark.parametrize("piece", ["/* ", "mode ", "mode:", "text:rgb(", "text:" + "1" * 190, "-", " ", "text:#1 "])
 def test_no_text_holds_the_server_up(piece):
-    began = time.perf_counter()
-    read_scheme((piece * 10_000)[:10_000])
-    assert time.perf_counter() - began < 0.5
+    text = (piece * 10_000)[:10_000]
+    assert min(timeit.repeat(lambda: read_scheme(text), number=1, repeat=3)) < 0.05

@@ -607,5 +607,71 @@
       ],
       "faint": []
     }
+  },
+  {
+    "name": "red on white, 3.998:1",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #ffffff\nsidebar: #ffffff\nborder: hsl(210 10% 80%)\ntext: hsl(0 100% 50%)\ntext-quiet: oklch(0.62796 0.25768 29.234)\nprimary: #0055aa\non-primary: #ffffff\nhighlight: rgb(239.7 239.7 239.7)\nsuccess: #006600\nwarning: hsl(40 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#ffffff",
+          "surface": "#ffffff",
+          "sidebar": "#ffffff",
+          "border": "hsl(210 10% 80%)",
+          "text": "hsl(0 100% 50%)",
+          "text-quiet": "oklch(0.62796 0.25768 29.23399999999998)",
+          "primary": "#0055aa",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": [
+        "`text` is faint on `background`: 3.9:1, where at least 7:1 reads well.",
+        "`text` is faint on `surface`: 3.9:1, where at least 7:1 reads well.",
+        "`text` is faint on `sidebar`: 3.9:1, where at least 7:1 reads well.",
+        "`text-quiet` is faint on `background`: 3.9:1, where at least 4.5:1 reads well.",
+        "`text-quiet` is faint on `surface`: 3.9:1, where at least 4.5:1 reads well.",
+        "`text-quiet` is faint on `sidebar`: 3.9:1, where at least 4.5:1 reads well."
+      ]
+    }
+  },
+  {
+    "name": "blue on black, 2.44:1",
+    "text": "mode: light\nbackground: #000000\nsurface: #000000\nsidebar: #000000\nborder: hsl(210 10% 80%)\ntext: hsl(240 100% 50%)\ntext-quiet: oklch(0.45201 0.31321 264.052)\nprimary: #0055aa\non-primary: #ffffff\nhighlight: rgb(239.7 239.7 239.7)\nsuccess: #006600\nwarning: hsl(40 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#000000",
+          "surface": "#000000",
+          "sidebar": "#000000",
+          "border": "hsl(210 10% 80%)",
+          "text": "hsl(240 100% 50%)",
+          "text-quiet": "oklch(0.45201 0.31321 264.052)",
+          "primary": "#0055aa",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": [
+        "`text` is faint on `background`: 2.4:1, where at least 7:1 reads well.",
+        "`text` is faint on `surface`: 2.4:1, where at least 7:1 reads well.",
+        "`text` is faint on `sidebar`: 2.4:1, where at least 7:1 reads well.",
+        "`text-quiet` is faint on `background`: 2.4:1, where at least 4.5:1 reads well.",
+        "`text-quiet` is faint on `surface`: 2.4:1, where at least 4.5:1 reads well.",
+        "`text-quiet` is faint on `sidebar`: 2.4:1, where at least 4.5:1 reads well."
+      ]
+    }
   }
 ]

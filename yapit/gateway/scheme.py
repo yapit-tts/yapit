@@ -169,13 +169,8 @@ def _read_colour(text: str) -> _Colour | Literal["see-through"] | None:
         if alpha < 1:
             return "see-through"
 
-    match call[1].lower():
-        case "rgb" | "rgba":
-            return _read_rgb(parts)
-        case "hsl" | "hsla":
-            return _read_hsl(parts)
-        case _:
-            return _read_oklch(parts)
+    readers = {"rgb": _read_rgb, "rgba": _read_rgb, "hsl": _read_hsl, "hsla": _read_hsl, "oklch": _read_oklch}
+    return readers[call[1].lower()](parts)
 
 
 def _read_hex(digits: str) -> _Colour | Literal["see-through"]:

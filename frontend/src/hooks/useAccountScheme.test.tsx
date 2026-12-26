@@ -1,8 +1,9 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { AccountSchemeProvider, useKeepScheme } from "./useAccountScheme";
 import { SettingsProvider, useSettings } from "./useSettings";
+import { AppearanceSettings } from "@/components/appearanceSettings";
 import { checkScheme, readScheme, writeScheme } from "@/lib/scheme";
 import { EXAMPLE_SCHEME } from "@/lib/schemePrompt";
 import { SETTINGS_KEY } from "@/lib/settings";
@@ -21,12 +22,10 @@ const [own, sent] = [scheme("#0b1d2a"), scheme("#2a0b1d")];
 let sends = 0;
 const take = (text: string) => (server.held = { ...readScheme(text).scheme, set_at: `send ${++sends}` });
 
-const open = () =>
-  renderHook(() => ({ keep: useKeepScheme(), ...useSettings() }), {
-    wrapper: ({ children }: PropsWithChildren) => (
-      <SettingsProvider><AccountSchemeProvider>{children}</AccountSchemeProvider></SettingsProvider>
-    ),
-  });
+const wrapper = ({ children }: PropsWithChildren) => (
+  <SettingsProvider><AccountSchemeProvider>{children}</AccountSchemeProvider></SettingsProvider>
+);
+const open = () => renderHook(() => ({ keep: useKeepScheme(), ...useSettings() }), { wrapper });
 const page = () => document.documentElement.style.getPropertyValue("--background");
 
 beforeEach(() => {
@@ -71,6 +70,44 @@ it("a scheme kept while the account is being asked is not undone by the old answ
   expect(page()).toBe("#0b1d2a");
   expect(server.held).toMatchObject(own);
   expect(result.current.settings).toMatchObject({ schemeSent: true, earlierScheme: null });
+});
+
+it("a focus while a kept scheme is on its way does not put the account's old one back", async () => {
+  const { result } = await act(async () => open());
+  take(writeScheme(sent));
+  let arrive!: () => void;
+  server.api.put.mockImplementationOnce((_url, { text }) =>
+    new Promise((resolve) => { arrive = () => resolve({ data: take(text) }); }));
+
+  await act(async () => result.current.keep(own));
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  await act(async () => arrive());
+
+  expect(page()).toBe("#0b1d2a");
+  expect(server.held).toMatchObject(own);
+});
+
+it("a scheme that could not be sent goes out at the next focus", async () => {
+  const { result } = await act(async () => open());
+  vi.spyOn(console, "error").mockImplementationOnce(() => {});
+  server.api.put.mockRejectedValueOnce(new Error("Network Error"));
+  await act(async () => result.current.keep(own));
+  expect(server.held).toBeNull();
+
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(server.held).toMatchObject(own);
+});
+
+it("a reader swaps the scheme from before signing in back in, on the page and on the account", async () => {
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify({ theme: "dark", customScheme: own, wearCustom: true }));
+  take(writeScheme(sent));
+  await act(async () => { render(<AppearanceSettings label="Theme" />, { wrapper }); });
+  expect(page()).toBe("#2a0b1d");
+
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Swap" })); });
+  expect(page()).toBe("#0b1d2a");
+  expect(server.held).toMatchObject(own);
+  expect(JSON.parse(localStorage.getItem(SETTINGS_KEY)!).earlierScheme).toEqual(sent);
 });
 
 it("a browser that is not signed in keeps its scheme to itself until it is", async () => {
