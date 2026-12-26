@@ -468,10 +468,8 @@ async def get_batch_status(
     user: AuthenticatedUser,
 ) -> BatchStatusResponse:
     """Get status of a batch extraction job."""
-    job = await get_batch_job(redis, content_hash)
+    job = await get_batch_job(redis, user.id, content_hash)
     if not job:
-        raise ResourceNotFoundError("BatchJob", content_hash)
-    if job.user_id != user.id:
         raise ResourceNotFoundError("BatchJob", content_hash)
 
     return BatchStatusResponse(
@@ -980,7 +978,7 @@ async def _prepare_and_submit_batch(
         await log_error(f"Batch preparation failed: {e}", content_hash=content_hash, user_id=user_id)
         out_of_credit = await ai_extractor.provider_failed(e) == 402
         await release_reservation(redis, user_id, content_hash)
-        job = await get_batch_job(redis, content_hash)
+        job = await get_batch_job(redis, user_id, content_hash)
         if job:
             job.status = BatchJobStatus.FAILED
             job.error = AI_OUT_OF_CREDIT_MESSAGE if out_of_credit else "Batch preparation failed. Please try again."
