@@ -46,9 +46,9 @@ def init_defuddle_client(base_url: str) -> None:
 
 async def close_defuddle_client() -> None:
     global _client
-    if _client is not None:
-        await _client.aclose()
-        _client = None
+    assert _client is not None, "Call init_defuddle_client() during app startup"
+    await _client.aclose()
+    _client = None
 
 
 async def fetch_link(url: str, max_size: int) -> FetchedDocument:

@@ -6,18 +6,6 @@ from yapit.gateway.document import defuddle_client
 from yapit.gateway.document.types import SiteResponse
 
 
-async def test_the_client_opens_at_startup_and_closes_once(monkeypatch):
-    monkeypatch.setattr(defuddle_client, "_client", None)
-
-    defuddle_client.init_defuddle_client("http://defuddle")
-    client = defuddle_client._client
-    assert (client.base_url, client.is_closed) == ("http://defuddle", False)
-
-    await defuddle_client.close_defuddle_client()
-    await defuddle_client.close_defuddle_client()
-    assert client.is_closed
-
-
 async def test_a_page_whose_site_named_no_type_is_extracted_without_one(monkeypatch):
     asked = []
 
