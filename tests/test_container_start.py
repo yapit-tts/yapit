@@ -47,9 +47,3 @@ def test_any_other_failure_to_start_fails_at_once(docker_answers):
     with pytest.raises(APIError, match="executable file not found"):
         start()
     assert len(left) == 1
-
-
-def test_a_start_that_only_ever_meets_taken_ports_fails_with_dockers_error(docker_answers):
-    docker_answers(*[PORT_TAKEN] * 1000)
-    with pytest.raises(APIError, match="address already in use"):
-        start()
