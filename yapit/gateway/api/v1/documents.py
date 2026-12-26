@@ -1776,6 +1776,11 @@ def _extract_document_info(content: bytes, content_type: str) -> tuple[int, str 
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"Invalid PDF file: {e}"
             ) from e
         with pdf:
+            if pdf.needs_pass:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Invalid PDF file: it is protected with a password",
+                )
             total_pages = len(pdf)
             if pdf.metadata and pdf.metadata.get("title"):
                 title = pdf.metadata["title"]

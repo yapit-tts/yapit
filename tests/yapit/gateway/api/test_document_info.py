@@ -1,3 +1,4 @@
+import pymupdf
 import pytest
 from fastapi import HTTPException
 
@@ -71,10 +72,25 @@ class TestExtractDocumentInfo:
             _extract_document_info(content, "application/json")
 
 
-async def test_a_pdf_that_cannot_be_opened_is_refused(client):
+def protected_pdf(user_password: str) -> bytes:
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((72, 72), "Secret")
+        return pdf.tobytes(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw=user_password, owner_pw="owner")
+
+
+@pytest.mark.parametrize("content", [b"%PDF-1.7 cut off", protected_pdf("reader")], ids=["cut off", "password"])
+async def test_a_pdf_that_cannot_be_opened_is_refused(client, content):
     response = await client.post(
-        "/v1/documents/prepare/upload", files={"file": ("report.pdf", b"%PDF-1.7 cut off", "application/pdf")}
+        "/v1/documents/prepare/upload", files={"file": ("report.pdf", content, "application/pdf")}
     )
 
     assert response.status_code == 422
     assert response.json()["detail"].startswith("Invalid PDF file")
+
+
+async def test_a_pdf_only_its_owner_may_change_is_accepted(client):
+    response = await client.post(
+        "/v1/documents/prepare/upload", files={"file": ("report.pdf", protected_pdf(""), "application/pdf")}
+    )
+
+    assert response.json()["metadata"]["total_pages"] == 1
