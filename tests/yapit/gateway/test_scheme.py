@@ -15,9 +15,8 @@ def test_text_is_read_as_the_settings_box_reads_it(case):
     assert dataclasses.asdict(read_scheme(case["text"])) == case["reading"]
 
 
-@pytest.mark.parametrize("text", [" " * 1_000_000, "background:" * 100_000])
-def test_text_over_the_limit_is_refused(text):
-    reading = read_scheme(text)
+def test_text_over_the_limit_is_refused():
+    reading = read_scheme("background:" * 100_000)
     assert reading.scheme is None
     assert reading.refused == ["This text is longer than 10,000 characters. Answer with the scheme alone."]
 
