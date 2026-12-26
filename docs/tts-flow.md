@@ -73,7 +73,7 @@ Pull-based workers instead of HTTP-based. Workers pull jobs from Redis, gateway 
 
 **Runners** — two ways to schedule jobs, both calling `execute_job` from `yapit/synth.py`:
 - `yapit/workers/tts_loop.py` → `run_tts_worker` — Sequential processing for GPU models (Kokoro). One job at a time, visibility tracking for retries. Runs on the worker image.
-- `yapit/gateway/api_tts_dispatcher.py` → `run_api_tts_dispatcher` — Parallel processing for API models (OpenAI-compatible TTS). Spawns task per job, unlimited concurrency. No visibility tracking (if gateway crashes, in-flight jobs lost). Runs in the gateway process — the work is an outbound HTTP call, so it needs no worker of its own.
+- `yapit/gateway/api_tts_dispatcher.py` → `run_api_tts_dispatcher` — Parallel processing for API models (OpenAI-compatible TTS). Spawns task per job, unlimited concurrency. No visibility tracking: a gateway that stops puts the jobs in flight back on the queue, one that crashes loses them. Runs in the gateway process — the work is an outbound HTTP call, so it needs no worker of its own.
 
 **Adapters:**
 - `yapit/workers/kokoro/adapter.py` — Kokoro adapter (local model), worker image

@@ -28,7 +28,10 @@ from yapit.gateway.api_tts_dispatcher import run_api_tts_dispatcher
 from yapit.gateway.openai_tts_adapter import OpenAITTSAdapter
 from yapit.queue import QueueConfig, push_job
 
+from .test_playback import running
+
 RATE = 48_000
+STILL_SPEAKING = object()
 QUEUE = QueueConfig(queue_name=get_queue_name("openai-tts"), jobs_key=TTS_JOBS)
 
 
@@ -48,11 +51,14 @@ def tone(seconds: float, container: str) -> bytes:
 @pytest.fixture
 def server(monkeypatch):
     """The speech server: answers the queued responses in turn, and keeps the requests and the waits between them."""
-    server = SimpleNamespace(responses=[], requests=[], waits=[])
+    server = SimpleNamespace(responses=[], requests=[], waits=[], speaking=asyncio.Event())
 
-    def respond(request: httpx.Request) -> httpx.Response:
+    async def respond(request: httpx.Request) -> httpx.Response:
         server.requests.append(json.loads(request.content))
         response = server.responses.pop(0)
+        if response is STILL_SPEAKING:
+            server.speaking.set()
+            await asyncio.Future()
         if isinstance(response, Exception):
             raise response
         return response
@@ -74,35 +80,43 @@ def server(monkeypatch):
 
 
 @pytest.fixture
-async def speak(app, _test_settings, server):
+def gateway(app, _test_settings, server):
+    """A gateway's dispatcher, stopped as the block under `with` ends."""
+    return lambda: running(run_api_tts_dispatcher(_test_settings.redis_url, "openai-tts", server.adapter, "gateway"))
+
+
+async def queue_block(redis, text: str) -> None:
+    job = SynthesisJob(
+        job_id=uuid.uuid4(),
+        variant_hash=text,
+        user_id="reader",
+        document_id=uuid.uuid4(),
+        block_idx=0,
+        model_slug="openai-tts",
+        voice_slug="nova",
+        usage_multiplier=1.0,
+        synthesis_parameters=SynthesisParameters(model="openai-tts", voice="nova", text=text, kwargs={"voice": "nova"}),
+    )
+    await push_job(redis, QUEUE, str(job.job_id), job.model_dump_json().encode(), score=time.time())
+
+
+async def next_result(redis) -> WorkerResult:
+    answer = await redis.brpop(TTS_RESULTS, timeout=NEVER_S)
+    assert answer is not None, "the block got no result"
+    return WorkerResult.model_validate_json(answer[1])
+
+
+@pytest.fixture
+async def speak(app, gateway):
     """Queue a block for the running dispatcher and give its result."""
     redis = app.state.redis_client
-    dispatcher = asyncio.create_task(
-        run_api_tts_dispatcher(_test_settings.redis_url, "openai-tts", server.adapter, "gateway")
-    )
 
     async def speak(text: str = "A block.") -> WorkerResult:
-        job = SynthesisJob(
-            job_id=uuid.uuid4(),
-            variant_hash=text,
-            user_id="reader",
-            document_id=uuid.uuid4(),
-            block_idx=0,
-            model_slug="openai-tts",
-            voice_slug="nova",
-            usage_multiplier=1.0,
-            synthesis_parameters=SynthesisParameters(
-                model="openai-tts", voice="nova", text=text, kwargs={"voice": "nova"}
-            ),
-        )
-        await push_job(redis, QUEUE, str(job.job_id), job.model_dump_json().encode(), score=time.time())
-        answer = await redis.brpop(TTS_RESULTS, timeout=NEVER_S)
-        assert answer is not None, "the block got no result"
-        return WorkerResult.model_validate_json(answer[1])
+        await queue_block(redis, text)
+        return await next_result(redis)
 
-    yield speak
-    dispatcher.cancel()
-    await asyncio.gather(dispatcher, return_exceptions=True)
+    async with gateway():
+        yield speak
 
 
 @pytest.mark.parametrize("container", ["ogg", "wav"])
@@ -184,3 +198,17 @@ async def test_the_dispatcher_goes_on_after_an_error_and_past_an_evicted_block(a
     await asyncio.wait_for(recovered.wait(), timeout=NEVER_S)
 
     assert (await speak()).error is None
+
+
+async def test_a_block_being_spoken_as_the_gateway_stops_is_spoken_by_the_next(app, server, gateway):
+    redis = app.state.redis_client
+    server.responses = [STILL_SPEAKING, httpx.Response(200, content=tone(0.5, "ogg"))]
+
+    async with gateway():
+        await queue_block(redis, "Hello.")
+        await asyncio.wait_for(server.speaking.wait(), timeout=NEVER_S)
+    async with gateway():
+        result = await next_result(redis)
+
+    assert (result.variant_hash, result.error) == ("Hello.", None)
+    assert [request["input"] for request in server.requests] == ["Hello.", "Hello."]

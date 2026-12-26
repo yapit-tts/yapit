@@ -12,6 +12,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 
 import redis.asyncio as redis
 from loguru import logger
@@ -106,16 +107,19 @@ async def pull_job(
             score=score,
         )
 
-    async def put_back(pulled: PulledJob) -> None:
-        wrapper = {
-            "retry_count": pulled.retry_count,
-            "job": pulled.raw_job.decode(),
-            "queued_at": pulled.queued_at,
-        }
-        await client.hset(config.jobs_key, pulled.job_id, json.dumps(wrapper))
-        await client.zadd(config.queue_name, {pulled.job_id: pulled.score})
-
+    put_back = partial(put_back_job, client, config)
     return await _take_or_put_back(client, pull, lambda stop: client.zadd(stop, {"": 0}), put_back)
+
+
+async def put_back_job(client: redis.Redis, config: QueueConfig, pulled: PulledJob) -> None:
+    """Leave a pulled job on its queue as it was before the pull."""
+    wrapper = {
+        "retry_count": pulled.retry_count,
+        "job": pulled.raw_job.decode(),
+        "queued_at": pulled.queued_at,
+    }
+    await client.hset(config.jobs_key, pulled.job_id, json.dumps(wrapper))
+    await client.zadd(config.queue_name, {pulled.job_id: pulled.score})
 
 
 async def pop_entry(client: redis.Redis, key: str, timeout: int) -> bytes | None:
