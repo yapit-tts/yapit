@@ -155,6 +155,7 @@ async def _fetch_arxiv_html(arxiv_id: str, max_size: int) -> tuple[str, str] | N
 
 
 _background_tasks: set[asyncio.Task] = set()
+_batch_preparations: set[asyncio.Task] = set()
 
 
 class FormatInfo(BaseModel):
@@ -921,8 +922,8 @@ async def _submit_batch_extraction(
             extraction_prompt=extraction_prompt,
         )
     )
-    _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
+    _batch_preparations.add(task)
+    task.add_done_callback(_batch_preparations.discard)
 
     return BatchSubmittedResponse(
         content_hash=content_hash,
@@ -977,12 +978,33 @@ async def _prepare_and_submit_batch(
         logger.exception(f"Batch preparation failed for {content_hash}")
         await log_error(f"Batch preparation failed: {e}", content_hash=content_hash, user_id=user_id)
         out_of_credit = await ai_extractor.provider_failed(e) == 402
-        await release_reservation(redis, user_id, content_hash)
-        job = await get_batch_job(redis, user_id, content_hash)
-        if job:
-            job.status = BatchJobStatus.FAILED
-            job.error = AI_OUT_OF_CREDIT_MESSAGE if out_of_credit else "Batch preparation failed. Please try again."
-            await save_batch_job(redis, job)
+        message = AI_OUT_OF_CREDIT_MESSAGE if out_of_credit else "Batch preparation failed. Please try again."
+        await _fail_batch_preparation(redis, user_id, content_hash, message)
+    except asyncio.CancelledError:
+        logger.warning(f"Batch preparation for {content_hash} cut off by shutdown")
+        message = "The server restarted while preparing your document. Please try again."
+        await _fail_batch_preparation(redis, user_id, content_hash, message)
+        raise
+
+
+async def _fail_batch_preparation(redis: RedisClient, user_id: str, content_hash: str, message: str) -> None:
+    await release_reservation(redis, user_id, content_hash)
+    job = await get_batch_job(redis, user_id, content_hash)
+    if job:
+        job.status = BatchJobStatus.FAILED
+        job.error = message
+        await save_batch_job(redis, job)
+
+
+async def finish_batch_preparations(deadline_s: float) -> None:
+    """Wait until every batch being prepared is with Gemini; those that are not by the deadline fail."""
+    if not _batch_preparations:
+        return
+    logger.info(f"Waiting for {len(_batch_preparations)} batch preparations")
+    _, unfinished = await asyncio.wait(_batch_preparations, timeout=deadline_s)
+    for task in unfinished:
+        task.cancel()
+    await asyncio.gather(*unfinished, return_exceptions=True)
 
 
 ASYNC_EXTRACTION_RESULT_TTL = 3600

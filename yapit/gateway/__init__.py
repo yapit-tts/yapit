@@ -27,6 +27,7 @@ from yapit.contracts import (
 )
 from yapit.gateway import web_bot_auth
 from yapit.gateway.api.v1 import routers as v1_routers
+from yapit.gateway.api.v1.documents import finish_batch_preparations
 from yapit.gateway.api_tts_dispatcher import run_api_tts_dispatcher
 from yapit.gateway.audio_export import ExportStore, run_export_sweeper
 from yapit.gateway.audio_job import run_audio_job_feeder
@@ -70,6 +71,8 @@ VISIBILITY_SCAN_INTERVAL_S = 15
 MAX_RETRIES = 3
 USAGE_LOG_RETENTION_DAYS = 31
 GUEST_DOC_TTL_DAYS = 30
+# Within the compose files' stop_grace_period, which open requests and the rest of the shutdown share
+BATCH_PREPARATION_DEADLINE_S = 120
 EXTRACTION_PROMPT_PATH = Path(__file__).parent / "document" / "prompts" / "extraction.txt"
 VERSION_FILE = Path("/app/version.txt")  # written by the Dockerfile from the GIT_COMMIT build arg
 
@@ -284,6 +287,7 @@ async def lifespan(app: FastAPI):
 
     if batch_poller:
         await batch_poller.stop()
+    await finish_batch_preparations(BATCH_PREPARATION_DEADLINE_S)
 
     for task in background_tasks:
         task.cancel()

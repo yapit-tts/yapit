@@ -118,7 +118,7 @@ async def submit(client, app, prepared=None, figures=(), **request) -> dict:
     async with yolo_worker(app.state.redis_client, figures):
         response = await client.post("/v1/documents/document", json=body)
         assert response.status_code == 202, response.text
-        await asyncio.gather(*documents._background_tasks)
+        await asyncio.gather(*documents._batch_preparations)
     return response.json()
 
 
@@ -429,6 +429,32 @@ async def test_submitting_a_file_again_replaces_the_readers_batch_from_an_older_
     assert (await status(client, submitted))["status"] == "SUCCEEDED"
     [billed] = (await session.exec(select(UsageLog))).all()
     assert billed.details["batch_job"] == "batches/2"
+
+
+async def test_a_stopping_gateway_finishes_the_batches_it_is_preparing(client, app, as_subscribed_user, gemini, poller):
+    upload = gemini.aio.files.upload
+    uploading, reachable = asyncio.Event(), asyncio.Event()
+
+    async def slow(file, config):
+        uploading.set()
+        await reachable.wait()
+        return await upload(file, config)
+
+    gemini.aio.files.upload = slow
+    prepared = await _upload(client, 3)
+    submission = asyncio.create_task(submit(client, app, prepared))
+    await asyncio.wait_for(uploading.wait(), 5)
+
+    stopping = asyncio.create_task(documents.finish_batch_preparations(deadline_s=30))
+    reachable.set()
+    await stopping
+
+    submitted = {"content_hash": prepared.content_hash}
+    assert (await status(client, submitted))["status"] == "PENDING"
+    await submission
+    gemini.finish(page(0))
+    await poller.poll()
+    assert (await status(client, submitted))["status"] == "SUCCEEDED"
 
 
 async def test_a_batch_gemini_could_not_be_asked_about_is_asked_about_again(

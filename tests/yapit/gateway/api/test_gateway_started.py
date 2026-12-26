@@ -6,10 +6,12 @@ import json
 import logging
 import socket
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import asyncpg
 import httpx
 import pytest
+import redis.asyncio as redis
 import uvicorn
 from alembic import command
 from fastapi import FastAPI
@@ -19,12 +21,16 @@ from sqlmodel import select
 from tests.yapit.gateway.test_auth_migration import alembic_config
 from yapit import gateway
 from yapit.gateway import create_app, db, web_bot_auth
+from yapit.gateway.auth import User, authenticate, authenticate_optional
 from yapit.gateway.config import Settings, get_settings
+from yapit.gateway.document.batch import get_batch_job
 from yapit.gateway.document.processors.gemini import GeminiExtractor
 from yapit.gateway.document.processors.openai_compat import OpenAIExtractor
-from yapit.gateway.domain_models import Document, Plan
+from yapit.gateway.domain_models import Document, Plan, SubscriptionStatus, UserSubscription
+from yapit.gateway.reservations import get_reservation
 
 from .conftest import put_in_environment
+from .test_ai_extraction_billing import _upload
 
 LEGACY_SELFHOST = "86c4c0dd6eeb"
 
@@ -114,6 +120,44 @@ async def test_a_gateway_configured_by_its_environment_starts_with_everything_it
         assert app.dependency_overrides[get_settings]() == configured
 
     assert asyncio.all_tasks() == tasks_before
+
+
+async def test_a_stopped_gateway_says_the_batch_it_could_not_finish_preparing_failed(own_settings, monkeypatch):
+    monkeypatch.setattr(gateway, "BATCH_PREPARATION_DEADLINE_S", 0)
+    settings = own_settings.model_copy(update={"ai_processor": "gemini", "google_api_key": "no-such-key"})
+    app = create_app(settings)
+    reader = User(id="reader", is_anonymous=False)
+    for dependency in (authenticate, authenticate_optional):
+        app.dependency_overrides[dependency] = lambda: reader
+
+    async with serving(app) as client:
+        # No YOLO worker runs, so the preparation waits for its figures
+        prepared = await _upload(client, 1)
+        body = {"hash": prepared.hash, "ai_transform": True, "batch_mode": True}
+        async with db.create_session() as session:
+            plan = (await session.exec(select(Plan).where(Plan.name == "Basic"))).one()
+            now = datetime.now(UTC)
+            session.add(
+                UserSubscription(
+                    user_id=reader.id,
+                    plan_id=plan.id,
+                    status=SubscriptionStatus.active,
+                    current_period_start=now,
+                    current_period_end=now + timedelta(days=30),
+                )
+            )
+            await session.commit()
+        assert (await client.post("/v1/documents/document", json=body)).status_code == 202
+        assert await get_reservation(app.state.redis_client, reader.id, prepared.content_hash) is not None
+
+    async with redis.from_url(settings.redis_url) as after:
+        job = await get_batch_job(after, reader.id, prepared.content_hash)
+        assert job is not None
+        assert (job.status, job.error) == (
+            "FAILED",
+            "The server restarted while preparing your document. Please try again.",
+        )
+        assert await get_reservation(after, reader.id, prepared.content_hash) is None
 
 
 async def test_library_warnings_reach_the_gateways_log_file_once_migrations_have_run(own_settings, tmp_path):
