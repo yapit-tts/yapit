@@ -2,7 +2,7 @@
 
 import base64
 import io
-import shutil
+import os
 import threading
 import tracemalloc
 import zipfile
@@ -20,8 +20,6 @@ from yapit.gateway.document.processors.epub import _clean_pandoc_output, extract
 from yapit.gateway.storage import LocalImageStorage
 
 FIXTURES_DIR = Path("tests/fixtures/documents")
-
-needs_pandoc = pytest.mark.skipif(not shutil.which("pandoc"), reason="pandoc not installed")
 
 
 class TestExtractDocumentInfo:
@@ -253,7 +251,6 @@ OUTSIDE_REFERENCES = {
 }
 
 
-@needs_pandoc
 class TestBookIsReadAlone:
     @pytest.mark.parametrize("reference", OUTSIDE_REFERENCES)
     @pytest.mark.asyncio
@@ -292,7 +289,6 @@ class TestBookIsReadAlone:
         assert await convert(content, tmp_path) == ("# Chapter\n\nSee a \\*chart\\*.", {})
 
 
-@needs_pandoc
 class TestImages:
     @pytest.mark.parametrize(
         "src, name",
@@ -392,8 +388,15 @@ class TestImages:
         assert markdown == '# Chapter\n\nWrite `<img src="b.png">`.\n\n![Alt](/images/book/0.png)'
 
 
-@needs_pandoc
 class TestExtract:
+    @pytest.mark.asyncio
+    async def test_pandoc_on_path_is_not_used(self, tmp_path, monkeypatch):
+        other = tmp_path / "pandoc"
+        other.write_text("#!/bin/sh\necho 'pandoc 99.0'\n")
+        other.chmod(0o755)
+        monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+        assert await convert(make_epub("<p>Text</p>"), tmp_path) == ("# Chapter\n\nText", {})
+
     @pytest.mark.asyncio
     async def test_yields_single_page_result(self):
         content = (FIXTURES_DIR / "test.epub").read_bytes()
@@ -468,10 +471,9 @@ class TestSizeLimits:
         with pytest.raises(ValueError, match="too large when uncompressed"):
             _ = [r async for r in extract(buf.getvalue())]
 
-    @needs_pandoc
     @pytest.mark.asyncio
-    async def test_book_pandoc_cannot_convert_within_its_memory_fails_alone(self, monkeypatch):
-        content = make_epub("<p>word</p>" * 100_000)
-        monkeypatch.setattr(epub, "PANDOC_MEMORY_LIMIT", 64 * 2**20)
+    async def test_book_pandoc_cannot_convert_within_its_memory_fails_alone(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(epub, "PANDOC_MEMORY_LIMIT", 128 * 2**20)
         with pytest.raises(RuntimeError, match="out of memory|Cannot allocate memory"):
-            _ = [r async for r in extract(content)]
+            await convert(make_epub("<p>word</p>" * 100_000), tmp_path)
+        assert await convert(make_epub("<p>word</p>"), tmp_path) == ("# Chapter\n\nword", {})
