@@ -202,15 +202,15 @@ class VisionExtractor(ABC):
 
         logger.info(f"Extraction: starting {len(pages_to_process)} pages (PDF has {total_pages} total)")
 
-        tasks = [
+        tasks = {
             asyncio.create_task(
                 self._process_page(content, page_idx, content_hash, cancel_key, user_id, prompt_override)
-            )
+            ): page_idx
             for page_idx in pages_to_process
-        ]
+        }
 
         try:
-            for coro in asyncio.as_completed(tasks):
+            for coro in asyncio.as_completed(tasks.keys()):
                 yield await coro
         finally:
             for task in tasks:
