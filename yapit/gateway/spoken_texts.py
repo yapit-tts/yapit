@@ -46,8 +46,6 @@ async def spoken_texts(db: AsyncSession, document_id: UUID, blocks: list[int] | 
     """What a document's audio blocks say, by block index and in its order.
 
     `blocks` picks some of them; those the document does not have are left out.
-
-    Postgres reads the document: a book's takes long enough to parse that here it would hold up every other request.
     """
     connection = await db.connection()
     rows = (await connection.execute(_SPOKEN_TEXTS, {"document_id": document_id, "blocks": blocks})).all()

@@ -327,7 +327,7 @@ Stored as JSON in `Document.structured_content`.
 There is no Block table.
 `spoken_texts()` (`gateway/spoken_texts.py`) has Postgres read what the blocks say out of `structured_content`, all of them or the ones asked for.
 The gateway never parses a stored document: validating a book's takes seconds, on the event loop every request shares.
-A request that needs only a document's other columns loads it with `WITHOUT_CONTENT`.
+Playback, `/blocks` and the audio jobs load the document's other columns alone, with `WITHOUT_CONTENT`.
 
 **BlockVariant:** Links a content hash to synthesized audio. See [[tts-flow]] for variant caching.
 

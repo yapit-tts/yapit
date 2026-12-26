@@ -7,7 +7,7 @@ import time
 from contextlib import contextmanager
 
 import pytest
-from pydantic import ValidationError as Refused
+from pydantic import ValidationError as PydanticValidationError
 
 from yapit.gateway.domain_models import Document
 from yapit.gateway.exceptions import ValidationError
@@ -90,40 +90,75 @@ def paragraph(**fields) -> dict:
     return {"type": "paragraph", "id": "b0", "ast": [{"type": "text", "content": "Hi"}]} | fields
 
 
+def table(cell) -> dict:
+    return {"type": "table", "id": "b0", "headers": [cell], "rows": [[cell]], "audio_chunks": []}
+
+
+async def of_blocks(session, blocks) -> Document:
+    return await stored(session, json.dumps({"version": "1.0", "blocks": blocks}))
+
+
 @pytest.mark.parametrize(
     "blocks",
     [
-        1,
-        None,
-        [paragraph(html="Hi", plain_text="Hi", audio_block_idx=0)],
-        [paragraph(ast=[{"type": "strong", "content": [{"type": "code", "content": "x"}]}])],
-        [{"type": "blockquote", "id": "b0", "blocks": [paragraph(ast=[{"type": "image", "src": "a", "alt": ""}])]}],
-        [{"type": "table", "id": "b0", "headers": ["a"], "rows": [["b"]], "audio_chunks": []}],
-        [{"type": "table", "id": "b0", "headers": [{"ast": []}], "rows": [[{"ast": []}]], "audio_chunks": []}],
-        [{"type": "code", "id": "b0", "content": "x"}, {"type": "image", "id": "b1", "src": "a", "alt": ""}],
-        # Indices with a gap, a tie, and out of the document's order
-        [
-            paragraph(audio_chunks=[{"text": text, "audio_block_idx": idx} for text, idx in chunks])
-            for chunks in ([("d", 10), ("b", 2)], [("a", 1), ("c", 2)])
-        ],
+        pytest.param(None, id="no blocks"),
+        pytest.param([table("a")], id="table of strings"),
+        pytest.param(
+            [paragraph(ast=[{"type": "strong", "content": [{"type": "code", "content": "x"}]}])], id="code in a line"
+        ),
+        pytest.param(
+            [
+                {
+                    "type": "blockquote",
+                    "id": "b0",
+                    "blocks": [paragraph(ast=[{"type": "image", "src": "a", "alt": ""}])],
+                }
+            ],
+            id="image in a quoted line",
+        ),
     ],
 )
-async def test_an_older_document_is_refused_where_its_structure_no_longer_reads(session, blocks):
-    content = json.dumps({"version": "1.0", "blocks": blocks})
-    document = await stored(session, content)
+async def test_a_document_of_a_structure_no_longer_read_is_refused(session, blocks):
+    with pytest.raises(PydanticValidationError):
+        StructuredDocument.model_validate({"blocks": blocks})
+    document = await of_blocks(session, blocks)
 
-    try:
-        expected = StructuredDocument.model_validate_json(content).get_audio_blocks()
-    except Refused:
-        with pytest.raises(ValidationError, match="older version"):
-            await spoken_texts(session, document.id)
-    else:
-        assert await spoken_texts(session, document.id) == dict(enumerate(expected))
+    with pytest.raises(ValidationError, match="older version"):
+        await spoken_texts(session, document.id)
+
+
+@pytest.mark.parametrize(
+    "blocks",
+    [
+        pytest.param([paragraph(html="Hi", plain_text="Hi", audio_block_idx=0)], id="before audio chunks"),
+        pytest.param([table({"ast": []})], id="table"),
+        pytest.param(
+            [{"type": "code", "id": "b0", "content": "x"}, {"type": "image", "id": "b1", "src": "a", "alt": ""}],
+            id="code and image blocks",
+        ),
+    ],
+)
+async def test_a_silent_document_is_not_taken_for_one_no_longer_read(session, blocks):
+    assert StructuredDocument.model_validate({"blocks": blocks}).get_audio_blocks() == []
+    document = await of_blocks(session, blocks)
+
+    assert await spoken_texts(session, document.id) == {}
+
+
+async def test_blocks_are_ordered_by_their_index_then_by_their_place(session):
+    first = [{"text": "d", "audio_block_idx": 10}, {"text": "b", "audio_block_idx": 2}]
+    second = [{"text": "a", "audio_block_idx": 1}, {"text": "c", "audio_block_idx": 2}]
+    document = await of_blocks(session, [paragraph(audio_chunks=first), paragraph(audio_chunks=second)])
+
+    assert await spoken_texts(session, document.id) == {0: "a", 1: "b", 2: "c", 3: "d"}
 
 
 @contextmanager
 def event_loop_holds(monkeypatch):
-    """Collects the processor seconds of each step the event loop takes, which other work on the machine does not lengthen."""
+    """Collects the processor seconds of each step the event loop takes, which other work on the machine does not lengthen.
+
+    A step that blocks without computing is not seen.
+    """
     holds: list[float] = []
     run = asyncio.Handle._run
 
@@ -148,35 +183,37 @@ async def test_playing_a_book_as_long_as_war_and_peace_holds_up_the_others_no_lo
     tab,  # noqa: F811
     monkeypatch,
 ):
-    def text_of(length: int) -> str:
+    said = [f"Block {i} " + "is read aloud. " * 12 for i in range(WAR_AND_PEACE_BLOCKS)]
+
+    def of(texts: list[str]) -> str:
         blocks = [
             ParagraphBlock(
                 id=f"b{i}",
-                ast=[TextContent(content=said)],
-                audio_chunks=[AudioChunk(text=said, audio_block_idx=i, ast=[TextContent(content=said)])],
+                ast=[TextContent(content=text)],
+                audio_chunks=[AudioChunk(text=text, audio_block_idx=i, ast=[TextContent(content=text)])],
             )
-            for i in range(length)
-            for said in [f"Block {i} " + "is read aloud. " * 12]
+            for i, text in enumerate(texts)
         ]
         return StructuredDocument(blocks=blocks).model_dump_json()
 
-    book = text_of(WAR_AND_PEACE_BLOCKS)
-    assert len(book) > WAR_AND_PEACE_BYTES
-
-    async def longest_hold(document_id, blocks: list[int]) -> float:
-        """The shortest of several plays' longest: what one of them met by chance does not count."""
+    async def longest_hold(copies: list[Document], block: int) -> float:
+        """The lower of the copies' figures, since a play may meet something longer by chance."""
         longest = []
-        for block in blocks:
+        for copy in copies:
             with event_loop_holds(monkeypatch) as holds:
-                tab.play(document_id, block)
+                tab.play(copy.id, block)
                 assert (await tab.hear())["status"] == "queued"
             longest.append(max(holds))
         return min(longest)
 
-    short_id, book_id = (await stored(session, text_of(5))).id, (await stored(session, book)).id
-    await longest_hold(short_id, [0])  # the first play also fills caches
+    content = of(said)
+    assert len(content) > WAR_AND_PEACE_BYTES
+    short_texts = [await stored(session, of(said[:5])) for _ in range(3)]
+    books = [await stored(session, content) for _ in range(2)]
+    await longest_hold(short_texts, 0)  # the first play also fills caches
 
-    short = await longest_hold(short_id, [1, 2, 3, 4])
-    long = await longest_hold(book_id, [0, 9_000, 20_000, WAR_AND_PEACE_BLOCKS - 1])
+    short = await longest_hold(short_texts, 1)
+    long = max([await longest_hold(books, block) for block in (2, 9_000, WAR_AND_PEACE_BLOCKS - 1)])
 
     assert long < 3 * short, f"{long * 1000:.1f} ms against {short * 1000:.1f} ms"
+    assert await spoken_texts(session, books[0].id) == dict(enumerate(said))
