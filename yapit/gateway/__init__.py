@@ -1,16 +1,20 @@
 import asyncio
 import datetime as dt
 import socket
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 
+import openai
 import redis.asyncio as redis
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
+from google import genai
 from loguru import logger
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -34,7 +38,7 @@ from yapit.gateway.cache import Cache
 from yapit.gateway.cache_persister import run_cache_persister
 from yapit.gateway.config import Settings, get_settings
 from yapit.gateway.db import close_db, create_session, init_db, prepare_database
-from yapit.gateway.deps import create_cache, create_image_storage
+from yapit.gateway.deps import create_cache, create_image_storage, get_stripe_client
 from yapit.gateway.document.batch_poller import BatchPoller
 from yapit.gateway.document.defuddle_client import close_defuddle_client, init_defuddle_client
 from yapit.gateway.document.processors.gemini import GeminiExtractor, create_gemini_config
@@ -52,7 +56,7 @@ from yapit.gateway.logging_config import (
 from yapit.gateway.markdown.transformer import DocumentTransformer
 from yapit.gateway.metrics import init_metrics_db, record_event, start_metrics_writer, stop_metrics_writer
 from yapit.gateway.openai_tts_adapter import OpenAITTSAdapter
-from yapit.gateway.ops_alert import send_ops_alert
+from yapit.gateway.ops_alert import alert_ai_out_of_credit
 from yapit.gateway.rate_limit import limiter
 from yapit.gateway.result_consumer import run_result_consumer
 from yapit.gateway.storage import ImageStorage
@@ -104,30 +108,23 @@ async def lifespan(app: FastAPI):
     signer_task = asyncio.create_task(signer.serve())
     app.state.mailer = create_mailer(settings)
 
-    async def alert_ai_out_of_credit() -> None:
-        await send_ops_alert(
-            app.state.redis_client,
-            app.state.mailer,
-            settings.ops_alert_email,
-            key="ai-out-of-credit",
-            subject=f"yapit: AI Transform is down, {settings.ai_processor} is out of credit",
-            text=(
-                f"The {settings.ai_processor} API answered HTTP 402: the account has no credit left. "
-                "Every AI Transform upload fails until it is topped up "
-                "(Gemini: https://aistudio.google.com/billing, Buy credits). "
-                "This alert repeats at most once an hour while uploads keep failing."
-            ),
-        )
+    alert_out_of_credit = partial(
+        alert_ai_out_of_credit,
+        app.state.redis_client,
+        app.state.mailer,
+        settings.ops_alert_email,
+        settings.ai_processor,
+    )
 
     # Document extractors
     if settings.ai_processor == "gemini":
         app.state.ai_extractor_config = create_gemini_config()
         app.state.ai_extractor = GeminiExtractor(
-            api_key=settings.google_api_key,
+            client=genai.Client(api_key=settings.google_api_key),
             redis=app.state.redis_client,
             image_storage=app.state.image_storage,
             prompt_path=EXTRACTION_PROMPT_PATH,
-            on_out_of_credit=alert_ai_out_of_credit,
+            on_out_of_credit=alert_out_of_credit,
         )
         logger.info("AI extractor: gemini")
     elif settings.ai_processor == "openai":
@@ -136,13 +133,12 @@ async def lifespan(app: FastAPI):
         assert settings.ai_processor_model, "AI_PROCESSOR_MODEL required for openai processor"
         app.state.ai_extractor_config = create_openai_config(settings.ai_processor_model)
         app.state.ai_extractor = OpenAIExtractor(
-            base_url=settings.ai_processor_base_url,
-            api_key=settings.ai_processor_api_key,
+            client=openai.AsyncOpenAI(base_url=settings.ai_processor_base_url, api_key=settings.ai_processor_api_key),
             model=settings.ai_processor_model,
             prompt_path=EXTRACTION_PROMPT_PATH,
             redis=app.state.redis_client,
             image_storage=app.state.image_storage,
-            on_out_of_credit=alert_ai_out_of_credit,
+            on_out_of_credit=alert_out_of_credit,
         )
         logger.info(f"AI extractor: openai ({settings.ai_processor_model} @ {settings.ai_processor_base_url})")
     else:
@@ -217,8 +213,7 @@ async def lifespan(app: FastAPI):
         logger.warning("OPENAI_TTS_BASE_URL is set but OPENAI_TTS_MODEL is missing — OpenAI TTS disabled")
     if settings.openai_tts_base_url and settings.openai_tts_model:
         adapter = OpenAITTSAdapter(
-            base_url=settings.openai_tts_base_url,
-            api_key=settings.openai_tts_api_key or "",
+            openai.AsyncOpenAI(base_url=settings.openai_tts_base_url, api_key=settings.openai_tts_api_key or ""),
             model=settings.openai_tts_model,
         )
         task = asyncio.create_task(
@@ -240,36 +235,39 @@ async def lifespan(app: FastAPI):
     )
 
     all_caches = [app.state.audio_cache, app.state.document_cache, app.state.extraction_cache]
-    maintenance_task = asyncio.create_task(supervised("cache-maintenance", _cache_maintenance_task(all_caches)))
+    maintenance_task = asyncio.create_task(
+        supervised("cache-maintenance", _daily("Cache maintenance", 60, lambda: _vacuum_caches(all_caches)))
+    )
     background_tasks.append(maintenance_task)
 
-    background_tasks.append(asyncio.create_task(supervised("usage-log-cleanup", _usage_log_cleanup_task())))
     background_tasks.append(
-        asyncio.create_task(supervised("guest-cleanup", _guest_cleanup_task(app.state.image_storage)))
+        asyncio.create_task(supervised("usage-log-cleanup", _daily("UsageLog cleanup", 3600, _delete_old_usage_log)))
+    )
+    background_tasks.append(
+        asyncio.create_task(
+            supervised(
+                "guest-cleanup", _daily("Guest cleanup", 120, lambda: _delete_inactive_guests(app.state.image_storage))
+            )
+        )
     )
 
-    if settings.stripe_secret_key:
+    if stripe_client := get_stripe_client(settings):
         background_tasks.append(
             asyncio.create_task(
-                supervised(
-                    "billing-sync",
-                    run_billing_sync_loop(settings.stripe_secret_key, app.state.redis_client),
-                )
+                supervised("billing-sync", run_billing_sync_loop(stripe_client, app.state.redis_client))
             )
         )
 
     # Batch extraction poller (only for extractors that support batch)
     batch_poller = None
     if isinstance(app.state.ai_extractor, BatchExtractor):
-        config = app.state.ai_extractor_config
-        assert config is not None and config.extraction_cache_prefix is not None
+        assert app.state.ai_extractor_config is not None
         batch_poller = BatchPoller(
             gemini_client=app.state.ai_extractor.client,
             redis=app.state.redis_client,
             extraction_cache=app.state.extraction_cache,
             transformer=app.state.document_transformer,
-            extraction_cache_prefix=config.extraction_cache_prefix,
-            output_token_multiplier=config.output_token_multiplier,
+            config=app.state.ai_extractor_config,
         )
         await batch_poller.start()
 
@@ -306,37 +304,36 @@ def record_startup() -> None:
     record_event("gateway_started", data={"commit": running_commit(), "container": socket.gethostname()})
 
 
-async def _cache_maintenance_task(caches: list[Cache]) -> None:
-    """Background task to vacuum caches if bloated."""
-    await asyncio.sleep(60)
-    while True:
-        for cache in caches:
-            try:
-                await cache.vacuum_if_needed(bloat_threshold=2.0)
-            except Exception as e:
-                logger.exception(f"Cache vacuum failed: {e}")
-        await asyncio.sleep(86400)
-
-
-async def _usage_log_cleanup_task() -> None:
-    """Delete UsageLog entries older than retention period."""
-    await asyncio.sleep(3600)  # Wait 1h after startup before first run
+async def _daily(name: str, first_after_s: float, work: Callable[[], Awaitable[None]]) -> None:
+    await asyncio.sleep(first_after_s)
     while True:
         try:
-            cutoff = datetime.now(tz=dt.UTC) - timedelta(days=USAGE_LOG_RETENTION_DAYS)
-            async with create_session() as db:
-                result = await db.exec(delete(UsageLog).where(col(UsageLog.created) < cutoff))
-                await db.commit()
-                if result.rowcount:
-                    logger.info(
-                        f"UsageLog cleanup: deleted {result.rowcount} rows older than {USAGE_LOG_RETENTION_DAYS} days"
-                    )
+            await work()
         except Exception as e:
-            logger.exception(f"UsageLog cleanup failed: {e}")
+            logger.exception(f"{name} failed: {e}")
         await asyncio.sleep(86400)
 
 
-async def _guest_cleanup_task(image_storage: ImageStorage) -> None:
+async def _vacuum_caches(caches: list[Cache]) -> None:
+    """Vacuum the caches that are bloated; one that fails leaves the others to theirs."""
+    for cache in caches:
+        try:
+            await cache.vacuum_if_needed(bloat_threshold=2.0)
+        except Exception as e:
+            logger.exception(f"Cache vacuum failed: {e}")
+
+
+async def _delete_old_usage_log() -> None:
+    """Delete UsageLog entries older than retention period."""
+    cutoff = datetime.now(tz=dt.UTC) - timedelta(days=USAGE_LOG_RETENTION_DAYS)
+    async with create_session() as db:
+        result = await db.exec(delete(UsageLog).where(col(UsageLog.created) < cutoff))
+        await db.commit()
+        if result.rowcount:
+            logger.info(f"UsageLog cleanup: deleted {result.rowcount} rows older than {USAGE_LOG_RETENTION_DAYS} days")
+
+
+async def _delete_inactive_guests(image_storage: ImageStorage) -> None:
     """Delete inactive guest users and all their data.
 
     A guest user is inactive if none of their documents have been played or
@@ -344,46 +341,38 @@ async def _guest_cleanup_task(image_storage: ImageStorage) -> None:
     """
     from yapit.gateway.api.v1.documents import delete_documents_with_images
 
-    await asyncio.sleep(120)
-    while True:
-        try:
-            cutoff = datetime.now(tz=dt.UTC) - timedelta(days=GUEST_DOC_TTL_DAYS)
-            async with create_session() as db:
-                # Find guest users whose most recent activity is older than cutoff
-                inactive_users = await db.exec(
-                    select(Document.user_id)
-                    .where(col(Document.user_id).startswith(ANONYMOUS_ID_PREFIX))
-                    .group_by(Document.user_id)
-                    .having(func.max(func.coalesce(Document.last_played_at, Document.created)) < cutoff)
-                )
-                user_ids = list(inactive_users.all())
+    cutoff = datetime.now(tz=dt.UTC) - timedelta(days=GUEST_DOC_TTL_DAYS)
+    async with create_session() as db:
+        # Find guest users whose most recent activity is older than cutoff
+        inactive_users = await db.exec(
+            select(Document.user_id)
+            .where(col(Document.user_id).startswith(ANONYMOUS_ID_PREFIX))
+            .group_by(Document.user_id)
+            .having(func.max(func.coalesce(Document.last_played_at, Document.created)) < cutoff)
+        )
+        user_ids = list(inactive_users.all())
 
-                if user_ids:
-                    docs_result = await db.exec(select(Document).where(col(Document.user_id).in_(user_ids)))
-                    deleted = await delete_documents_with_images(docs_result.all(), db, image_storage)
-                    await db.exec(delete(UserPreferences).where(col(UserPreferences.user_id).in_(user_ids)))
-                    await db.commit()
-                    logger.info(f"Guest cleanup: {len(user_ids)} users, {deleted} docs")
+        if user_ids:
+            docs_result = await db.exec(select(Document).where(col(Document.user_id).in_(user_ids)))
+            deleted = await delete_documents_with_images(docs_result.all(), db, image_storage)
+            await db.exec(delete(UserPreferences).where(col(UserPreferences.user_id).in_(user_ids)))
+            await db.commit()
+            logger.info(f"Guest cleanup: {len(user_ids)} users, {deleted} docs")
 
-                # Sweep orphaned guest preferences (no documents at all)
-                orphaned = await db.exec(
-                    select(UserPreferences.user_id).where(
-                        col(UserPreferences.user_id).startswith(ANONYMOUS_ID_PREFIX),
-                        ~col(UserPreferences.user_id).in_(
-                            select(Document.user_id)
-                            .where(col(Document.user_id).startswith(ANONYMOUS_ID_PREFIX))
-                            .distinct()
-                        ),
-                    )
-                )
-                orphan_ids = list(orphaned.all())
-                if orphan_ids:
-                    await db.exec(delete(UserPreferences).where(col(UserPreferences.user_id).in_(orphan_ids)))
-                    await db.commit()
-                    logger.info(f"Guest cleanup: {len(orphan_ids)} orphaned preferences purged")
-        except Exception as e:
-            logger.exception(f"Guest cleanup failed: {e}")
-        await asyncio.sleep(86400)
+        # Sweep orphaned guest preferences (no documents at all)
+        orphaned = await db.exec(
+            select(UserPreferences.user_id).where(
+                col(UserPreferences.user_id).startswith(ANONYMOUS_ID_PREFIX),
+                ~col(UserPreferences.user_id).in_(
+                    select(Document.user_id).where(col(Document.user_id).startswith(ANONYMOUS_ID_PREFIX)).distinct()
+                ),
+            )
+        )
+        orphan_ids = list(orphaned.all())
+        if orphan_ids:
+            await db.exec(delete(UserPreferences).where(col(UserPreferences.user_id).in_(orphan_ids)))
+            await db.commit()
+            logger.info(f"Guest cleanup: {len(orphan_ids)} orphaned preferences purged")
 
 
 def create_app(

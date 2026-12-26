@@ -22,17 +22,13 @@ OGG_MAGIC = b"OggS"
 
 
 class OpenAITTSAdapter(SynthAdapter):
-    def __init__(self, base_url: str, api_key: str, model: str):
-        self._base_url = base_url
-        self._api_key = api_key
+    def __init__(self, client: openai.AsyncOpenAI, model: str):
+        self._client = client
         self._model = model
-        self._client: openai.AsyncOpenAI | None = None
 
-    async def initialize(self) -> None:
-        self._client = openai.AsyncOpenAI(base_url=self._base_url, api_key=self._api_key)
+    async def initialize(self) -> None: ...
 
     async def synthesize(self, text: str, **kwargs) -> bytes:
-        assert self._client is not None, "Adapter not initialized"
         voice = kwargs.get("voice", "alloy")
         audio_bytes = await self._call_with_retry(text, voice)
         if audio_bytes[:4] == OGG_MAGIC:
@@ -40,12 +36,9 @@ class OpenAITTSAdapter(SynthAdapter):
         return await asyncio.get_running_loop().run_in_executor(None, _transcode_to_ogg_opus, audio_bytes)
 
     def calculate_duration_ms(self, audio_bytes: bytes) -> int:
-        if not audio_bytes:
-            return 0
         return _get_duration_ms(audio_bytes)
 
     async def _call_with_retry(self, text: str, voice: str) -> bytes:
-        assert self._client is not None, "Adapter not initialized"
         last_error: Exception | None = None
         for attempt in range(API_MAX_RETRIES):
             try:
@@ -95,15 +88,12 @@ class OpenAITTSAdapter(SynthAdapter):
 def _get_duration_ms(audio_bytes: bytes) -> int:
     """Read duration from OGG Opus container, fall back to byte-size estimate."""
     try:
-        container = av.open(io.BytesIO(audio_bytes), "r")
-        try:
-            if container.duration is not None:
-                return int(container.duration / 1_000)  # av duration is in microseconds
-        finally:
-            container.close()
+        with av.open(io.BytesIO(audio_bytes), "r") as container:
+            assert container.duration is not None
+            return int(container.duration / 1_000)  # av duration is in microseconds
     except Exception as e:
         logger.warning(f"Could not read OGG duration, falling back to byte-size estimate: {e}")
-    return int((len(audio_bytes) / 14_500) * 1000)
+        return int((len(audio_bytes) / 14_500) * 1000)
 
 
 def _transcode_to_ogg_opus(audio_bytes: bytes) -> bytes:

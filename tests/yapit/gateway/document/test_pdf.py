@@ -6,7 +6,7 @@ import pymupdf
 import pytest
 
 from yapit.gateway.document.orchestration import process_pages_to_document
-from yapit.gateway.document.pdf import estimate_document_tokens, is_scanned_page
+from yapit.gateway.document.pdf import estimate_document_tokens, extract_single_page_pdf, is_scanned_page
 from yapit.gateway.document.processors import free_pdf
 from yapit.gateway.markdown import parse_markdown
 from yapit.gateway.markdown.models import StructuredDocument
@@ -244,3 +244,41 @@ async def test_a_sentence_runs_on_past_the_running_heads(selected: list[int] | N
     assert "Vocabulary" not in spoken
     assert "Publisher" not in spoken
     assert re.findall(r"\b1[4-7]\d\b", spoken) == []
+
+
+def test_a_page_of_small_pictures_only_is_read_as_a_picture():
+    doc = pymupdf.open()
+    page = doc.new_page(width=A4_PT[0], height=A4_PT[1])
+    for i in range(3):
+        page.insert_image(pymupdf.Rect(72, 100 + i * 110, 172, 200 + i * 110), pixmap=_blank_image(*A4_300DPI))
+
+    assert is_scanned_page(doc, 0) is False
+    estimate = estimate_document_tokens(doc.tobytes(), "application/pdf", 6)
+    assert (estimate.raster_pages, estimate.total_text_chars) == (1, 0)
+
+
+def test_a_scan_turned_on_its_side_is_a_scan_and_a_wide_picture_is_none():
+    turned = pymupdf.open()
+    turned.new_page(width=A4_PT[0], height=A4_PT[1]).insert_image(
+        pymupdf.Rect(0, 0, *A4_PT), pixmap=_blank_image(3508, 2480)
+    )
+
+    assert is_scanned_page(turned, 0) is True
+    assert is_scanned_page(_text_page_with_figure((4000, 1000)), 0) is False
+
+
+def test_a_picture_costs_what_a_scanned_page_does():
+    picture = estimate_document_tokens(b"png", "image/png", 6)
+    scan = estimate_document_tokens(_scanned_book_page().tobytes(), "application/pdf", 6)
+
+    assert (picture.num_pages, picture.total_tokens) == (1, scan.total_tokens)
+
+
+def test_one_page_is_cut_out_of_a_pdf():
+    doc = pymupdf.open()
+    for i in range(3):
+        doc.new_page().insert_text((72, 72), f"Page {i}")
+
+    cut = pymupdf.open(stream=extract_single_page_pdf(doc.tobytes(), 1))
+
+    assert [page.get_text().strip() for page in cut] == ["Page 1"]

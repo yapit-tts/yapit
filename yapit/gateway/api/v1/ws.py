@@ -104,7 +104,7 @@ async def tts_websocket(
         if doc_str not in subscribed_docs:
             await pubsub.subscribe(get_pubsub_channel(user.id, doc_str))
             subscribed_docs.add(doc_str)
-            # Start listener after first subscription so listen() blocks properly
+            # Start listener after first subscription so get_message() blocks properly
             if pubsub_task is None:
                 pubsub_task = asyncio.create_task(_pubsub_listener(ws, pubsub))
 
@@ -130,6 +130,8 @@ async def tts_websocket(
                 else:
                     await ws.send_json({"type": "error", "error": f"Unknown message type: {msg_type}"})
 
+            except WebSocketDisconnect:
+                raise
             except ValidationError as e:
                 ws_log.error(f"WS validation error: {e}")
                 await ws.send_json({"type": "error", "error": str(e)})
@@ -256,6 +258,8 @@ async def _handle_synthesize(
                         duration_ms=getattr(result, "duration_ms", None),
                     ).model_dump(mode="json")
                 )
+            except WebSocketDisconnect:
+                raise
             except Exception as e:
                 logger.bind(user_id=user.id, document_id=str(msg.document_id)).exception(
                     f"Failed to process block {idx}: {e}"
@@ -373,10 +377,10 @@ async def _pubsub_listener(ws: WebSocket, pubsub):
     backoff = Backoff(max_s=PUBSUB_MAX_BACKOFF_S)
     while True:
         try:
-            async for message in pubsub.listen():
-                backoff.reset()
-                if message["type"] == "message":
-                    await ws.send_text(message["data"].decode())
+            message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=None)
+            backoff.reset()
+            if message is not None:
+                await ws.send_text(message["data"].decode())
         except WebSocketDisconnect:
             return
         except Exception:

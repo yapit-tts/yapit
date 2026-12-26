@@ -95,11 +95,7 @@ def request_context(request: Request) -> dict[str, Any]:
 
 
 async def api_error_handler(request: Request, exc: APIError) -> JSONResponse:
-    log = logger.bind(**request_context(request), status_code=exc.status_code)
-    if exc.status_code >= 500:
-        log.exception(f"API error: {exc}")
-    else:
-        log.warning(f"API error: {exc}")
+    logger.bind(**request_context(request), status_code=exc.status_code).warning(f"API error: {exc}")
     return JSONResponse(status_code=exc.status_code, content=exc.to_dict())
 
 

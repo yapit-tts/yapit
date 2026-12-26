@@ -27,7 +27,7 @@ from yapit.gateway.audio_export import EXPORT_TTL_S, Chapter, ExportFormat, Expo
 from yapit.gateway.auth import User, authenticate, authenticate_optional
 from yapit.gateway.cache import CacheConfig
 from yapit.gateway.config import get_settings
-from yapit.gateway.domain_models import BlockVariant, Document, TTSModel, Voice
+from yapit.gateway.domain_models import BlockVariant, Document
 from yapit.gateway.result_consumer import _process_result
 from yapit.workers.kokoro.ogg_opus import pcm_to_ogg_opus
 
@@ -39,16 +39,6 @@ RATE = 24_000
 AMPLITUDE = 8000
 # Block lengths in samples, each distinct so a block dropped, doubled or reordered changes the sums
 BLOCK_SAMPLES = [RATE * 2 + 123, RATE + 7, RATE * 3 + 999, RATE // 2 + 1, RATE * 2 + 50, RATE + 333]
-
-
-@pytest.fixture
-async def kokoro(session):
-    model = TTSModel(slug="kokoro", name="Kokoro")
-    voice = Voice(slug="af_heart", name="Heart", lang="en-us", model=model)
-    session.add(model)
-    session.add(voice)
-    await session.commit()
-    return voice
 
 
 @pytest.fixture
@@ -389,6 +379,53 @@ async def test_an_export_whose_audio_leaves_the_cache_while_it_is_built_fails_ra
 
     assert state["status"] == "failed"
     assert "left the cache" in state["error"]
+
+
+async def test_an_export_of_audio_that_does_not_decode_fails(client, app, book, session, kokoro, metrics_events):
+    texts = (await session.get(Document, book)).audio_texts
+    cut_short = BlockVariant.get_hash(
+        text=texts[2], model_slug="kokoro", voice_slug="af_heart", parameters=kokoro.parameters
+    )
+    audio = await app.state.audio_cache.retrieve_data(cut_short)
+    await app.state.audio_cache.store(cut_short, audio + b"OggS")
+
+    state = (await export_heard(client, app, book, [(0, 5, "Whole book")]))[-1]
+
+    assert (state["status"], state["error"]) == ("failed", "Building the audio file failed")
+    assert "error" in [e["event_type"] for e in metrics_events()]
+
+
+async def test_a_long_export_is_heard_of_once_per_percent(client, app, book):
+    heard = await export_heard(client, app, book, [(0, 5, f"Reading {i}") for i in range(20)])
+
+    percents = [int(state["progress"] * 100) for state in heard[1:-1]]
+    assert percents == sorted(set(percents)) and 90 <= len(percents) <= 100, "of 120 blocks"
+
+
+async def test_a_second_reader_asking_for_the_same_file_waits_for_the_one_build(
+    client, app, book, session, monkeypatch
+):
+    """And a reader's own second file waits for their first."""
+    await make_public(session, book)
+    asked = asyncio.Event()
+    fetch_audio = audio_export._fetch_audio
+
+    async def once_all_asked(*args):
+        await asked.wait()
+        return await fetch_audio(*args)
+
+    monkeypatch.setattr(audio_export, "_fetch_audio", once_all_asked)
+    first = (await export(client, book, [(0, 5, "Whole book")])).json()
+    refused = await export(client, book, [(0, 1, "The start")])
+
+    with signed_in_as(app, "second-reader"):
+        joined = (await export(client, book, [(0, 5, "Whole book")])).json()
+        asked.set()
+        built = (await export_heard(client, app, book, [(0, 5, "Whole book")], user_id="second-reader"))[-1]
+
+    assert (refused.status_code, "being built" in refused.json()["detail"]) == (409, True)
+    assert (joined["key"], joined["status"]) == (first["key"], "building")
+    assert built["status"] == "ready"
 
 
 @contextmanager

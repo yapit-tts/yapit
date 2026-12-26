@@ -1,5 +1,6 @@
 """What the gateway logs about a request it refused."""
 
+import logging
 from contextlib import contextmanager
 
 import pytest
@@ -102,3 +103,16 @@ async def test_refusals_on_one_route_are_held_back_together_whatever_ids_its_pat
 
     [refusal] = refusals(records)
     assert refusal["path"] == "/v1/documents/not-a-uuid"
+
+
+@pytest.mark.parametrize("level, logged_as", [(logging.WARNING, "WARNING"), (35, "Level 35")])
+def test_what_a_library_logs_reaches_the_gateways_log(monkeypatch, level, logged_as):
+    library = logging.getLogger("a-library")
+    monkeypatch.setattr(library, "handlers", [logging_config.InterceptHandler()])
+    monkeypatch.setattr(library, "propagate", False)
+
+    with captured_warnings() as records:
+        library.log(level, "the %s went away", "server")
+
+    [record] = records
+    assert (record["message"], record["level"].name) == ("the server went away", logged_as)

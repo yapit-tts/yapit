@@ -65,7 +65,8 @@ class VisionExtractor(ABC):
 
     async def provider_failed(self, error: Exception) -> int | None:
         """Return the HTTP status of a failed provider call, raising the out-of-credit alarm on a 402."""
-        status = getattr(error, "code", getattr(error, "status_code", None))
+        # An OpenAI error keeps the status in `status_code`, and in `code` a word from the response body, if any
+        status = getattr(error, "status_code", getattr(error, "code", None))
         if status == 402 and self._on_out_of_credit:
             await self._on_out_of_credit()
         return status

@@ -1,7 +1,7 @@
 import pytest
 
 from yapit.gateway.auth.mailer import Email, MailDeliveryError
-from yapit.gateway.ops_alert import send_ops_alert
+from yapit.gateway.ops_alert import alert_ai_out_of_credit, send_ops_alert
 
 
 class FakeRedis:
@@ -66,3 +66,13 @@ async def test_no_recipient_sends_nothing():
 @pytest.mark.asyncio
 async def test_failed_delivery_does_not_raise():
     await alert(FakeRedis(), RecordingMailer(fail=True))
+
+
+async def test_the_out_of_credit_mail_names_the_processor_to_top_up():
+    mailer = RecordingMailer()
+
+    await alert_ai_out_of_credit(FakeRedis(), mailer, "ops@example.com", "gemini")
+
+    [mail] = mailer.sent
+    assert mail.subject == "yapit: AI Transform is down, gemini is out of credit"
+    assert "Buy credits" in mail.text

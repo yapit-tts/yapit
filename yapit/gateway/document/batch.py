@@ -34,7 +34,7 @@ class BatchJobStatus(StrEnum):
     RUNNING = "RUNNING"
     SUCCEEDED = "SUCCEEDED"
     FAILED = "FAILED"
-    CANCELLED = "CANCELLED"
+    CANCELLED = "CANCELLED"  # read from stored jobs; nothing sets it
     EXPIRED = "EXPIRED"
 
 
@@ -52,6 +52,7 @@ class BatchJobInfo(BaseModel):
     pages_submitted: list[int] | None = None  # pages sent to Gemini (None = all, for in-flight jobs pre-deploy)
     figure_urls_by_page: dict[int, list[str]]
     is_public: bool
+    prompt_hash: str | None = None  # the reader's own extraction prompt, None for the server's
     poll_count: int = 0
     document_id: str | None = None
     error: str | None = None
@@ -82,18 +83,12 @@ async def remove_from_active_set(redis: Redis, content_hash: str) -> None:
     await redis.srem(ACTIVE_BATCH_JOBS_KEY, content_hash)
 
 
-async def delete_batch_job(redis: Redis, content_hash: str) -> None:
-    key = _batch_job_key(content_hash)
-    await redis.delete(key)
-    await remove_from_active_set(redis, content_hash)
-
-
 async def list_pending_batch_jobs(redis: Redis) -> list[BatchJobInfo]:
     """List all batch jobs that need polling."""
     content_hashes = await redis.smembers(ACTIVE_BATCH_JOBS_KEY)
     jobs = []
     for ch in content_hashes:
-        content_hash = ch.decode() if isinstance(ch, bytes) else ch
+        content_hash = ch.decode()
         job = await get_batch_job(redis, content_hash)
         if job and job.status in (BatchJobStatus.PENDING, BatchJobStatus.RUNNING):
             jobs.append(job)
@@ -109,7 +104,6 @@ def _map_gemini_state_to_status(state_name: str) -> BatchJobStatus:
         "JOB_STATE_RUNNING": BatchJobStatus.RUNNING,
         "JOB_STATE_SUCCEEDED": BatchJobStatus.SUCCEEDED,
         "JOB_STATE_FAILED": BatchJobStatus.FAILED,
-        "JOB_STATE_CANCELLED": BatchJobStatus.CANCELLED,
         "JOB_STATE_EXPIRED": BatchJobStatus.EXPIRED,
     }
     return mapping.get(state_name, BatchJobStatus.FAILED)
@@ -150,6 +144,7 @@ async def submit_batch_job(
     pages_requested: list[int],
     pages_submitted: list[int],
     figure_urls_by_page: dict[int, list[str]],
+    prompt_hash: str | None,
 ) -> BatchJobInfo:
     with tempfile.NamedTemporaryFile(mode="w", suffix=".jsonl", delete=False) as f:
         jsonl_path = Path(f.name)
@@ -184,7 +179,7 @@ async def submit_batch_job(
         job_name=batch_job.name,
         user_id=user_id,
         content_hash=content_hash,
-        total_pages=len(page_requests),
+        total_pages=len(pages_requested),
         submitted_at=datetime.now(UTC).isoformat(),
         status=_map_gemini_state_to_status(batch_job.state.name),
         title=title,
@@ -194,19 +189,20 @@ async def submit_batch_job(
         pages_requested=pages_requested,
         pages_submitted=pages_submitted,
         figure_urls_by_page=figure_urls_by_page,
+        prompt_hash=prompt_hash,
     )
 
     await save_batch_job(redis, job_info)
     await add_to_active_set(redis, content_hash)
 
-    logger.info(f"Batch job submitted: {job_info.job_name} ({job_info.total_pages} pages)")
+    logger.info(f"Batch job submitted: {job_info.job_name} ({len(page_requests)} pages)")
     await log_event(
         "batch_job_submitted",
         user_id=user_id,
         data={
             "job_name": job_info.job_name,
             "content_hash": content_hash,
-            "total_pages": job_info.total_pages,
+            "total_pages": len(page_requests),
             "jsonl_size": jsonl_size,
         },
     )
@@ -263,9 +259,7 @@ async def get_batch_results(
     result_text = result_bytes.decode("utf-8")
 
     results: list[BatchResult] = []
-    for line in result_text.strip().split("\n"):
-        if not line:
-            continue
+    for line in filter(None, result_text.split("\n")):
         entry = json.loads(line)
         key = entry.get("key")
         if "response" in entry:

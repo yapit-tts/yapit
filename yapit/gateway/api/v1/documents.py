@@ -116,11 +116,19 @@ def _parse_arxiv_title(xml: str) -> str | None:
     return None
 
 
-async def _fetch_arxiv_title(arxiv_id: str, retries: int = 2) -> str | None:
+def arxiv_transport() -> httpx.AsyncBaseTransport | None:
+    """What requests to the arXiv API go through; None is httpx's own transport."""
+    return None
+
+
+ArxivTransport = Annotated[httpx.AsyncBaseTransport | None, Depends(arxiv_transport)]
+
+
+async def _fetch_arxiv_title(arxiv_id: str, transport: httpx.AsyncBaseTransport | None, retries: int = 2) -> str | None:
     """Fetch paper title from the arxiv Atom API. Returns None on failure."""
     for attempt in range(1, retries + 1):
         try:
-            async with httpx.AsyncClient(timeout=3) as client:
+            async with httpx.AsyncClient(timeout=3, transport=transport) as client:
                 resp = await client.get(f"https://export.arxiv.org/api/query?id_list={arxiv_id}")
                 resp.raise_for_status()
             return _parse_arxiv_title(resp.text)
@@ -483,6 +491,7 @@ async def prepare_document(
     extraction_cache: ExtractionCache,
     settings: SettingsDep,
     ai_extractor_config: AiExtractorConfigDep,
+    arxiv: ArxivTransport,
 ) -> DocumentPrepareResponse:
     """Prepare a document from URL for creation."""
     url = str(body.url)
@@ -525,7 +534,7 @@ async def prepare_document(
 
     page_count, title = await asyncio.to_thread(_extract_document_info, content, content_type)
     if arxiv_id:
-        title = await _fetch_arxiv_title(arxiv_id) or title
+        title = await _fetch_arxiv_title(arxiv_id, arxiv) or title
     metadata = DocumentMetadata(
         content_type=content_type,
         total_pages=page_count,
@@ -825,11 +834,7 @@ async def _submit_batch_extraction(
     Checks the extraction cache first — only uncached pages are sent to the batch backend.
     If all pages are cached, creates the document immediately.
     """
-    if not ai_extractor or not ai_extractor_config:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="AI transform not configured on this server",
-        )
+    assert ai_extractor_config is not None, "batch_mode requires a config that supports it"
     assert isinstance(ai_extractor, BatchExtractor), "batch_mode requires a BatchExtractor"
 
     pages_requested = list(range(total_pages)) if pages is None else pages
@@ -969,6 +974,7 @@ async def _prepare_and_submit_batch(
             pages_requested=pages_requested,
             pages_submitted=pages_submitted,
             figure_urls_by_page=figure_urls_by_page,
+            prompt_hash=_hash_prompt(extraction_prompt) if extraction_prompt else None,
         )
     except Exception as e:
         logger.exception(f"Batch preparation failed for {content_hash}")
@@ -1763,7 +1769,18 @@ def _extract_document_info(content: bytes, content_type: str) -> tuple[int, str 
     """
     title = None
     if content_type.lower() == "application/pdf":
-        with pymupdf.open(stream=content, filetype="pdf") as pdf:
+        try:
+            pdf = pymupdf.open(stream=content, filetype="pdf")
+        except pymupdf.FileDataError as e:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"Invalid PDF file: {e}"
+            ) from e
+        with pdf:
+            if pdf.needs_pass:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Invalid PDF file: it is protected with a password",
+                )
             total_pages = len(pdf)
             if pdf.metadata and pdf.metadata.get("title"):
                 title = pdf.metadata["title"]

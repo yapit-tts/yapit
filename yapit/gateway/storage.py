@@ -51,6 +51,7 @@ class R2ImageStorage(ImageStorage):
 
     def __init__(
         self,
+        session: aioboto3.Session,
         account_id: str,
         access_key_id: str,
         secret_access_key: str,
@@ -59,7 +60,7 @@ class R2ImageStorage(ImageStorage):
     ):
         self.bucket_name = bucket_name
         self.public_url = public_url.rstrip("/")
-        self._session = aioboto3.Session()
+        self._session = session
         self._client_config = {
             "endpoint_url": f"https://{account_id}.r2.cloudflarestorage.com",
             "aws_access_key_id": access_key_id,
@@ -92,10 +93,7 @@ class R2ImageStorage(ImageStorage):
         async with self._session.client("s3", **self._client_config) as s3:
             paginator = s3.get_paginator("list_objects_v2")
             async for page in paginator.paginate(Bucket=self.bucket_name, Prefix=f"{content_hash}/"):
-                if "Contents" not in page:
-                    continue
-
-                objects = [{"Key": obj["Key"]} for obj in page["Contents"]]
+                objects = [{"Key": obj["Key"]} for obj in page.get("Contents", [])]
                 if objects:
                     await s3.delete_objects(Bucket=self.bucket_name, Delete={"Objects": objects})
                     logger.debug(f"Deleted {len(objects)} images for {content_hash}")

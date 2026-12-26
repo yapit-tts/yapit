@@ -35,7 +35,7 @@ PREVIEW_DOCUMENT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 class ShowcaseDoc:
     id: uuid.UUID
     # Per-model voice filter: "all" warms every active voice, "english" only lang.startswith("en")
-    voice_filter: dict[str, Literal["all", "english", "skip"]] = field(default_factory=dict)
+    voice_filter: dict[str, Literal["all", "english"]] = field(default_factory=dict)
 
 
 SHOWCASE_DOCS = [
@@ -61,11 +61,9 @@ class WarmingStats:
 
 def filter_voices(
     model: TTSModel,
-    voice_filter: dict[str, Literal["all", "english", "skip"]],
+    voice_filter: dict[str, Literal["all", "english"]],
 ) -> list[Voice]:
     strategy = voice_filter.get(model.slug, "all")
-    if strategy == "skip":
-        return []
     active = [v for v in model.voices if v.is_active]
     if strategy == "english":
         active = [v for v in active if v.lang and v.lang.startswith("en")]

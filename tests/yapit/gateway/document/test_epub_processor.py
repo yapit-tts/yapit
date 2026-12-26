@@ -348,6 +348,19 @@ class TestImages:
         assert (markdown, images) == ("# Chapter\n\n![Alt](/images/book/0.png)", {"/images/book/0.png": b"the image"})
 
     @pytest.mark.asyncio
+    async def test_drawing_written_into_the_text_unencoded_shows(self, tmp_path):
+        content = make_epub('<p><img src="data:image/svg+xml,%3Csvg/%3E" alt="Alt"/></p>')
+        assert await convert(content, tmp_path) == (
+            "# Chapter\n\n![Alt](/images/book/0.svg)",
+            {"/images/book/0.svg": b"<svg/>"},
+        )
+
+    @pytest.mark.asyncio
+    async def test_data_that_is_no_image_leaves_its_alt_text(self, tmp_path):
+        content = make_epub('<p><img src="data:text/html,secret" alt="Alt"/></p>')
+        assert await convert(content, tmp_path) == ("# Chapter\n\nAlt", {})
+
+    @pytest.mark.asyncio
     async def test_images_are_numbered_by_path_in_the_book(self, tmp_path):
         """Documents already made from the same book point at these numbers."""
         content = make_epub(
@@ -362,6 +375,15 @@ class TestImages:
     async def test_markdown_shown_as_code_stays(self, tmp_path):
         content = make_epub("<p>Write <code>![Alt](/path/to/a.png)</code>.</p>")
         assert await convert(content, tmp_path) == ("# Chapter\n\nWrite `![Alt](/path/to/a.png)`.", {})
+
+    @pytest.mark.asyncio
+    async def test_html_shown_as_code_stays_beside_an_image(self, tmp_path):
+        content = make_epub(
+            '<p>Write <code>&lt;img src="b.png"&gt;</code>.</p><p><img src="a.png" alt="Alt"/></p>',
+            files={"OEBPS/a.png": b"the image"},
+        )
+        markdown, _images = await convert(content, tmp_path)
+        assert markdown == '# Chapter\n\nWrite `<img src="b.png">`.\n\n![Alt](/images/book/0.png)'
 
 
 @needs_pandoc

@@ -178,7 +178,7 @@ The `Synthesizer` interface unifies both paths — the playback engine doesn't c
 
 Built-in model: kokoro. Model/voice definitions in `yapit/gateway/seed.py`.
 
-**OpenAI-compatible TTS** (`openai-tts` slug): configured via `OPENAI_TTS_BASE_URL` + `OPENAI_TTS_MODEL`. Voices are auto-discovered at startup via `GET /v1/audio/voices` (community extension — vLLM-Omni, Kokoro-FastAPI support it; OpenAI, AllTalk don't). Fallback: `OPENAI_TTS_VOICES` env var (comma-separated). Models without a configured backend are deactivated (`is_active=False`) so they don't appear in the API or voice picker. See `seed.py:sync_openai_tts_voices` and `seed.py:_deactivate_unconfigured_models`.
+**OpenAI-compatible TTS** (`openai-tts` slug): configured via `OPENAI_TTS_BASE_URL` + `OPENAI_TTS_MODEL`. Voices are auto-discovered at startup via `GET /v1/audio/voices` (community extension — vLLM-Omni, Kokoro-FastAPI support it; OpenAI, AllTalk don't). Fallback: `OPENAI_TTS_VOICES` env var (comma-separated). Models without a configured backend are deactivated (`is_active=False`) so they don't appear in the API or voice picker. See `seed.py:_sync_openai_tts_voices` and `seed.py:_deactivate_unconfigured_models`.
 
 ## Key Files
 

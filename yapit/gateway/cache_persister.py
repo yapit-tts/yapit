@@ -16,6 +16,7 @@ from yapit.gateway.cache import Cache
 from yapit.gateway.metrics import log_error, log_event
 
 MAX_BATCH = 200
+BLOCK_S = 5
 
 
 async def run_cache_persister(redis: Redis, cache: Cache) -> None:
@@ -62,7 +63,7 @@ async def run_cache_persister(redis: Redis, cache: Cache) -> None:
 
 
 async def _collect_batch(redis: Redis) -> list[str]:
-    result = await redis.brpop(TTS_PERSIST, timeout=5)
+    result = await redis.brpop(TTS_PERSIST, timeout=BLOCK_S)
     if result is None:
         return []
 

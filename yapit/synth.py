@@ -17,7 +17,7 @@ class SynthAdapter[SynthesisParameters: TypedDict](ABC):  # ty: ignore[invalid-t
     async def initialize(self) -> None: ...
 
     @abstractmethod
-    async def synthesize(self, text: str, **kwargs: Unpack[SynthesisParameters]) -> bytes | str:  # ty: ignore[invalid-type-form]
+    async def synthesize(self, text: str, **kwargs: Unpack[SynthesisParameters]) -> bytes:  # ty: ignore[invalid-type-form]
         """Synthesize text to pcm audio bytes."""
 
     @abstractmethod
@@ -93,9 +93,6 @@ async def _synthesize(adapter: SynthAdapter, job: SynthesisJob) -> SynthesisResu
         job.synthesis_parameters.text,
         **job.synthesis_parameters.kwargs,
     )
-
-    if isinstance(audio, str):
-        audio = audio.encode()
 
     word_ts = adapter.get_word_timestamps()
     return SynthesisResult(

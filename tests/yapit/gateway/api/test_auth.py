@@ -3,7 +3,9 @@
 import datetime as dt
 import hashlib
 import re
+import smtplib
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
@@ -25,8 +27,8 @@ from tests.yapit.gateway.api.conftest import (
     sign_in,
     signed_in_user,
 )
-from yapit.gateway.auth import SELFHOST_USER, authenticate_ws, sign_anonymous_id
-from yapit.gateway.auth.mailer import Email, MailDeliveryError, SmtpMailer
+from yapit.gateway.auth import SELFHOST_USER, authenticate_ws, mailer, sign_anonymous_id
+from yapit.gateway.auth.mailer import Email, MailDeliveryError, SmtpMailer, create_mailer
 from yapit.gateway.auth.sessions import create_api_token
 from yapit.gateway.db import get_engine
 from yapit.gateway.domain_models import AuthSession, Document, EmailChallenge, UserAccount
@@ -706,10 +708,10 @@ async def test_failed_auth_email_fails_the_request_and_logs_an_error(browser, ap
 
 @pytest.mark.asyncio
 async def test_smtp_mailer_reports_an_unreachable_server_as_a_delivery_error():
-    mailer = SmtpMailer(host="127.0.0.1", port=1, username="", password="", sender="yapit@example.com")
+    unreachable = SmtpMailer(host="127.0.0.1", port=1, username="", password="", sender="yapit@example.com")
 
     with pytest.raises(MailDeliveryError):
-        await mailer.send(Email(to="reader@example.com", subject="s", text="t", html="h"))
+        await unreachable.send(Email(to="reader@example.com", subject="s", text="t", html="h"))
 
 
 # With auth disabled every request is the selfhost user and no auth table is read
@@ -768,6 +770,15 @@ async def test_account_deletion_deletes_the_account_and_its_sessions(browser, ap
     assert (await session.exec(select(EmailChallenge))).all() == []
     assert await signed_in_user(browser) is None
     assert (await sign_in(browser, app, "reader@example.com"))["id"] != user["id"]
+
+
+async def test_without_accounts_deletion_clears_the_documents_of_whoever_uses_it(client, app):
+    with settings_changed(app, auth_enabled=False):
+        await client.post("/v1/documents/text", json={"content": "Hello."})
+        response = await client.delete("/v1/users/me")
+
+    assert response.status_code == 204
+    assert (await client.get("/v1/documents")).json() == []
 
 
 @pytest.mark.asyncio
@@ -855,3 +866,113 @@ async def test_sign_in_and_email_change_mails_carry_their_code_in_the_subject(br
 
     assert sign_in_subject == f"Yapit sign-in code: {sign_in_code}"
     assert change_subject == f"Yapit email change code: {change_code}"
+
+
+async def test_signing_out_twice_is_no_error(browser, app):
+    await sign_in(browser, app, "reader@example.com")
+    cookie = browser.cookies[SESSION_COOKIE]
+
+    for _ in range(2):
+        browser.cookies.set(SESSION_COOKIE, cookie)
+        assert (await browser.post("/v1/auth/sign-out", headers=SAME_ORIGIN)).status_code == 204
+
+    browser.cookies.clear()
+    assert (await browser.post("/v1/auth/sign-out", headers=SAME_ORIGIN)).status_code == 204
+
+
+async def test_websocket_without_credentials_is_refused(app, _test_settings):
+    with pytest.raises(WebSocketException, match="Not authenticated"):
+        await authenticate_ws(websocket({}), _test_settings)
+
+
+# Mail over SMTP
+
+
+class SmtpServer:
+    """Stands in for smtplib's connections; writes down what is said on them, in order."""
+
+    def __init__(self):
+        self.said: list[tuple] = []
+
+    def connection(self, kind: str):
+        def connect(host: str, port: int, timeout: float):
+            self.said.append((kind, host, port))
+            return self
+
+        return connect
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        pass
+
+    def starttls(self) -> None:
+        self.said.append(("starttls",))
+
+    def login(self, username: str, password: str) -> None:
+        self.said.append(("login", username, password))
+
+    def send_message(self, message) -> None:
+        self.said.append(("mail", message["From"], message["To"], message["Subject"]))
+
+
+@pytest.fixture
+def smtp_server(monkeypatch) -> SmtpServer:
+    server = SmtpServer()
+    monkeypatch.setattr(
+        mailer,
+        "smtplib",
+        SimpleNamespace(
+            SMTP=server.connection("plain"),
+            SMTP_SSL=server.connection("tls"),
+            SMTPException=smtplib.SMTPException,
+        ),
+    )
+    return server
+
+
+MAIL = Email(to="reader@example.com", subject="Hello", text="t", html="<p>t</p>")
+
+
+@pytest.mark.parametrize(
+    "port, encrypted",
+    [(465, [("tls", "smtp.test", 465)]), (587, [("plain", "smtp.test", 587), ("starttls",)])],
+)
+async def test_the_connection_is_encrypted_before_the_password_is_sent(smtp_server, _test_settings, port, encrypted):
+    settings = _test_settings.model_copy(
+        update={
+            "smtp_host": "smtp.test",
+            "smtp_port": port,
+            "smtp_username": "yapit",
+            "smtp_password": "secret",
+            "smtp_sender": "yapit@example.com",
+        }
+    )
+
+    await create_mailer(settings).send(MAIL)
+
+    assert smtp_server.said == [
+        *encrypted,
+        ("login", "yapit", "secret"),
+        ("mail", "yapit@example.com", "reader@example.com", "Hello"),
+    ]
+
+
+async def test_a_mail_server_that_needs_no_login_gets_none(smtp_server):
+    await SmtpMailer(host="relay", port=25, username="", password="", sender="yapit@example.com").send(MAIL)
+
+    assert [said[0] for said in smtp_server.said] == ["plain", "starttls", "mail"]
+
+
+async def test_without_a_mail_server_the_link_can_be_read_in_the_log(_test_settings):
+    messages: list[str] = []
+    sink = logger.add(lambda message: messages.append(message.record["message"]), level="INFO")
+    try:
+        await create_mailer(_test_settings).send(MAIL)
+    finally:
+        logger.remove(sink)
+
+    [logged] = messages
+    assert "reader@example.com" in logged
+    assert "Hello" in logged

@@ -76,13 +76,17 @@ def create_plans(settings: Settings) -> list[Plan]:
     ]
 
 
-async def seed_database(db: AsyncSession, settings: Settings) -> None:
+async def seed_database(
+    db: AsyncSession, settings: Settings, transport: httpx.AsyncBaseTransport | None = None
+) -> None:
     """Seed database with models, voices, and plans.
 
     Idempotent — safe to leave DB_SEED=1 permanently:
     - Kokoro model + voices: created only when no models exist.
     - Plans: only missing tiers are inserted; existing rows are never modified.
     - openai-tts model + voices: synced from settings on every run.
+
+    The speech server is asked for its voices through `transport`; None is httpx's own.
     """
     existing_models = (await db.exec(select(TTSModel))).all()
     if not existing_models:
@@ -96,17 +100,17 @@ async def seed_database(db: AsyncSession, settings: Settings) -> None:
             db.add(plan)
     await db.commit()
 
-    await sync_openai_tts_voices(db, settings)
+    await _sync_openai_tts_voices(db, settings, transport)
     await _deactivate_unconfigured_models(db, settings)
 
 
 OPENAI_TTS_SLUG = "openai-tts"
 
 
-async def _discover_voices(base_url: str) -> list[str] | None:
+async def _discover_voices(base_url: str, transport: httpx.AsyncBaseTransport | None) -> list[str] | None:
     """Try GET {base_url}/audio/voices — a community extension, not all servers support it."""
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(timeout=5.0, transport=transport) as client:
             resp = await client.get(f"{base_url}/audio/voices")
             resp.raise_for_status()
             raw = resp.json().get("voices", [])
@@ -123,12 +127,14 @@ async def _discover_voices(base_url: str) -> list[str] | None:
     return None
 
 
-async def sync_openai_tts_voices(db: AsyncSession, settings: Settings) -> None:
+async def _sync_openai_tts_voices(
+    db: AsyncSession, settings: Settings, transport: httpx.AsyncBaseTransport | None
+) -> None:
     """Create or sync the openai-tts model and voices. Skips if not configured."""
     if not settings.openai_tts_base_url:
         return
 
-    voice_names = await _discover_voices(settings.openai_tts_base_url)
+    voice_names = await _discover_voices(settings.openai_tts_base_url, transport)
     if not voice_names and settings.openai_tts_voices:
         voice_names = [v.strip() for v in settings.openai_tts_voices.split(",") if v.strip()]
     if not voice_names:
@@ -179,21 +185,11 @@ async def sync_openai_tts_voices(db: AsyncSession, settings: Settings) -> None:
 
 
 async def _deactivate_unconfigured_models(db: AsyncSession, settings: Settings) -> None:
-    """Set is_active on models based on whether their backend is configured."""
-    openai_tts_active = settings.openai_tts_base_url is not None
-
-    models = (await db.exec(select(TTSModel))).all()
-    changed = False
-    for model in models:
-        if model.slug == OPENAI_TTS_SLUG:
-            should_be_active = openai_tts_active
-        else:
-            continue
-        if model.is_active != should_be_active:
-            model.is_active = should_be_active
-            db.add(model)
-            changed = True
-            logger.info(f"{'Activated' if should_be_active else 'Deactivated'} model {model.slug}")
-
-    if changed:
+    """Set is_active on the openai-tts model based on whether its backend is configured."""
+    should_be_active = settings.openai_tts_base_url is not None
+    model = (await db.exec(select(TTSModel).where(TTSModel.slug == OPENAI_TTS_SLUG))).first()
+    if model is not None and model.is_active != should_be_active:
+        model.is_active = should_be_active
+        db.add(model)
         await db.commit()
+        logger.info(f"{'Activated' if should_be_active else 'Deactivated'} model {model.slug}")
