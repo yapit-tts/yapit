@@ -62,8 +62,14 @@ def configure_logging(log_dir: Path) -> None:
         compression="gz",
     )
 
-    # Intercept standard logging → loguru
-    logging.basicConfig(handlers=[InterceptHandler()], level=0, force=True)
+    intercept_standard_logging()
+
+
+def intercept_standard_logging() -> None:
+    """Route warnings and worse of the standard library's loggers to loguru, in place of the root logger's handlers."""
+    logging.basicConfig(handlers=[InterceptHandler(logging.WARNING)], level=logging.WARNING, force=True)
+    # uvicorn's own logging config keeps its messages from the root logger
+    logging.getLogger("uvicorn").propagate = True
 
 
 class RequestContextMiddleware:
