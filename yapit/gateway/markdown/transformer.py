@@ -1471,11 +1471,11 @@ class DocumentTransformer:
         following = node.next_sibling
         tts_text = ""
         if following and self._annotates_math(following):
-            tts_text = self._extract_speak_from_paragraph(following)
+            tts_text = self._extract_speak_from_paragraph(following).strip()
 
         audio_chunks: list[AudioChunk] = []
-        if tts_text.strip():
-            ast: list[InlineContent] = [TextContent(content=tts_text.strip())]
+        if tts_text:
+            ast: list[InlineContent] = [TextContent(content=tts_text)]
             audio_chunks = split_with_spans(tts_text, ast, self.splitter, self._audio_idx_counter)
             self._audio_idx_counter += len(audio_chunks)
 

@@ -276,6 +276,15 @@ def test_a_document_with_a_block_over_the_limit_is_still_made():
     assert StructuredDocument.model_validate_json(made.structured_content).get_audio_blocks() == [title.strip()]
 
 
+def test_an_annotation_that_starts_with_spaces_is_cut_where_its_words_are():
+    [block] = transform("$$\nx\n$$\n\n<yap-speak>   One word. Two words.</yap-speak>", max_block_chars=12).blocks
+
+    assert [(chunk.text, ast_text(chunk.ast).strip()) for chunk in block.audio_chunks] == [
+        ("One word.", "One word."),
+        ("Two words.", "Two words."),
+    ]
+
+
 def test_only_the_annotation_itself_is_left_out_of_the_text():
     doc = transform("$$\nx\n$$\n\n<yap-speak>x</yap-speak>\n\n> First.\n>\n> Second.\n>\n> Third.")
 
