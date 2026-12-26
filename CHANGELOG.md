@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.2.1 — 2026-12-26
 
 * Free PDF extraction now leaves out page numbers and the titles printed on every page, which were read aloud in the middle of sentences. A sentence that crosses such a page break is read as one. Lines it is not sure about stay, and so do slide titles.
 
