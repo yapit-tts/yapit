@@ -3,11 +3,11 @@ import { Check, Copy, Monitor, Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { SettingRow } from "@/components/settingRow";
-import { useIsDark, useSettings, useSystemDark, type DarkTheme, type Theme } from "@/hooks/useSettings";
+import { useKeepScheme } from "@/hooks/useAccountScheme";
+import { useIsDark, useSettings, type DarkTheme, type Theme } from "@/hooks/useSettings";
 import { readScheme, type Scheme, type SchemeReading } from "@/lib/scheme";
 import { SCHEME_PROMPT } from "@/lib/schemePrompt";
 import { cn } from "@/lib/utils";
-import { resolveTheme } from "@/lib/wearScheme";
 
 interface Swatch {
   label: string;
@@ -37,8 +37,9 @@ const THEMES = [
 
 export function AppearanceSettings({ label }: { label: string }) {
   const { settings, setSettings } = useSettings();
+  const keepScheme = useKeepScheme();
   const isDark = useIsDark();
-  const { customScheme } = settings;
+  const { customScheme, earlierScheme } = settings;
   const custom = customScheme?.mode === (isDark ? "dark" : "light") ? customScheme : null;
   const wearsCustom = custom !== null && settings.wearCustom;
 
@@ -82,12 +83,7 @@ export function AppearanceSettings({ label }: { label: string }) {
             )}
             {custom && (
               <SwatchButton
-                swatch={{
-                  label: "Custom",
-                  bg: custom.colours.background,
-                  text: custom.colours.text,
-                  accent: custom.colours.primary,
-                }}
+                swatch={swatchOf(custom, "Custom")}
                 worn={wearsCustom}
                 onClick={() => setSettings({ wearCustom: true })}
               />
@@ -97,8 +93,25 @@ export function AppearanceSettings({ label }: { label: string }) {
       )}
 
       <CustomScheme />
+
+      {earlierScheme && (
+        <SettingRow
+          label="Earlier custom scheme"
+          description="Set aside when your account's scheme replaced it. Choosing it swaps the two."
+        >
+          <SwatchButton
+            swatch={swatchOf(earlierScheme, "Swap")}
+            worn={false}
+            onClick={() => keepScheme(earlierScheme, { earlierScheme: customScheme })}
+          />
+        </SettingRow>
+      )}
     </>
   );
+}
+
+function swatchOf({ colours }: Scheme, label: string): Swatch {
+  return { label, bg: colours.background, text: colours.text, accent: colours.primary };
 }
 
 function SwatchButton({ swatch, worn, onClick }: { swatch: Swatch; worn: boolean; onClick: () => void }) {
@@ -121,8 +134,8 @@ function SwatchButton({ swatch, worn, onClick }: { swatch: Swatch; worn: boolean
 const NOTHING_READ: SchemeReading = { scheme: null, refused: [], faint: [] };
 
 function CustomScheme() {
-  const { settings, setSettings, previewScheme } = useSettings();
-  const systemDark = useSystemDark();
+  const { settings, previewScheme } = useSettings();
+  const keepScheme = useKeepScheme();
   const [isOpen, setIsOpen] = useState(false);
   const [reading, setReading] = useState(NOTHING_READ);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -145,12 +158,7 @@ function CustomScheme() {
   };
 
   const keep = (scheme: Scheme) => {
-    const showsItsMode = resolveTheme(settings.theme, systemDark) === (scheme.mode === "dark");
-    setSettings({
-      customScheme: scheme,
-      wearCustom: true,
-      theme: showsItsMode ? settings.theme : scheme.mode,
-    });
+    keepScheme(scheme);
     close();
   };
 

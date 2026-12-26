@@ -19,6 +19,12 @@ export interface AppSettings {
   customScheme: Scheme | null;
   /** Whether customScheme takes the built-in scheme's place while its mode is showing. */
   wearCustom: boolean;
+  /** Whether the account holds customScheme; false for one kept while signed out or not yet sent. */
+  schemeSent: boolean;
+  /** Which of the account's schemes this browser took or sent last, by the server's set_at. */
+  schemeSetAt: string | null;
+  /** This browser's own scheme, from before the account's took its place. */
+  earlierScheme: Scheme | null;
 }
 
 export const SETTINGS_KEY = "yapit-settings";
@@ -33,6 +39,9 @@ const defaultSettings: AppSettings = {
   darkTheme: "default",
   customScheme: null,
   wearCustom: false,
+  schemeSent: false,
+  schemeSetAt: null,
+  earlierScheme: null,
 };
 
 export function readSettings(stored: string | null): AppSettings {
@@ -44,6 +53,9 @@ export function readSettings(stored: string | null): AppSettings {
       darkTheme: DARK_THEMES.includes(settings.darkTheme) ? settings.darkTheme : defaultSettings.darkTheme,
       customScheme: checkScheme(settings.customScheme),
       wearCustom: settings.wearCustom === true,
+      schemeSent: settings.schemeSent === true,
+      schemeSetAt: typeof settings.schemeSetAt === "string" ? settings.schemeSetAt : null,
+      earlierScheme: checkScheme(settings.earlierScheme),
     };
   } catch (e) {
     console.warn("Failed to read settings:", e);

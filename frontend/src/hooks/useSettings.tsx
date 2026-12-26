@@ -35,8 +35,9 @@ export function useSystemDark(): boolean {
 
 interface SettingsContextValue {
   settings: AppSettings;
-  setSettings: (updates: Partial<AppSettings>) => void;
-  /** Shows a scheme in this tab without keeping it; null, or choosing another theme, ends that. */
+  /** Choosing a theme or scheme ends a preview, unless `endPreview` is false. */
+  setSettings: (updates: Partial<AppSettings>, options?: { endPreview: boolean }) => void;
+  /** Shows a scheme in this tab without keeping it; null ends that. */
   previewScheme: (scheme: Scheme | null) => void;
 }
 
@@ -62,8 +63,8 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     wearScheme(document.documentElement, preview ?? wornScheme(settings, systemDark));
   }, [preview, settings, systemDark]);
 
-  const setSettings = useCallback((updates: Partial<AppSettings>) => {
-    if (updates.theme || updates.darkTheme || updates.wearCustom !== undefined) previewScheme(null);
+  const setSettings = useCallback((updates: Partial<AppSettings>, { endPreview } = { endPreview: true }) => {
+    if (endPreview && (updates.theme || updates.darkTheme || updates.wearCustom !== undefined)) previewScheme(null);
     setSettingsState((prev) => {
       const next = { ...prev, ...updates };
       saveSettings(next);

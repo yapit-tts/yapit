@@ -197,6 +197,12 @@ describe("the prompt", () => {
     expect(readScheme(example)).toMatchObject({ refused: [], faint: [] });
   });
 
+  it("tells an agent with a shell the command and the token's variable, and holds no token", () => {
+    expect(SCHEME_PROMPT).toContain("yapit@latest set-scheme");
+    expect(SCHEME_PROMPT).toContain("YAPIT_TOKEN");
+    expect(SCHEME_PROMPT).not.toMatch(/yapit_|Bearer|@(?!latest)/);
+  });
+
   it("shows Charcoal as index.css has it", () => {
     const css = readFileSync("src/index.css", "utf8");
     const charcoal = /\.dark:not\(\[class\*="theme-"\]\) \{([^}]*)\}/.exec(css)![1];
