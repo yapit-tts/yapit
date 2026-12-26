@@ -327,3 +327,10 @@ def test_a_long_list_item_of_two_paragraphs_shows_what_it_says():
 
     for chunk in block.items[0].audio_chunks:
         assert "".join(node.content for node in chunk.ast).strip() == chunk.text
+
+
+@pytest.mark.parametrize("ref", ["~~struck[^1]~~", "- a\n  - b[^1]"])
+def test_a_note_named_only_in_struck_text_or_an_inner_list_has_its_ref(ref):
+    [note] = transform(f"{ref}\n\n[^1]: Note.").blocks[-1].items
+
+    assert note.has_ref

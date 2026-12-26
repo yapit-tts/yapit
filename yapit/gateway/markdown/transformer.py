@@ -844,8 +844,11 @@ class DocumentTransformer:
             for node in ast:
                 if isinstance(node, FootnoteRefContent):
                     refs.append((node, node.label))
-                elif isinstance(node, (StrongContent, EmphasisContent, LinkContent, ShowContent)):
+                elif isinstance(node, (StrongContent, EmphasisContent, StrikethroughContent, LinkContent, ShowContent)):
                     collect_refs_from_ast(node.content)
+                elif isinstance(node, ListContent):
+                    for item in node.items:
+                        collect_refs_from_ast(item)
 
         for block in doc.blocks:
             collect_refs_from_block(block)
