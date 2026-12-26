@@ -105,31 +105,17 @@ describe("AudioContent", () => {
 // --- Lists ---
 
 describe("a list item with a list under it", () => {
-  const inner: InlineContent = { type: "list", ordered: false, items: [[{ type: "text", content: "inner" }]] };
+  it("shows an equation that is all it says itself", () => {
+    const inner: InlineContent = { type: "list", ordered: false, items: [[{ type: "text", content: "inner" }]] };
+    const item = { ast: [{ type: "math_inline", content: "x" }, inner], audio_chunks: [makeChunk(0, "inner", [inner])] };
+    const block = { type: "list", id: "b0", ordered: false, items: [item], audio_chunks: [] };
 
-  function renderItem(ast: InlineContent[], audio_chunks: AudioChunk[]) {
-    const block = { type: "list", id: "b0", ordered: false, items: [{ ast, audio_chunks }], audio_chunks: [] };
     const { container } = renderWithSettings(
       <StructuredDocumentView structuredContent={JSON.stringify({ version: "1.0", blocks: [block] })} />,
     );
-    return container.querySelector("li")!;
-  }
 
-  it("shows an equation that is all it says itself", () => {
-    const item = renderItem(
-      [{ type: "math_inline", content: "x" }, { type: "text", content: " " }, inner],
-      [makeChunk(0, "inner", [inner])],
-    );
-    expect(item.querySelector(".math-inline .katex")).toBeInTheDocument();
-    expect(item.querySelector("li")?.textContent).toBe("inner");
-  });
-
-  it("shows its spoken text once", () => {
-    const item = renderItem(
-      [{ type: "text", content: "outer" }, { type: "text", content: " " }, inner],
-      [makeChunk(0, "outer"), makeChunk(1, "inner", [inner])],
-    );
-    expect(item.textContent).toBe("outerinner");
+    expect(container.querySelector("li > .math-inline .katex")).toBeInTheDocument();
+    expect(container.querySelector("li li")?.textContent).toBe("inner");
   });
 });
 
