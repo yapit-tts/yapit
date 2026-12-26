@@ -161,6 +161,16 @@ async def test_a_batch_becomes_a_document_once_gemini_is_done(client, app, sessi
     assert (billed.amount, billed.details["page_idx"]) == (1000 + 6 * (200 + 50), 1)
 
 
+async def test_a_batch_of_an_image_is_refused(client, as_subscribed_user, gemini):
+    upload = await client.post("/v1/documents/prepare/upload", files={"file": ("cat.png", b"a picture", "image/png")})
+    assert upload.status_code == 200, upload.text
+
+    body = {"hash": upload.json()["hash"], "ai_transform": True, "batch_mode": True}
+    response = await client.post("/v1/documents/document", json=body)
+
+    assert (response.status_code, response.json()["detail"]) == (422, "Batch mode takes PDFs only")
+
+
 async def test_figures_found_on_a_page_are_asked_for_and_put_in_its_text(
     client, app, as_subscribed_user, gemini, poller
 ):

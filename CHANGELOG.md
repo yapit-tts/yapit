@@ -8,8 +8,8 @@
 * The home page, tips, about, plans, terms, privacy and fetcher pages can be read without JavaScript, each with its own title and description, so search engines and AI assistants see what they say.
 * ChatGPT, Claude and Perplexity get a shared document's text when someone hands them its `/listen/<id>` link. Shared documents stay out of search results.
 * `/llms.txt` says how to add documents from a script, links to markdown, and says where the current prices are, as the plans page does for a reader without JavaScript. A selfhost's pages no longer name yapit.md as their address.
-* Batch mode is no longer offered for images, where it always failed.
-* An equation that stands alone in a list item with a list under it now shows.
+* Batch mode is no longer offered for images, where it always failed, and the API refuses it with a message that says it takes PDFs only.
+* An equation that stands alone in a list item with a list under it now shows. Where the item has spoken text too, that holds for documents added from this release on.
 * A link to an empty file is refused with a message that says so.
 * Warnings and errors from the libraries the gateway uses are in `gateway.jsonl` again.
 
