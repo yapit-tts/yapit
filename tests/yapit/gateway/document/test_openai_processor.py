@@ -128,3 +128,17 @@ def test_two_models_do_not_share_what_they_extracted():
     assert qwen.output_token_multiplier == 4
     assert not qwen.supports_batch
     assert qwen.extraction_cache_key("h", 0) != other.extraction_cache_key("h", 0)
+
+
+async def test_an_api_out_of_credit_is_told_from_a_failing_one(api):
+    alarms = []
+
+    async def alarm() -> None:
+        alarms.append("out of credit")
+
+    api.extractor._on_out_of_credit = alarm
+    api.responses = [httpx.Response(402, json={"error": {"code": "insufficient_quota"}}), httpx.Response(400)]
+
+    assert (await extract_page(api)).error_status == 402
+    assert (await extract_page(api)).error_status == 400
+    assert alarms == ["out of credit"]
