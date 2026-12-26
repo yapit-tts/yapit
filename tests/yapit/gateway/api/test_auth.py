@@ -13,7 +13,6 @@ import pytest
 import pytest_asyncio
 from fastapi import WebSocketException
 from loguru import logger
-from sqlalchemy import event
 from sqlmodel import delete, select, update
 from starlette.websockets import WebSocket
 
@@ -22,6 +21,7 @@ from tests.yapit.gateway.api.conftest import (
     SAME_ORIGIN,
     SESSION_COOKIE,
     mailed_link,
+    recorded_statements,
     request_sign_in,
     settings_changed,
     sign_in,
@@ -30,7 +30,6 @@ from tests.yapit.gateway.api.conftest import (
 from yapit.gateway.auth import SELFHOST_USER, authenticate_ws, mailer, sign_anonymous_id
 from yapit.gateway.auth.mailer import Email, MailDeliveryError, SmtpMailer, create_mailer
 from yapit.gateway.auth.sessions import create_api_token
-from yapit.gateway.db import get_engine
 from yapit.gateway.domain_models import AuthSession, Document, EmailChallenge, UserAccount
 
 THIRTY_DAYS_S = 30 * 24 * 3600
@@ -719,34 +718,27 @@ async def test_smtp_mailer_reports_an_unreachable_server_as_a_delivery_error():
 
 @pytest.mark.asyncio
 async def test_auth_disabled_makes_every_request_the_selfhost_user_without_reading_auth_tables(app, real_auth):
-    statements: list[str] = []
-
-    def record(conn, cursor, statement, parameters, context, executemany):
-        statements.append(statement)
-
-    engine = get_engine().sync_engine
-    event.listen(engine, "before_cursor_execute", record)
-    try:
-        with settings_changed(app, auth_enabled=False, github_client_id="github-client"):
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app),
-                base_url=APP_URL,
-                headers={"Authorization": "Bearer yapit_nope"},
-                cookies={SESSION_COOKIE: "stale"},
-            ) as client:
-                session_state = await client.get("/v1/auth/session")
-                preferences = await client.patch("/v1/users/me/preferences", json={"pinned_voices": ["a"]})
-                sign_in_endpoints = [
-                    await client.get("/v1/auth/oauth/github/start"),
-                    await client.post("/v1/auth/email/start", json={"email": "a@example.com"}),
-                    await client.post("/v1/auth/email/change", json={"email": "a@example.com"}),
-                    await client.get("/v1/auth/tokens"),
-                    await client.post("/v1/auth/tokens", json={"label": "x"}),
-                    await client.delete("/v1/auth/identities/github"),
-                    await client.patch("/v1/users/me", json={"name": "x"}),
-                ]
-    finally:
-        event.remove(engine, "before_cursor_execute", record)
+    with (
+        recorded_statements() as statements,
+        settings_changed(app, auth_enabled=False, github_client_id="github-client"),
+    ):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url=APP_URL,
+            headers={"Authorization": "Bearer yapit_nope"},
+            cookies={SESSION_COOKIE: "stale"},
+        ) as client:
+            session_state = await client.get("/v1/auth/session")
+            preferences = await client.patch("/v1/users/me/preferences", json={"pinned_voices": ["a"]})
+            sign_in_endpoints = [
+                await client.get("/v1/auth/oauth/github/start"),
+                await client.post("/v1/auth/email/start", json={"email": "a@example.com"}),
+                await client.post("/v1/auth/email/change", json={"email": "a@example.com"}),
+                await client.get("/v1/auth/tokens"),
+                await client.post("/v1/auth/tokens", json={"label": "x"}),
+                await client.delete("/v1/auth/identities/github"),
+                await client.patch("/v1/users/me", json={"name": "x"}),
+            ]
 
     assert session_state.json() == {"auth_enabled": False, "providers": [], "passkeys": False, "user": None}
     assert preferences.status_code == 200

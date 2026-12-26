@@ -1480,6 +1480,7 @@ async def list_documents(
     """List user's documents, most recently accessed first."""
     result = await db.exec(
         select(Document)
+        .options(*WITHOUT_CONTENT)
         .where(Document.user_id == user.id)
         .order_by(func.coalesce(Document.last_played_at, Document.created).desc())
         .offset(offset)

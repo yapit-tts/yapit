@@ -12,6 +12,8 @@ from yapit.gateway.api.v1 import documents
 from yapit.gateway.auth import User, authenticate
 from yapit.gateway.domain_models import Document, Plan, PlanTier, SubscriptionStatus, UserSubscription
 
+from .conftest import recorded_statements
+
 NOW = dt.datetime.now(dt.UTC)
 
 
@@ -33,6 +35,28 @@ async def test_the_library_lists_the_last_played_document_first(client, as_test_
 
     assert await titles(client) == ["First", "Third", "Second"]
     assert await titles(client, offset=1, limit=1) == ["Third"]
+
+
+async def test_the_library_lists_documents_without_reading_their_text(client, as_test_user, session):
+    book = Document(
+        user_id=as_test_user.id,
+        title="War and Peace",
+        original_text="Well, Prince",
+        structured_content="{}",
+        is_public=True,
+        created=dt.datetime(2026, 12, 26, 9, 30, tzinfo=dt.UTC),
+    )
+    session.add(book)
+    await session.commit()
+
+    with recorded_statements() as statements:
+        listed = await client.get("/v1/documents")
+
+    assert listed.json() == [
+        {"id": str(book.id), "title": "War and Peace", "created": "2026-12-26T09:30:00+00:00", "is_public": True}
+    ]
+    assert statements, "the list should have come from the database"
+    assert not [s for s in statements if "original_text" in s or "structured_content" in s]
 
 
 async def test_renaming_a_document_leaves_it_shared_and_unsharing_leaves_its_title(client, as_test_user):
