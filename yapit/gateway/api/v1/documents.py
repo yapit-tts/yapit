@@ -1286,6 +1286,12 @@ async def create_document(
             detail="Batch mode is not supported by the configured AI processor",
         )
 
+    if req.batch_mode and cached_doc.metadata.content_type != "application/pdf":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Batch mode takes PDFs only",
+        )
+
     extraction_prompt = req.extraction_prompt or (prefs.extraction_prompt if prefs else None)
 
     if req.batch_mode:
