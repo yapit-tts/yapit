@@ -1,6 +1,6 @@
 """Drains tts:persist, batch-writes audio from Redis to SQLite.
 
-Same drain-on-wake pattern as the billing consumer: BRPOP blocks until one
+Same drain-on-wake pattern as the billing consumer: a blocking pop waits until one
 arrives, RPOP drains the rest, then one SQLite transaction for the whole batch.
 """
 
@@ -14,6 +14,7 @@ from yapit.contracts import TTS_AUDIO_CACHE, TTS_PERSIST, TTS_TIMESTAMPS_CACHE
 from yapit.gateway.backoff import Backoff
 from yapit.gateway.cache import Cache
 from yapit.gateway.metrics import log_error, log_event
+from yapit.queue import pop_entry
 
 MAX_BATCH = 200
 BLOCK_S = 5
@@ -63,11 +64,11 @@ async def run_cache_persister(redis: Redis, cache: Cache) -> None:
 
 
 async def _collect_batch(redis: Redis) -> list[str]:
-    result = await redis.brpop(TTS_PERSIST, timeout=BLOCK_S)
-    if result is None:
+    first = await pop_entry(redis, TTS_PERSIST, timeout=BLOCK_S)
+    if first is None:
         return []
 
-    hashes = [result[1].decode()]
+    hashes = [first.decode()]
     while len(hashes) < MAX_BATCH:
         raw = await redis.rpop(TTS_PERSIST)
         if raw is None:

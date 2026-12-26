@@ -8,12 +8,17 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+import redis
 
+from tests.deadline import NEVER_S
 from yapit.contracts import (
+    AUDIO_JOB_WAKE,
     TTS_AUDIO_CACHE,
     TTS_BILLING_STREAM,
     TTS_INFLIGHT,
     TTS_JOBS,
+    TTS_PERSIST,
+    TTS_RESULTS,
     TTS_SUBSCRIBERS,
     YOLO_DLQ,
     YOLO_JOBS,
@@ -28,9 +33,12 @@ from yapit.contracts import (
     get_queue_name,
 )
 from yapit.gateway import backoff, visibility_scanner
-from yapit.gateway.result_consumer import _process_result
+from yapit.gateway.api_tts_dispatcher import run_api_tts_dispatcher
+from yapit.gateway.audio_job import run_audio_job_feeder
+from yapit.gateway.cache_persister import run_cache_persister
+from yapit.gateway.result_consumer import _process_result, run_result_consumer
 from yapit.gateway.visibility_scanner import _scan_processing_sets, run_visibility_scanner
-from yapit.queue import QueueConfig, pull_job, push_job, track_processing
+from yapit.queue import QueueConfig, pop_entry, pull_job, push_job, track_processing
 from yapit.synth import SynthAdapter
 from yapit.workers.tts_loop import run_tts_worker
 
@@ -75,7 +83,7 @@ async def requeue_from_a_stuck_worker(redis, redis_url: str, job: SynthesisJob, 
     adapter = StuckAdapter()
     worker = asyncio.create_task(run_tts_worker(redis_url, "kokoro", adapter, "stuck-worker"))
     try:
-        await asyncio.wait_for(adapter.took_a_job.wait(), timeout=10)
+        await asyncio.wait_for(adapter.took_a_job.wait(), timeout=NEVER_S)
         await _scan_processing_sets(
             redis, "tts:processing:*", TTS_JOBS, visibility_timeout_s=0, max_retries=max_retries
         )
@@ -181,7 +189,7 @@ async def test_an_error_result_leaves_the_marker_of_another_job_for_its_variant(
     channel = get_pubsub_channel("listener", failed.document_id)
     pubsub = redis.pubsub()
     await pubsub.subscribe(channel)
-    await pubsub.get_message(timeout=1)
+    await pubsub.get_message(timeout=NEVER_S)
 
     await _process_result(redis, failed)
     assert await redis.get(TTS_INFLIGHT.format(hash="shared")) == str(current_job).encode()
@@ -190,7 +198,7 @@ async def test_an_error_result_leaves_the_marker_of_another_job_for_its_variant(
     # Read up to a marker published after both results, as a channel delivers in order
     await redis.publish(channel, json.dumps({"type": "heard_so_far"}))
     heard = []
-    while (message := await pubsub.get_message(ignore_subscribe_messages=True, timeout=5)) is not None:
+    while (message := await pubsub.get_message(ignore_subscribe_messages=True, timeout=NEVER_S)) is not None:
         data = json.loads(message["data"])
         if data["type"] == "heard_so_far":
             break
@@ -225,7 +233,7 @@ async def test_a_page_whose_worker_never_finishes_is_answered_with_an_error(app)
 
     await _scan_processing_sets(redis, "yolo:processing:*", YOLO_JOBS, visibility_timeout_s=0, max_retries=3)
 
-    answer = await redis.brpop(YOLO_RESULT.format(job_id=job_id), timeout=1)
+    answer = await redis.brpop(YOLO_RESULT.format(job_id=job_id), timeout=NEVER_S)
     assert answer is not None
     assert YoloResult.model_validate_json(answer[1]).error == "Job moved to DLQ after 3 retries"
     [dead] = await redis.lrange(YOLO_DLQ, 0, -1)
@@ -269,6 +277,65 @@ async def test_the_scanner_looks_at_every_worker_and_goes_on_after_an_error(app,
 
     assert waits[-1] == 15
     assert await redis.llen(YOLO_DLQ) == 250
+
+
+# A consumer that stops while it waits: in a deploy the workers and the next gateway go on beside it
+
+
+@pytest.fixture
+def push_unseen(_test_settings):
+    """Pushes to a key while the event loop stands still, so that what waits on the key has not heard of it yet."""
+    with redis.from_url(_test_settings.redis_url) as client:
+        yield lambda key, entry: client.zadd(key, {entry: 7}) if key == QUEUE else client.lpush(key, entry)
+
+
+@pytest.mark.parametrize("key", [QUEUE, TTS_RESULTS, TTS_PERSIST, AUDIO_JOB_WAKE])
+async def test_what_reaches_a_consumer_as_it_stops_is_left_for_the_next(app, _test_settings, push_unseen, key):
+    client = app.state.redis_client
+    consumer = {
+        QUEUE: lambda: run_api_tts_dispatcher(_test_settings.redis_url, "kokoro", StuckAdapter(), "gateway"),
+        TTS_RESULTS: lambda: run_result_consumer(client),
+        TTS_PERSIST: lambda: run_cache_persister(client, app.state.audio_cache),
+        AUDIO_JOB_WAKE: lambda: run_audio_job_feeder(client, app.state.audio_cache, _test_settings),
+    }[key]
+    stopping = asyncio.create_task(consumer())
+    async with asyncio.timeout(NEVER_S):
+        while not (await client.info("clients"))["blocked_clients"]:
+            pass
+
+    push_unseen(key, "arrived")
+    stopping.cancel()
+    await asyncio.gather(stopping, return_exceptions=True)
+
+    left = await (client.zrange(key, 0, -1, withscores=True) if key == QUEUE else client.lrange(key, 0, -1))
+    assert left == ([(b"arrived", 7)] if key == QUEUE else [b"arrived"])
+    assert await client.keys() == [key.encode()]
+    assert stopping.cancelled()
+
+
+async def test_a_wait_that_runs_out_as_it_is_stopped_puts_nothing_back():
+    """The Redis here is a stand-in, as a real one cannot be held to that moment."""
+    waiting, stopped, pushed = asyncio.Event(), asyncio.Event(), []
+
+    class Redis:
+        async def brpop(self, keys, timeout):
+            waiting.set()
+            await stopped.wait()
+
+        async def rpush(self, key, entry):
+            pushed.append(key)
+            stopped.set()
+
+        async def delete(self, key):
+            pushed.remove(key)
+
+    popping = asyncio.create_task(pop_entry(Redis(), "list", timeout=1))  # ty: ignore[invalid-argument-type]
+    await waiting.wait()
+    popping.cancel()
+    await asyncio.gather(popping, return_exceptions=True)
+
+    assert popping.cancelled()
+    assert pushed == []
 
 
 async def test_an_empty_queue_gives_no_job(app):

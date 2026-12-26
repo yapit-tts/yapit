@@ -5,12 +5,18 @@ YOLO workers pull and track them. Job types and processing logic live with the
 callers.
 """
 
+import asyncio
+import contextlib
 import json
 import time
+import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Any
 
 import redis.asyncio as redis
 from loguru import logger
+from redis.exceptions import RedisError
 
 
 @dataclass
@@ -75,7 +81,11 @@ async def pull_job(
         PulledJob with job_id, raw_job bytes, retry_count, and queued_at timestamp.
         None if no job available within timeout.
     """
-    result = await client.bzpopmin(config.queue_name, timeout=timeout)
+    result = await _pop_or_put_back(
+        client,
+        pop=lambda stop: client.bzpopmin([config.queue_name, stop], timeout=timeout),
+        push=lambda key, job_id, score=0.0: client.zadd(key, {job_id: score}),
+    )
     if result is None:
         return None
 
@@ -98,6 +108,43 @@ async def pull_job(
         queued_at=wrapper.get("queued_at", time.time()),
         score=score,
     )
+
+
+async def pop_entry(client: redis.Redis, key: str, timeout: int) -> bytes | None:
+    """Pop the entry that has been in a list the longest, waiting up to `timeout` seconds for one."""
+    result = await _pop_or_put_back(
+        client,
+        pop=lambda stop: client.brpop([key, stop], timeout=timeout),
+        push=client.rpush,
+    )
+    return None if result is None else result[1]
+
+
+async def _pop_or_put_back(
+    client: redis.Redis,
+    pop: Callable[[str], Awaitable[Any]],
+    push: Callable[..., Awaitable[Any]],
+) -> Any:
+    """Run a blocking pop that, when cancelled, leaves its key as if it had never waited.
+
+    Redis serves a blocked client until it notices that the connection is gone, so a pop abandoned
+    on this side alone can still take an entry, which then nobody has.
+
+    Args:
+        pop: Pops from the caller's key, or from the stop key it is given
+        push: Puts an entry, as the pop returned it, back under a key
+    """
+    stop = f"stop:{uuid.uuid4()}"
+    popping = asyncio.ensure_future(pop(stop))
+    try:
+        return await asyncio.shield(popping)
+    except asyncio.CancelledError:
+        with contextlib.suppress(RedisError):
+            await push(stop, "")
+            if popped := await popping:
+                await push(*popped)
+            await client.delete(stop)
+        raise
 
 
 async def track_processing(
