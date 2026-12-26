@@ -429,8 +429,8 @@ function ListBlockView({
                   <InlineContentRenderer nodes={chunk.ast} />
                 </span>
               ))}
-              {/* Fallback for no visible chunks (old docs) */}
-              {visibleChunks.length === 0 && !lostChunkIdxs.length && (
+              {/* None of it is spoken, as with an equation alone */}
+              {visibleChunks.length === 0 && (
                 <InlineContentRenderer nodes={item.ast.filter(n => n.type !== "list")} />
               )}
               {/* Nested list: highlight target for nested-list audio chunks.

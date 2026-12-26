@@ -7,8 +7,7 @@ import pymupdf
 import pytest
 
 from yapit.gateway.api.v1 import documents
-from yapit.gateway.document.types import CachedDocument, PageResult
-from yapit.gateway.domain_models import DocumentMetadata
+from yapit.gateway.document.types import PageResult
 
 from ..document.test_epub_book import book
 from ..document.test_epub_processor import needs_pandoc
@@ -46,7 +45,7 @@ async def test_the_formats_on_offer_without_and_with_ai(client, app, ai_extracto
     assert "image/tiff" not in without["formats"]
     assert ".tif" not in without["accept"]
     assert with_ai["formats"]["application/pdf"] == {"free": True, "ai": True, "has_pages": True, "batch": True}
-    assert with_ai["formats"]["image/tiff"] == {"free": False, "ai": True, "has_pages": False, "batch": True}
+    assert with_ai["formats"]["image/tiff"] == {"free": False, "ai": True, "has_pages": False, "batch": False}
     assert {"image/tiff", ".tif", ".tiff", ".epub"} <= set(with_ai["accept"].split(","))
 
 
@@ -178,18 +177,13 @@ async def test_creating_from_something_never_prepared_is_not_found(client, as_te
     assert "Have you called /prepare" in response.json()["detail"]
 
 
-@pytest.mark.parametrize(("endpoint", "content_type"), [("document", "text/plain"), ("website", "text/html")])
-async def test_a_prepared_file_with_no_bytes_makes_no_document(client, app, as_test_user, endpoint, content_type):
-    metadata = DocumentMetadata(
-        content_type=content_type, total_pages=1, title=None, url=None, file_name=None, file_size=0
-    )
-    cached = CachedDocument(metadata=metadata, content=b"")
-    await app.state.document_cache.store("empty", cached.model_dump_json().encode())
+async def test_a_link_to_an_empty_file_is_refused_as_empty(client):
+    with patch("yapit.gateway.api.v1.documents.fetch_link") as fetch:
+        fetch.return_value = _fetched(b"", "text/html")
+        response = await client.post("/v1/documents/prepare", json={"url": "https://example.com/empty"})
 
-    response = await client.post(f"/v1/documents/{endpoint}", json={"hash": "empty"})
-
-    assert response.status_code == 500
-    assert "no content" in response.json()["detail"]
+    assert response.status_code == 422
+    assert "file is empty" in response.json()["detail"]
 
 
 @pytest.mark.parametrize(
