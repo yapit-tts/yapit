@@ -23,6 +23,13 @@ BROWSER = {
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 }
 MARKDOWN_AGENT = {"User-Agent": "axios/1.8.4", "Accept": "text/markdown, text/html, */*"}
+CHATGPT_USER = {
+    "User-Agent": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot"
+}
+CLAUDE_USER = {"User-Agent": "Mozilla/5.0 (compatible; Claude-User/1.0; +Claude-User@anthropic.com)"}
+PERPLEXITY_USER = {
+    "User-Agent": "Mozilla/5.0 (compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)"
+}
 LINK_PREVIEW = {"User-Agent": "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)"}
 SEARCH_CRAWLER = {"User-Agent": "Mozilla/5.0 (compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot)"}
 TRAINING_CRAWLER = {"User-Agent": "Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)"}
@@ -134,6 +141,9 @@ def test_sitemap_lists_the_public_pages(hosted):
     ("reader", "endpoint"),
     [
         (MARKDOWN_AGENT, "md"),
+        (CHATGPT_USER, "md"),
+        (CLAUDE_USER, "md"),
+        (PERPLEXITY_USER, "md"),
         (LINK_PREVIEW, "og-preview"),
         (LINK_PREVIEW | {"Accept": "text/markdown"}, "md"),
     ],
@@ -168,6 +178,26 @@ def test_other_addresses_are_the_app_without_a_canonical(hosted, path):
     assert page.status_code == 200
     assert _canonicals(page.text) == []
     assert "Link" not in page.headers
+
+
+def test_home_page_as_markdown_is_llms_txt(hosted):
+    llms = hosted.get("/llms.txt").text
+    for answer in (hosted.get("/", headers=MARKDOWN_AGENT), hosted.get("/index.md")):
+        assert answer.text == llms
+        assert answer.headers["Content-Type"] == "text/markdown; charset=utf-8"
+    assert '</index.md>; rel="alternate"; type="text/markdown"' in hosted.get("/").headers.get_list("Link")
+
+
+def test_llms_txt_follows_the_format(hosted):
+    """https://llmstxt.org, v2.1: an H1, a blockquote, blocks without H1 or H2, then H2 sections that list links."""
+    top, *sections = re.split(r"^## ", hosted.get("/llms.txt").text, flags=re.MULTILINE)
+    assert re.match(r"# \S.*\n\n> \S.*\n", top)
+    assert len(re.findall(r"^# ", top, flags=re.MULTILINE)) == 1
+    assert sections
+    for section in sections:
+        items = re.findall(r"^- .*", section, flags=re.MULTILINE)
+        assert items
+        assert all(re.fullmatch(r"- \[[^\]]+\]\(https://[^)\s]+\)(: .+)?", item) for item in items)
 
 
 @pytest.mark.parametrize("path", ["/", f"/listen/{SHARED}", "/robots.txt", "/llms.txt"])
