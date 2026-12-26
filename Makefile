@@ -98,6 +98,9 @@ test-unit:
 # Each of the JOBS processes starts its own Postgres and Redis containers.
 JOBS ?= 5
 coverage:
+	@$(if $(TESTS),,command -v pandoc >/dev/null || { \
+		echo "Error: pandoc is not on PATH. The EPUB tests skip without it, so coverage cannot reach 100%."; \
+		echo "yapit/gateway/Dockerfile has the version the gateway runs."; exit 1; })
 	uv run pytest $(or $(TESTS),tests) --ignore=tests/integration --ignore=tests/serving -q -m "not gemini and not live" \
 		-n $(JOBS) --dist worksteal --cov --cov-report=term $(if $(TESTS),--cov-fail-under=0)
 

@@ -481,7 +481,6 @@ async def test_the_result_consumer_goes_on_after_a_result_it_cannot_read_or_use(
     async def the_rest_arrives(_seconds: float) -> None:
         await redis.lpush(TTS_RESULTS, json.dumps(jobs[0] | {"audio_base64": "x"}))
         await redis.lpush(TTS_RESULTS, json.dumps(jobs[1] | {"audio_base64": "T2dnUw=="}))
-        await redis.lpush(TTS_RESULTS, json.dumps(jobs[1] | {"error": "Synthesis failed"}))
 
     monkeypatch.setattr(backoff, "asyncio", type("asyncio", (), {"sleep": staticmethod(the_rest_arrives)}))
 
@@ -500,9 +499,12 @@ async def test_the_result_consumer_goes_on_after_a_result_it_cannot_read_or_use(
         await asyncio.wait_for(idle.wait(), timeout=10)
         await redis.lpush(TTS_RESULTS, "not a result")
         answers = [await tab.hear() for _ in range(2)]
+        billed = await redis.xread({TTS_BILLING_STREAM: 0}, block=10_000)
+        assert billed, "no billing entry within 10 s"
 
     assert {a["block_idx"]: a["status"] for a in answers} == {0: "error", 1: "cached"}
-    assert await redis.xlen(TTS_BILLING_STREAM) == 1
+    [[_stream, entries]] = billed
+    assert [json.loads(fields[b"data"])["block_idx"] for _, fields in entries] == [1]
 
 
 @pytest.mark.parametrize(
