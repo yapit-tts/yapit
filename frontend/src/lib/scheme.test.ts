@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { contrast, readColour, type Colour } from "./colour";
-import { COLOUR_NAMES, checkScheme, readScheme, writeScheme } from "./scheme";
+import { COLOUR_NAMES, checkScheme, readScheme, writeScheme, type SchemeReading } from "./scheme";
 import { EXAMPLE_SCHEME, SCHEME_PROMPT } from "./schemePrompt";
 
 const ANSWER = `mode: light
@@ -52,6 +52,14 @@ describe("a scheme is read wherever its pairs stand", () => {
   ];
   it.each(shapes)("%s", (_, text) => {
     expect(readScheme(text)).toEqual({ scheme: { mode: "light", colours: COLOURS }, refused: [], faint: [] });
+  });
+});
+
+describe("the box and the server read a text alike", () => {
+  const cases = JSON.parse(readFileSync("../tests/fixtures/scheme_readings.json", "utf8")) as
+    { name: string; text: string; reading: SchemeReading }[];
+  it.each(cases.map(({ name, text, reading }) => [name, text, reading] as const))("%s", (_, text, reading) => {
+    expect(readScheme(text)).toEqual(reading);
   });
 });
 
