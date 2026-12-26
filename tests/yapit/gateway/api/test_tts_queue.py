@@ -33,7 +33,6 @@ from yapit.contracts import (
     get_queue_name,
 )
 from yapit.gateway import backoff, visibility_scanner
-from yapit.gateway.api_tts_dispatcher import run_api_tts_dispatcher
 from yapit.gateway.audio_job import run_audio_job_feeder
 from yapit.gateway.cache_persister import run_cache_persister
 from yapit.gateway.result_consumer import _process_result, run_result_consumer
@@ -203,6 +202,8 @@ async def test_an_error_result_leaves_the_marker_of_another_job_for_its_variant(
         if data["type"] == "heard_so_far":
             break
         heard.append(data["status"])
+    else:
+        pytest.fail("the marker never came")
     await pubsub.aclose()
     assert heard == ["cached"]
 
@@ -286,56 +287,106 @@ async def test_the_scanner_looks_at_every_worker_and_goes_on_after_an_error(app,
 def push_unseen(_test_settings):
     """Pushes to a key while the event loop stands still, so that what waits on the key has not heard of it yet."""
     with redis.from_url(_test_settings.redis_url) as client:
-        yield lambda key, entry: client.zadd(key, {entry: 7}) if key == QUEUE else client.lpush(key, entry)
+        yield lambda key, *entries: client.lpush(key, *entries)
 
 
-@pytest.mark.parametrize("key", [QUEUE, TTS_RESULTS, TTS_PERSIST, AUDIO_JOB_WAKE])
+class StandingStill:
+    """The real Redis, with `calls` made in place of the commands they are named after."""
+
+    def __init__(self, client, **calls):
+        self.client = client
+        self.calls = calls
+
+    def __getattr__(self, name):
+        return self.calls.get(name) or getattr(self.client, name)
+
+
+async def blocked(client) -> None:
+    async with asyncio.timeout(NEVER_S):
+        while not (await client.info("clients"))["blocked_clients"]:
+            pass
+
+
+async def stop(consumer: asyncio.Task) -> None:
+    consumer.cancel()
+    async with asyncio.timeout(NEVER_S):
+        await asyncio.gather(consumer, return_exceptions=True)
+    assert consumer.cancelled()
+
+
+@pytest.mark.parametrize("key", [TTS_RESULTS, TTS_PERSIST, AUDIO_JOB_WAKE])
 async def test_what_reaches_a_consumer_as_it_stops_is_left_for_the_next(app, _test_settings, push_unseen, key):
     client = app.state.redis_client
     consumer = {
-        QUEUE: lambda: run_api_tts_dispatcher(_test_settings.redis_url, "kokoro", StuckAdapter(), "gateway"),
         TTS_RESULTS: lambda: run_result_consumer(client),
         TTS_PERSIST: lambda: run_cache_persister(client, app.state.audio_cache),
         AUDIO_JOB_WAKE: lambda: run_audio_job_feeder(client, app.state.audio_cache, _test_settings),
     }[key]
     stopping = asyncio.create_task(consumer())
-    async with asyncio.timeout(NEVER_S):
-        while not (await client.info("clients"))["blocked_clients"]:
+    await blocked(client)
+
+    push_unseen(key, "first", "second")
+    await stop(stopping)
+
+    assert await client.keys() == [key.encode()]
+    assert [await client.rpop(key), await client.rpop(key)] == [b"first", b"second"]
+
+
+@pytest.mark.parametrize("command", ["bzpopmin", "hget", "hdel"])
+async def test_a_job_pulled_as_its_puller_stops_is_left_for_the_next(app, command):
+    client = app.state.redis_client
+    answered = asyncio.Event()
+
+    async def answered_as_it_stops(*args, **options):
+        answer = await getattr(client, command)(*args, **options)
+        answered.set()
+        await asyncio.sleep(0)
+        return answer
+
+    job = synthesis_job()
+    await push_job(client, CONFIG, str(job.job_id), job.model_dump_json().encode(), score=7)
+    pulling = asyncio.create_task(pull_job(StandingStill(client, **{command: answered_as_it_stops}), CONFIG))
+    await asyncio.wait_for(answered.wait(), timeout=NEVER_S)
+    await stop(pulling)
+
+    pulled = await pull_job(client, CONFIG)
+    assert pulled is not None
+    assert (pulled.job_id, pulled.raw_job.decode(), pulled.score) == (str(job.job_id), job.model_dump_json(), 7)
+    assert await client.keys() == []
+
+
+async def test_a_result_taken_before_the_consumer_stops_still_reaches_its_listener(app):
+    client = app.state.redis_client
+    storing = asyncio.Event()
+
+    async def stored_slowly(*args, **options):
+        storing.set()
+        for _ in range(50):  # many times the round trips that ending the consumer's wait takes
+            await client.ping()
+        return await client.set(*args, **options)
+
+    await client.lpush(TTS_RESULTS, worker_result(uuid.uuid4(), "taken").model_dump_json())
+    consumer = asyncio.create_task(run_result_consumer(StandingStill(client, set=stored_slowly)))
+    await asyncio.wait_for(storing.wait(), timeout=NEVER_S)
+    await stop(consumer)
+
+    assert await client.lrange(TTS_PERSIST, 0, -1) == [b"taken"]
+
+
+async def test_a_wait_that_runs_out_as_it_is_stopped_puts_nothing_back(app):
+    client = app.state.redis_client
+    waiting = asyncio.Event()
+
+    async def runs_out_once_stopped(*_args, **_options):
+        waiting.set()
+        while not await client.keys():
             pass
 
-    push_unseen(key, "arrived")
-    stopping.cancel()
-    await asyncio.gather(stopping, return_exceptions=True)
-
-    left = await (client.zrange(key, 0, -1, withscores=True) if key == QUEUE else client.lrange(key, 0, -1))
-    assert left == ([(b"arrived", 7)] if key == QUEUE else [b"arrived"])
-    assert await client.keys() == [key.encode()]
-    assert stopping.cancelled()
-
-
-async def test_a_wait_that_runs_out_as_it_is_stopped_puts_nothing_back():
-    """The Redis here is a stand-in, as a real one cannot be held to that moment."""
-    waiting, stopped, pushed = asyncio.Event(), asyncio.Event(), []
-
-    class Redis:
-        async def brpop(self, keys, timeout):
-            waiting.set()
-            await stopped.wait()
-
-        async def rpush(self, key, entry):
-            pushed.append(key)
-            stopped.set()
-
-        async def delete(self, key):
-            pushed.remove(key)
-
-    popping = asyncio.create_task(pop_entry(Redis(), "list", timeout=1))  # ty: ignore[invalid-argument-type]
+    popping = asyncio.create_task(pop_entry(StandingStill(client, brpop=runs_out_once_stopped), "list", timeout=1))
     await waiting.wait()
-    popping.cancel()
-    await asyncio.gather(popping, return_exceptions=True)
+    await stop(popping)
 
-    assert popping.cancelled()
-    assert pushed == []
+    assert await client.keys() == []
 
 
 async def test_an_empty_queue_gives_no_job(app):

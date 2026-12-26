@@ -80,6 +80,7 @@ async def run_result_consumer(redis: Redis) -> None:
 
         except asyncio.CancelledError:
             logger.info("Result consumer shutting down")
+            await asyncio.gather(*_background_tasks, return_exceptions=True)
             raise
         except Exception as e:
             logger.exception(f"Error in result consumer: {e}")
