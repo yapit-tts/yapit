@@ -43,6 +43,7 @@ PANDOC_TIMEOUT_SECONDS = 60
 
 MAX_UNCOMPRESSED_SIZE = 200 * 1024 * 1024
 MAX_ZIP_ENTRIES = 500
+ZIP_READ_SIZE = 64 * 1024
 
 # An <img> declared no larger than this in both dimensions sits in a line of text (an icon, a glyph).
 MAX_TEXT_SIZED_IMAGE_PX = 32
@@ -501,8 +502,26 @@ async def _store_images_and_rewrite(
     return markdown, list(urls.values())
 
 
+def _holds_more_than_declared(epub: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
+    """Whether an entry unpacks to more than its declared size, by more than ZIP_READ_SIZE when its checksum is wrong."""
+    declared = info.file_size
+    held = 0
+    # zipfile hides what lies past file_size, yet read() without a size unpacks all of it into memory.
+    info.file_size = MAX_UNCOMPRESSED_SIZE + ZIP_READ_SIZE
+    try:
+        with epub.open(info) as entry:
+            while held <= declared and (chunk := entry.read(ZIP_READ_SIZE)):
+                held += len(chunk)
+    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError):
+        pass  # a damaged or encrypted entry: whoever needs it meets the same error
+    return held > declared
+
+
 def _validate_epub_zip(content: bytes) -> None:
-    """Pre-scan ZIP central directory to reject decompression bombs."""
+    """Reject decompression bombs, by the sizes the ZIP declares and by what its entries hold.
+
+    After it, reading an entry unpacks no more than the entry declares, plus at most ZIP_READ_SIZE.
+    """
     with zipfile.ZipFile(BytesIO(content)) as zf:
         infos = zf.infolist()
         if len(infos) > MAX_ZIP_ENTRIES:
@@ -512,6 +531,12 @@ def _validate_epub_zip(content: bytes) -> None:
             size_mb = total_uncompressed / (1024 * 1024)
             limit_mb = MAX_UNCOMPRESSED_SIZE / (1024 * 1024)
             raise ValueError(f"EPUB is too large when uncompressed ({size_mb:.0f}MB). Maximum is {limit_mb:.0f}MB.")
+        for info in infos:
+            # The two methods the EPUB standard allows; zipfile unpacks the others without bound.
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise ValueError(f"EPUB file {info.filename!r} is compressed in a way EPUB does not allow.")
+            if _holds_more_than_declared(zf, info):
+                raise ValueError(f"EPUB file {info.filename!r} holds more data than it declares.")
 
 
 async def extract(

@@ -4,7 +4,9 @@ import base64
 import io
 import shutil
 import threading
+import tracemalloc
 import zipfile
+import zlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -383,3 +385,35 @@ class TestExtract:
             zf.writestr("a.txt", "text")
         with pytest.raises(RuntimeError, match="EPUB extraction failed"):
             _ = [r async for r in extract(buf.getvalue())]
+
+
+def lying_epub(liar: str, compression: int) -> bytes:
+    """A readable book, but 64 MB more is packed into the entry `liar` than its size and checksum declare."""
+    book = make_epub('<p><img src="a.png" alt="Alt"/></p>', files={"OEBPS/a.png": b"the image"})
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(book)) as honest, zipfile.ZipFile(buf, "w", compression) as zf:
+        for name in honest.namelist():
+            data = honest.read(name)
+            zf.writestr(name, data + b" " * (64 * 2**20 if name == liar else 0))
+            zf.getinfo(name).file_size, zf.getinfo(name).CRC = len(data), zlib.crc32(data)
+    return buf.getvalue()
+
+
+@pytest.fixture
+def traced_memory():
+    tracemalloc.start()
+    yield
+    tracemalloc.stop()
+
+
+class TestSizeLimits:
+    @pytest.mark.parametrize("compression", [zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2])
+    @pytest.mark.parametrize("liar", ["META-INF/container.xml", "OEBPS/content.opf", "OEBPS/ch.xhtml", "OEBPS/a.png"])
+    @pytest.mark.asyncio
+    async def test_entry_holding_more_than_it_declares_is_refused_unread(self, liar, compression, traced_memory):
+        content = lying_epub(liar, compression)
+        tracemalloc.reset_peak()
+        with pytest.raises(ValueError, match="EPUB"):
+            _ = [r async for r in extract(content)]
+        _now, peak = tracemalloc.get_traced_memory()
+        assert peak < 8 * 2**20
