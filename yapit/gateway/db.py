@@ -15,6 +15,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from yapit.gateway.config import Settings
 from yapit.gateway.exceptions import ResourceNotFoundError
+from yapit.gateway.logging_config import intercept_standard_logging
 from yapit.gateway.seed import seed_database
 
 ALEMBIC_INI = Path(__file__).parent / "alembic.ini"
@@ -79,6 +80,8 @@ async def prepare_database(settings: Settings) -> None:
             await asyncio.to_thread(command.stamp, alembic_cfg, _SELFHOST_BASELINE_PARENT)
 
         await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
+        # alembic.ini's logging config, which env.py applies, replaced the root logger's handlers
+        intercept_standard_logging()
     if settings.db_seed:
         await _seed_db(settings)
 

@@ -188,9 +188,10 @@ MIME_EXTENSIONS: dict[str, list[str]] = {
 
 @public_router.get("/supported-formats")
 async def get_supported_formats(ai_config: AiExtractorConfigDep) -> SupportedFormatsResponse:
-    batch = ai_config.supports_batch if ai_config else False
     formats: dict[str, FormatInfo] = {
-        "application/pdf": FormatInfo(free=True, ai=bool(ai_config), has_pages=True, batch=batch),
+        "application/pdf": FormatInfo(
+            free=True, ai=bool(ai_config), has_pages=True, batch=bool(ai_config and ai_config.supports_batch)
+        ),
         "application/epub+zip": FormatInfo(free=True, ai=False, has_pages=False, batch=False),
         "text/html": FormatInfo(free=True, ai=False, has_pages=False, batch=False),
         "text/plain": FormatInfo(free=True, ai=False, has_pages=False, batch=False),
@@ -200,7 +201,7 @@ async def get_supported_formats(ai_config: AiExtractorConfigDep) -> SupportedFor
     if ai_config:
         for mime_type in ai_config.supported_mime_types:
             if mime_type not in formats:
-                formats[mime_type] = FormatInfo(free=False, ai=True, has_pages=False, batch=batch)
+                formats[mime_type] = FormatInfo(free=False, ai=True, has_pages=False, batch=False)
 
     all_mimes = sorted(formats)
     all_exts = sorted({ext for m in formats for ext in MIME_EXTENSIONS.get(m, [])})
@@ -529,6 +530,8 @@ async def prepare_document(
 
     fetched = await fetch_link(url, settings.document_max_download_size)
     content, content_type = fetched.content, fetched.content_type
+    if not content:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="The linked file is empty")
 
     page_count, title = await asyncio.to_thread(_extract_document_info, content, content_type)
     if arxiv_id:
@@ -700,11 +703,7 @@ async def create_website_document(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="This endpoint is for websites only. Use /document for files.",
         )
-    if not cached_doc.content:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Cached document has no content. This should not happen.",
-        )
+    assert cached_doc.content, "both prepare endpoints refuse an empty file"
 
     t0 = time.monotonic()
     if site := cached_doc.site_response:
@@ -1265,11 +1264,7 @@ async def create_document(
             detail="This endpoint is for documents only. Use /website for websites.",
         )
     _validate_page_numbers(req.pages, cached_doc.metadata.total_pages)
-    if not cached_doc.content:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Cached document has no content",
-        )
+    assert cached_doc.content, "both prepare endpoints refuse an empty file"
 
     content_hash = hashlib.sha256(cached_doc.content).hexdigest()
 

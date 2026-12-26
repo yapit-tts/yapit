@@ -12,7 +12,7 @@ Set in `yapit/gateway/logging_config.py`:
 
 ## Features
 
-**Standard logging interception**: All Python standard library logging (uvicorn, sqlalchemy, httpx, etc.) is routed to loguru. This means library warnings/errors appear in our logs.
+**Standard logging interception**: Warnings and errors of libraries that use Python's standard logging (uvicorn, stripe, httpx, sqlalchemy, etc.) are routed to loguru, so they appear in both outputs; what they log below WARNING does not. uvicorn also prints its own messages, access log included, so its warnings appear twice in the Docker logs. An unhandled exception appears twice in `gateway.jsonl`: as `Unhandled exception: …`, and as uvicorn's `Exception in ASGI application`, without request context. What alembic and other libraries log while migrations run goes to stderr alone.
 
 **Request ID**: Every HTTP request gets a unique `request_id` (8-char hex) attached via middleware (`RequestContextMiddleware`). Uses `logger.contextualize()` so all logs within that request automatically include the ID in `.record.extra.request_id`.
 

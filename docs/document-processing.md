@@ -45,7 +45,7 @@ Document creation returns **202 Accepted**. Extraction runs in a background task
 
 `yapit/gateway/document/batch.py` + `yapit/gateway/document/batch_poller.py`
 
-For large documents (auto-toggled at >100 pages), extraction uses the Gemini Batch API: JSONL upload → background poller → document creation on completion. Frontend shows `/batch/:contentHash` status page. A batch is stored by reader and file, so readers submitting the same file each have their own batch, status and bill. Batch is a per-processor capability (`ProcessorConfig.supports_batch`) — currently only Gemini supports it. The batch toggle is hidden in the frontend when the configured extractor doesn't support batch (`FormatInfo.batch`).
+For large documents (auto-toggled at >100 pages), extraction uses the Gemini Batch API: JSONL upload → background poller → document creation on completion. Frontend shows `/batch/:contentHash` status page. A batch is stored by reader and file, so readers submitting the same file each have their own batch, status and bill. Batch is a per-processor capability (`ProcessorConfig.supports_batch`) — currently only Gemini supports it. It takes PDFs alone: `FormatInfo.batch` is false for every other format, and for PDFs too when the configured extractor doesn't support batch, and the frontend then hides the batch toggle.
 
 ### arXiv URLs
 
