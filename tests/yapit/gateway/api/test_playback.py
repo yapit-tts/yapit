@@ -500,6 +500,7 @@ async def test_the_result_consumer_goes_on_after_a_result_it_cannot_read_or_use(
         await asyncio.wait_for(idle.wait(), timeout=10)
         await redis.lpush(TTS_RESULTS, "not a result")
         answers = [await tab.hear() for _ in range(2)]
+        assert await redis.xread({TTS_BILLING_STREAM: 0}, block=10_000), "no billing entry within 10 s"
 
     assert {a["block_idx"]: a["status"] for a in answers} == {0: "error", 1: "cached"}
     assert await redis.xlen(TTS_BILLING_STREAM) == 1
