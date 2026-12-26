@@ -59,10 +59,6 @@ class Cache(abc.ABC):
         """Return {key: data} for all keys that exist in cache."""
 
     @abc.abstractmethod
-    async def retrieve_ref(self, key: str) -> str | None:
-        """Return the cache_ref for `key`, or None if missing."""
-
-    @abc.abstractmethod
     async def retrieve_data(self, key: str, *, max_age_s: float | None = None) -> bytes | None:
         """Return raw bytes for `key`, or None if missing or stored more than `max_age_s` ago."""
 
@@ -234,9 +230,6 @@ class SqliteCache(Cache):
             self._lru_pending.update(result.keys())
             self._ensure_lru_task()
         return result
-
-    async def retrieve_ref(self, key: str) -> str | None:
-        return key if await self.exists(key) else None
 
     async def retrieve_data(self, key: str, *, max_age_s: float | None = None) -> bytes | None:
         stored_after = time.time() - max_age_s if max_age_s is not None else float("-inf")
