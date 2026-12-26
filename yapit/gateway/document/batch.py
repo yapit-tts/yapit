@@ -52,6 +52,7 @@ class BatchJobInfo(BaseModel):
     pages_submitted: list[int] | None = None  # pages sent to Gemini (None = all, for in-flight jobs pre-deploy)
     figure_urls_by_page: dict[int, list[str]]
     is_public: bool
+    prompt_hash: str | None = None  # the reader's own extraction prompt, None for the server's
     poll_count: int = 0
     document_id: str | None = None
     error: str | None = None
@@ -144,6 +145,7 @@ async def submit_batch_job(
     pages_requested: list[int],
     pages_submitted: list[int],
     figure_urls_by_page: dict[int, list[str]],
+    prompt_hash: str | None,
 ) -> BatchJobInfo:
     with tempfile.NamedTemporaryFile(mode="w", suffix=".jsonl", delete=False) as f:
         jsonl_path = Path(f.name)
@@ -188,6 +190,7 @@ async def submit_batch_job(
         pages_requested=pages_requested,
         pages_submitted=pages_submitted,
         figure_urls_by_page=figure_urls_by_page,
+        prompt_hash=prompt_hash,
     )
 
     await save_batch_job(redis, job_info)

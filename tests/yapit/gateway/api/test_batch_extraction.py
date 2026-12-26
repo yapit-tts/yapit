@@ -327,6 +327,27 @@ async def test_a_document_submitted_again_in_vain_is_asked_about_no_more(client,
     assert (await status(client, submitted))["status"] == "FAILED"
 
 
+async def test_pages_read_under_the_readers_own_prompt_are_kept_apart_from_the_servers(
+    client, app, reader, gemini, poller
+):
+    prepared = await _upload(client, 2)
+    own = {"extraction_prompt": "Only the headings."}
+    submitted = await submit(client, app, prepared, pages=[0], **own)
+    gemini.finish(page(0, "Heading."))
+    await poller.poll()
+
+    gemini.state = "JOB_STATE_PENDING"
+    submitted = await submit(client, app, prepared, **own)
+    assert [line["key"] for line in gemini.uploaded] == ["page_1"]
+    gemini.finish(page(1, "Another heading."))
+    await poller.poll()
+    assert await text(client, (await status(client, submitted))["document_id"]) == "Heading.\n\nAnother heading."
+
+    gemini.state = "JOB_STATE_PENDING"
+    await submit(client, app, prepared)
+    assert [line["key"] for line in gemini.uploaded] == ["page_0", "page_1"]
+
+
 async def test_the_poller_asks_every_fifteen_seconds_and_through_an_outage(app, gemini, poller, monkeypatch):
     polls: list[str] = []
     waits: list[float] = []

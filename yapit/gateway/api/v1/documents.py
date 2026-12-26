@@ -974,6 +974,7 @@ async def _prepare_and_submit_batch(
             pages_requested=pages_requested,
             pages_submitted=pages_submitted,
             figure_urls_by_page=figure_urls_by_page,
+            prompt_hash=_hash_prompt(extraction_prompt) if extraction_prompt else None,
         )
     except Exception as e:
         logger.exception(f"Batch preparation failed for {content_hash}")

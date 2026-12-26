@@ -102,7 +102,7 @@ async def process_batch_completion(
                     }
                 )
 
-            cache_key = config.extraction_cache_key(job.content_hash, page_idx)
+            cache_key = config.extraction_cache_key(job.content_hash, page_idx, job.prompt_hash)
             await extraction_cache.store(cache_key, pages[page_idx].model_dump_json().encode())
 
         if billing_records:
@@ -280,7 +280,8 @@ class BatchPoller:
             cached_page_indices = set(job.pages_requested) - pages_submitted
             if cached_page_indices:
                 cache_key_map = {
-                    self._config.extraction_cache_key(job.content_hash, idx): idx for idx in cached_page_indices
+                    self._config.extraction_cache_key(job.content_hash, idx, job.prompt_hash): idx
+                    for idx in cached_page_indices
                 }
                 cached_data = await self._extraction_cache.batch_retrieve(list(cache_key_map.keys()))
                 for key, data in cached_data.items():
