@@ -182,12 +182,10 @@ interface UsageBreakdownProps {
     purchased_tokens: number;
     purchased_voice_chars: number;
   };
-  /** When the quota starts again, where the subscription's own renewal does not say it. */
-  freshQuotaOn?: Date;
   formatNumber: (n: number | null, isLimit?: boolean) => string;
 }
 
-export function UsageBreakdown({ usage, limits, extraBalances, freshQuotaOn, formatNumber }: UsageBreakdownProps) {
+export function UsageBreakdown({ usage, limits, extraBalances, formatNumber }: UsageBreakdownProps) {
   const { api } = useApi();
   const [breakdown, setBreakdown] = useState<BreakdownData | null>(null);
   const [loading, setLoading] = useState(false);
@@ -275,9 +273,6 @@ export function UsageBreakdown({ usage, limits, extraBalances, freshQuotaOn, for
           onOpenChange={setOcrOpen}
           formatNumber={formatNumber}
         />
-      )}
-      {freshQuotaOn && (
-        <p className="text-sm text-muted-foreground">Fresh quota on {freshQuotaOn.toLocaleDateString()}</p>
       )}
     </div>
   );

@@ -14,22 +14,21 @@ describe("the subscriber's plan", () => {
   it.each([
     ["Renews", null],
     ["Access until", YEAR_ENDS],
-  ])("shows until when a yearly plan runs (%s) and when the month's quota starts again", async (runs, cancelAt) => {
+  ])("shows until when a yearly plan runs (%s) and when its usage resets", async (runs, cancelAt) => {
     renderPage({ monthEnds: MONTH_ENDS, periodEnds: YEAR_ENDS, cancelAt });
 
-    expect(await screen.findByText(`${runs} ${day(YEAR_ENDS)}`)).toBeInTheDocument();
-    expect(screen.getByText(`Fresh quota on ${day(MONTH_ENDS)}`)).toBeInTheDocument();
+    expect(await screen.findByText(`${runs} ${day(YEAR_ENDS)} · Usage resets ${day(MONTH_ENDS)}`)).toBeInTheDocument();
     expect(screen.getByText("2M / 5M")).toBeInTheDocument();
   });
 
   it.each([
     ["the renewal brings it", { monthEnds: MONTH_ENDS, periodEnds: MONTH_ENDS }],
     ["access ends before", { monthEnds: MONTH_ENDS, periodEnds: YEAR_ENDS, cancelAt: "2027-02-10T12:00:00+00:00" }],
-  ])("names no fresh quota when %s", async (_, dates) => {
+  ])("names no reset of its own when %s", async (_, dates) => {
     renderPage(dates);
 
     await screen.findByText("2M / 5M");
-    expect(screen.queryByText(/Fresh quota/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Usage resets/)).not.toBeInTheDocument();
   });
 });
 
