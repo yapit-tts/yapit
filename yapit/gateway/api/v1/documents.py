@@ -670,6 +670,7 @@ async def create_text_document(
         title=req.title,
         original_text=processed.extracted_text,
         structured_content=processed.structured_content,
+        audio_characters=processed.audio_characters,
         metadata=DocumentMetadata(
             content_type="text/plain",
             total_pages=1,
@@ -748,6 +749,7 @@ async def create_website_document(
         or (Path(cached_doc.metadata.file_name).stem if cached_doc.metadata.file_name else None),
         original_text=processed.extracted_text,
         structured_content=processed.structured_content,
+        audio_characters=processed.audio_characters,
         metadata=cached_doc.metadata,
         extraction_method="defuddle",
         is_public=prefs.default_documents_public if prefs else False,
@@ -1177,6 +1179,7 @@ async def _run_extraction(
                     title=title,
                     original_text=processed.extracted_text,
                     structured_content=processed.structured_content,
+                    audio_characters=processed.audio_characters,
                     metadata=metadata,
                     extraction_method=extraction_result.extraction_method,
                     is_public=is_public,

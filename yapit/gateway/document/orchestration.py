@@ -222,6 +222,7 @@ def process_pages_to_document(
     return ProcessedDocument(
         extracted_text=extracted_text,
         structured_content=structured_doc.model_dump_json(),
+        audio_characters=sum(map(len, text_blocks)),
     )
 
 

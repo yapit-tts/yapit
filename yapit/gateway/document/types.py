@@ -146,6 +146,7 @@ class ProcessedDocument:
 
     extracted_text: str
     structured_content: str
+    audio_characters: int
 
 
 @dataclass

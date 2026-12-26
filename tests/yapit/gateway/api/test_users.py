@@ -80,6 +80,13 @@ async def test_get_stats_with_documents(client, as_test_user, session, test_user
     assert data["document_count"] == 1
 
 
+async def test_stats_count_the_characters_of_a_document_that_are_spoken(client, as_test_user):
+    await client.post("/v1/documents/text", json={"content": "# Title\n\nSome **bold** words.\n\n- An item"})
+
+    stats = (await client.get("/v1/users/me/stats")).json()
+    assert stats["total_characters"] == len("Title") + len("Some bold words.") + len("An item")
+
+
 async def test_each_preference_is_updated_on_its_own(client, as_test_user):
     prompt = {"extraction_prompt": "Leave out the references."}
     for change in ({"auto_import_shared_documents": True}, {"default_documents_public": True}, prompt):
