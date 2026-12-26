@@ -12,12 +12,14 @@ import hashlib
 import html
 import json
 import mimetypes
+import os
 import posixpath
 import re
 import subprocess
 import zipfile
 import zlib
 from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
 from copy import copy
 from dataclasses import dataclass
 from io import BytesIO
@@ -47,11 +49,15 @@ config = ProcessorConfig(
 # Shorter than any proxy in front of the gateway waits: the uploader's request is held meanwhile.
 UPLOAD_SECONDS = 30
 CONVERT_SECONDS = 120
-IMAGE_STORE_SECONDS = 120
+# A second for each image of a book with MAX_ZIP_ENTRIES of them.
+IMAGE_STORE_SECONDS = 600
 # From markdown to the stored document.
 STRUCTURE_SECONDS = 60
 # For each process: a book's own, and the pandoc it runs.
 MEMORY_LIMIT = 2 * 1024**3
+
+# Threads that wait for a book's process. In cpu_executor, books at their time limit would hold up every other document.
+executor = ThreadPoolExecutor(max_workers=os.cpu_count() or 8, thread_name_prefix="epub")
 
 MAX_UNCOMPRESSED_SIZE = 200 * 1024 * 1024
 MAX_ZIP_ENTRIES = 500
@@ -582,7 +588,7 @@ async def extract(
     log = logger.bind(content_hash=content_hash)
 
     loop = asyncio.get_running_loop()
-    markdown, images = await loop.run_in_executor(cpu_executor, within_limits, CONVERT_SECONDS, _convert, content)
+    markdown, images = await loop.run_in_executor(executor, within_limits, CONVERT_SECONDS, _convert, content)
 
     image_urls: list[str] = []
     if images and image_storage and content_hash:

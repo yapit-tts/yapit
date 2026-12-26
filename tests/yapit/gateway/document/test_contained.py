@@ -1,6 +1,7 @@
 """Work in a process of its own: what comes back from it, and what ends it."""
 
 import os
+import signal
 import subprocess
 from pathlib import Path
 
@@ -18,7 +19,7 @@ def shout(word: str) -> str:
 
 
 def refuse(word: str) -> None:
-    logger.warning("refusing {word}", word=word)
+    logger.error("refusing {word}", word=word)
     raise ValueError(f"no {word}")
 
 
@@ -34,6 +35,10 @@ def die() -> None:
     os._exit(3)
 
 
+def be_killed() -> None:
+    os.kill(os.getpid(), signal.SIGKILL)
+
+
 def start_another_and_hang(pipe: Path) -> None:
     with pipe.open("w") as out:
         subprocess.run(["sh", "-c", "echo started; while :; do read _ || :; done"], stdout=out, check=True)
@@ -41,15 +46,15 @@ def start_another_and_hang(pipe: Path) -> None:
 
 @pytest.fixture
 def gateway_log():
-    messages: list[tuple[str, str]] = []
-    sink = logger.add(lambda message: messages.append((message.record["level"].name, message.record["message"])))
+    messages: list[tuple[str, str, dict]] = []
+    sink = logger.add(lambda m: messages.append((m.record["level"].name, m.record["message"], m.record["extra"])))
     yield messages
     logger.remove(sink)
 
 
 def test_what_the_task_returns_and_logs_comes_back(gateway_log):
     assert run_contained(60, 1024 * MB, shout, "hello") == "HELLO"
-    assert gateway_log == [("WARNING", "shouting hello")]
+    assert gateway_log == [("WARNING", "shouting hello", {"word": "hello"})]
 
 
 def test_what_the_task_raises_comes_back_with_where_it_was_raised(gateway_log):
@@ -57,7 +62,7 @@ def test_what_the_task_raises_comes_back_with_where_it_was_raised(gateway_log):
         run_contained(60, 1024 * MB, refuse, "dice")
 
     assert "in refuse" in refusal.value.__notes__[0]
-    assert gateway_log == [("WARNING", "refusing dice")]
+    assert gateway_log == [("ERROR", "refusing dice", {"word": "dice"})]
 
 
 @pytest.mark.parametrize("task", [one_large_piece, many_small_pieces])
@@ -80,3 +85,8 @@ def test_past_its_time_a_task_is_killed_with_what_it_started(tmp_path):
 def test_a_task_whose_process_dies_is_an_error():
     with pytest.raises(RuntimeError, match="without an answer, exit code 3"):
         run_contained(60, 1024 * MB, die)
+
+
+def test_a_process_the_kernel_killed_is_a_memory_error():
+    with pytest.raises(MemoryError):
+        run_contained(60, 1024 * MB, be_killed)

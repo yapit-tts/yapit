@@ -14,8 +14,7 @@ from loguru import logger
 
 # Forking the gateway would copy the locks its threads hold, and starting Python anew takes seconds to import.
 _processes = multiprocessing.get_context("forkserver")
-# Each process has to import __main__ too, unless it is there already.
-_processes.set_forkserver_preload(["__main__", __name__])
+_processes.set_forkserver_preload([__name__])
 
 
 def run_contained[T](seconds: float, memory: int, task: Callable[..., T], *args: object) -> T:
@@ -23,6 +22,7 @@ def run_contained[T](seconds: float, memory: int, task: Callable[..., T], *args:
 
     After `seconds` that process and all it started are killed, and TimeoutError is raised.
     Each of them may hold `memory` bytes; past that, `task` meets a MemoryError.
+    MemoryError is raised too when the kernel, short of memory, killed the process.
     """
     receiver, sender = _processes.Pipe(duplex=False)
     process = _processes.Process(target=_work, args=(sender, memory, task, args), daemon=True)
@@ -37,11 +37,14 @@ def run_contained[T](seconds: float, memory: int, task: Callable[..., T], *args:
             _kill(process)
             raise
         except EOFError as e:
+            process.join()
             _kill(process)
-            raise RuntimeError(f"{task} ended without an answer, exit code {process.exitcode}") from e
+            if process.exitcode == -signal.SIGKILL:
+                raise MemoryError from e
+            raise RuntimeError(f"its process ended without an answer, exit code {process.exitcode}") from e
     process.join()
-    for level, message in logged:
-        logger.log(level, message)
+    for level, message, extra in logged:
+        logger.bind(**extra).log(level, message)
     if error:
         raise error
     return result
@@ -59,9 +62,9 @@ def _kill(process: BaseProcess) -> None:
 def _work(sender: Connection, memory: int, task: Callable[..., object], args: tuple) -> None:
     os.setsid()
     resource.setrlimit(resource.RLIMIT_DATA, (memory, memory))
-    logged: list[tuple[str, str]] = []
+    logged: list[tuple[str, str, dict]] = []
     logger.remove()
-    logger.add(lambda message: logged.append((message.record["level"].name, message.record["message"])))
+    logger.add(lambda m: logged.append((m.record["level"].name, m.record["message"], m.record["extra"])))
     try:
         sender.send((task(*args), None, logged))
         return

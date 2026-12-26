@@ -28,7 +28,7 @@ async def upload(client, content: bytes, name: str, content_type: str, **form) -
 async def extracted(client, prepared: dict, **request) -> dict:
     accepted = await client.post("/v1/documents/document", json={"hash": prepared["hash"], **request})
     assert accepted.status_code == 202, accepted.text
-    done = await poll_for_document(client, accepted.json()["extraction_id"])
+    done = await poll_for_document(client, accepted.json()["extraction_id"], timeout=30)
     assert done.error is None
     return (await client.get(f"/v1/documents/{done.document_id}")).json()
 

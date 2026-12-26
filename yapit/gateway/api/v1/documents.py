@@ -7,7 +7,6 @@ import time
 from collections.abc import Sequence
 from datetime import datetime
 from email.message import EmailMessage
-from functools import partial
 from html import escape as html_escape
 from html import unescape as html_unescape
 from pathlib import Path
@@ -1169,10 +1168,14 @@ async def _run_extraction(
             return
 
         ext_log.info("Building structured document")
-        structure = partial(process_pages_to_document, extraction_result.pages, transformer)
-        if processor_slug == "epub":
-            structure = partial(epub.within_limits, epub.STRUCTURE_SECONDS, structure)
-        processed = await asyncio.get_running_loop().run_in_executor(cpu_executor, structure)
+        structure = (process_pages_to_document, extraction_result.pages, transformer)
+        loop = asyncio.get_running_loop()
+        if processor_slug == epub.config.slug:
+            processed = await loop.run_in_executor(
+                epub.executor, epub.within_limits, epub.STRUCTURE_SECONDS, *structure
+            )
+        else:
+            processed = await loop.run_in_executor(cpu_executor, *structure)
 
         async def store_document() -> None:
             async with create_session() as db:

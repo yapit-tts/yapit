@@ -3,11 +3,13 @@
 import asyncio
 import io
 import zipfile
-from contextlib import asynccontextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager, suppress
 from itertools import pairwise
 
 import pytest
 
+from yapit.gateway.api.v1 import documents
 from yapit.gateway.document.processors import epub
 
 from ..document.test_epub_book import book
@@ -30,14 +32,16 @@ def packed(content: bytes) -> bytes:
 
 @asynccontextmanager
 async def others_served(client):
-    """Asks the gateway for something else all through the block, and fails if it went a second without answering."""
+    """Makes other documents all through the block, and fails if the gateway went two seconds without making one."""
     loop = asyncio.get_running_loop()
-    await client.get("/health")  # a process's first request waits for FastAPI to build the routes
+    await client.post(
+        "/v1/documents/text", json={"content": "Hello."}
+    )  # a process's first request waits for FastAPI to build the routes
     answered = [loop.time()]
 
     async def ask():
         while True:
-            assert (await client.get("/health")).status_code == 200
+            assert (await client.post("/v1/documents/text", json={"content": "Hello."})).status_code == 201
             answered.append(loop.time())
             await asyncio.sleep(0.01)
 
@@ -46,8 +50,9 @@ async def others_served(client):
         yield
     finally:
         asking.cancel()
-        await asyncio.wait([asking])
-    assert max(after - before for before, after in pairwise(answered)) < 1
+        with suppress(asyncio.CancelledError):
+            await asking
+    assert max(after - before for before, after in pairwise([*answered, loop.time()])) < 2
 
 
 async def refusal(client, prepared: dict) -> str | None:
@@ -56,6 +61,16 @@ async def refusal(client, prepared: dict) -> str | None:
     return (await poll_for_document(client, accepted.json()["extraction_id"], timeout=60)).error
 
 
+@pytest.fixture
+def one_thread_for_documents(monkeypatch):
+    """As on a small server, or with as many books at once as there are threads."""
+    with ThreadPoolExecutor(1) as one:
+        for module in (documents, epub):
+            monkeypatch.setattr(module, "cpu_executor", one)
+        yield
+
+
+@pytest.mark.usefixtures("one_thread_for_documents")
 async def test_a_book_that_never_finishes_converting_stalls_nobody_and_is_refused(client, as_test_user, monkeypatch):
     monkeypatch.setattr(epub, "CONVERT_SECONDS", 3)
     prepared = await upload(client, packed(book(" " * MB)), "book.epub", "application/epub+zip")
@@ -67,7 +82,7 @@ async def test_a_book_that_never_finishes_converting_stalls_nobody_and_is_refuse
 
 
 async def test_a_book_whose_contents_list_takes_seconds_to_read_stalls_nobody(client, as_test_user):
-    content = packed(book("<p>x</p>", metadata="<a/>" * (3 * MB)))
+    content = packed(book("<p>x</p>", metadata="<a/>" * (6 * MB)))
 
     async with others_served(client):
         await upload(client, content, "book.epub", "application/epub+zip")
@@ -92,8 +107,14 @@ async def test_an_upload_past_its_limits_is_refused(client, as_test_user, monkey
 
 
 @needs_pandoc
-async def test_a_book_whose_markdown_takes_too_long_to_structure_is_refused(client, as_test_user, monkeypatch):
-    monkeypatch.setattr(epub, "STRUCTURE_SECONDS", 0.5)
-    prepared = await upload(client, book("<p>" + "<sup>a</sup>" * 3000 + "</p>"), "book.epub", "application/epub+zip")
+@pytest.mark.usefixtures("one_thread_for_documents")
+async def test_a_book_whose_markdown_takes_minutes_to_structure_stalls_nobody_and_is_refused(
+    client, as_test_user, monkeypatch
+):
+    monkeypatch.setattr(epub, "STRUCTURE_SECONDS", 3)
+    prepared = await upload(client, book("<p>" + "<sup>a</sup>" * 9000 + "</p>"), "book.epub", "application/epub+zip")
 
-    assert await refusal(client, prepared) == "This EPUB takes too long to convert."
+    async with others_served(client):
+        error = await refusal(client, prepared)
+
+    assert error == "This EPUB takes too long to convert."
