@@ -185,6 +185,7 @@ async def test_only_pages_not_extracted_before_are_submitted(client, app, reader
     submitted = await submit(client, app, prepared)
     assert [line["key"] for line in gemini.uploaded] == ["page_1"]
     assert submitted["total_pages"] == 3
+    assert (await status(client, submitted))["total_pages"] == 3
 
     gemini.finish(page(1))
     await poller.poll()

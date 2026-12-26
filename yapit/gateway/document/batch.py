@@ -179,7 +179,7 @@ async def submit_batch_job(
         job_name=batch_job.name,
         user_id=user_id,
         content_hash=content_hash,
-        total_pages=len(page_requests),
+        total_pages=len(pages_requested),
         submitted_at=datetime.now(UTC).isoformat(),
         status=_map_gemini_state_to_status(batch_job.state.name),
         title=title,
@@ -195,14 +195,14 @@ async def submit_batch_job(
     await save_batch_job(redis, job_info)
     await add_to_active_set(redis, content_hash)
 
-    logger.info(f"Batch job submitted: {job_info.job_name} ({job_info.total_pages} pages)")
+    logger.info(f"Batch job submitted: {job_info.job_name} ({len(page_requests)} pages)")
     await log_event(
         "batch_job_submitted",
         user_id=user_id,
         data={
             "job_name": job_info.job_name,
             "content_hash": content_hash,
-            "total_pages": job_info.total_pages,
+            "total_pages": len(page_requests),
             "jsonl_size": jsonl_size,
         },
     )
