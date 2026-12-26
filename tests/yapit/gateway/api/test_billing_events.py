@@ -175,6 +175,24 @@ async def test_a_renewal_carries_over_what_was_left_and_starts_an_empty_cycle(cl
     assert summary["extra_balances"]["rollover_voice_chars"] == 70
 
 
+async def test_what_was_left_adds_up_only_so_far(client, session, subscriber, stripe_api):
+    subscriber.rollover_tokens, subscriber.rollover_voice_chars = 9_999_500, 999_950
+    await session.commit()
+
+    await deliver(client, "invoice.payment_succeeded", renewal())
+
+    balances = (await my_subscription(client))["extra_balances"]
+    assert (balances["rollover_tokens"], balances["rollover_voice_chars"]) == (10_000_000, 1_000_000)
+
+
+async def test_a_renewal_stripe_delivers_twice_carries_over_once(client, subscriber, stripe_api):
+    for _ in range(2):
+        await deliver(client, "invoice.payment_succeeded", renewal())
+
+    balances = (await my_subscription(client))["extra_balances"]
+    assert (balances["rollover_tokens"], balances["rollover_voice_chars"]) == (1000, 100)
+
+
 async def test_what_was_left_pays_off_debt_first(client, session, subscriber, stripe_api):
     subscriber.rollover_tokens, subscriber.rollover_voice_chars = -300, -250
     await session.commit()
