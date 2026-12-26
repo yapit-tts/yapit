@@ -162,6 +162,16 @@ async def test_a_duplicate_result_is_billed_once(app):
     assert await redis.xlen(TTS_BILLING_STREAM) == 1
 
 
+async def test_an_error_after_the_audio_of_the_same_job_is_not_reported(app, metrics_events):
+    redis = app.state.redis_client
+    result = worker_result(uuid.uuid4(), "retried")
+
+    await _process_result(redis, result)
+    await _process_result(redis, result.model_copy(update={"audio_base64": None, "error": "Synthesis failed"}))
+
+    assert [e["event_type"] for e in metrics_events()] == ["synthesis_complete"]
+
+
 async def test_an_error_result_leaves_the_marker_of_another_job_for_its_variant(app):
     redis = app.state.redis_client
     failed_job, current_job = uuid.uuid4(), uuid.uuid4()
