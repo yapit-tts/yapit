@@ -1,6 +1,7 @@
 """Work in a process of its own: what comes back from it, and what ends it."""
 
 import os
+import select
 import signal
 import subprocess
 from pathlib import Path
@@ -74,12 +75,14 @@ def test_a_task_past_its_memory_ends_in_a_memory_error(task):
 def test_past_its_time_a_task_is_killed_with_what_it_started(tmp_path):
     pipe = tmp_path / "pipe"
     os.mkfifo(pipe)
-    with subprocess.Popen(["cat", pipe], stdout=subprocess.PIPE) as reader:
+    with open(os.open(pipe, os.O_RDONLY | os.O_NONBLOCK), "rb", buffering=0) as reader:
         with pytest.raises(TimeoutError):
-            run_contained(1, 1024 * MB, start_another_and_hang, pipe)
+            run_contained(5, 1024 * MB, start_another_and_hang, pipe)
 
+        assert reader.read(100) == b"started\n"
         # The pipe ends when the last process holding it has.
-        assert reader.communicate(timeout=30)[0] == b"started\n"
+        assert select.select([reader], [], [], 30)[0], "what the task started still runs"
+        assert reader.read(100) == b""
 
 
 def test_a_task_whose_process_dies_is_an_error():

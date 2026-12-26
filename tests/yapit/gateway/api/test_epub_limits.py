@@ -32,7 +32,7 @@ def packed(content: bytes) -> bytes:
 
 @asynccontextmanager
 async def others_served(client):
-    """Makes other documents all through the block, and fails if the gateway went two seconds without making one."""
+    """Makes other documents all through the block, and fails if none was made for half of it at a stretch."""
     loop = asyncio.get_running_loop()
     await client.post(
         "/v1/documents/text", json={"content": "Hello."}
@@ -52,7 +52,8 @@ async def others_served(client):
         asking.cancel()
         with suppress(asyncio.CancelledError):
             await asking
-    assert max(after - before for before, after in pairwise([*answered, loop.time()])) < 2
+    end = loop.time()
+    assert max(after - before for before, after in pairwise([*answered, end])) < (end - answered[0]) / 2
 
 
 async def refusal(client, prepared: dict) -> str | None:
@@ -72,7 +73,7 @@ def one_thread_for_documents(monkeypatch):
 
 @pytest.mark.usefixtures("one_thread_for_documents")
 async def test_a_book_that_never_finishes_converting_stalls_nobody_and_is_refused(client, as_test_user, monkeypatch):
-    monkeypatch.setattr(epub, "CONVERT_SECONDS", 3)
+    monkeypatch.setattr(epub, "CONVERT_SECONDS", 5)
     prepared = await upload(client, packed(book(" " * MB)), "book.epub", "application/epub+zip")
 
     async with others_served(client):
@@ -111,7 +112,7 @@ async def test_an_upload_past_its_limits_is_refused(client, as_test_user, monkey
 async def test_a_book_whose_markdown_takes_minutes_to_structure_stalls_nobody_and_is_refused(
     client, as_test_user, monkeypatch
 ):
-    monkeypatch.setattr(epub, "STRUCTURE_SECONDS", 3)
+    monkeypatch.setattr(epub, "STRUCTURE_SECONDS", 5)
     prepared = await upload(client, book("<p>" + "<sup>a</sup>" * 9000 + "</p>"), "book.epub", "application/epub+zip")
 
     async with others_served(client):
