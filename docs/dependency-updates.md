@@ -45,7 +45,7 @@ Then time an MP3 build before and after the update with `experiments/audio_expor
 
 ## Pandoc
 
-The gateway converts EPUBs with the pandoc binary inside the `pypandoc_binary` wheel, so `uv.lock` holds its version and hash for the image, CI and every checkout; a pandoc on `PATH` is not used.
+The gateway converts EPUBs with the pandoc binary inside the `pypandoc_binary` wheel, so `uv.lock` holds its version and hash for the image, CI and every checkout.
 A pypandoc release has its own version number and carries one pandoc release, often not the newest. This prints which:
 
 ```

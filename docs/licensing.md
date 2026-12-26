@@ -28,7 +28,10 @@ pip show <package> | grep -i license
 - MIT (418), ISC (61), Apache-2.0 (24), BSD (24), LGPL-3 (2)
 - MPL-2.0 (3): lightningcss (build tool, no modification)
 
-**Backend:** MIT, Apache-2.0, BSD and PSF/Python, and pandoc under GPL-2.0-or-later — no issues
+**Backend:** All AGPL-compatible
+- MIT, Apache-2.0, BSD, PSF/Python, Unlicense
+- AGPL-3.0: PyMuPDF; LGPL-3.0: psycopg; MPL-2.0: certifi (no modification)
+- GPL-2.0-or-later: pandoc, in the pypandoc_binary wheel
 
 **Key dependencies verified:**
 - kokoro-js: Apache-2.0
