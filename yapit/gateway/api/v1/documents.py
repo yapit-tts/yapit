@@ -869,7 +869,7 @@ async def _submit_batch_extraction(
             file_size=file_size,
             is_public=is_public,
             pages_requested=pages_requested,
-            pages_submitted=[],
+            pages_submitted=set(),
             figure_urls_by_page={},
         )
         doc = await document_from_batch(job_info, cached_pages, transformer)
@@ -914,7 +914,7 @@ async def _submit_batch_extraction(
         file_size=file_size,
         is_public=is_public,
         pages_requested=pages_requested,
-        pages_submitted=uncached_list,
+        pages_submitted=uncached_pages,
         figure_urls_by_page={},
     )
     await save_batch_job(redis, job_info)
@@ -971,7 +971,7 @@ async def _prepare_and_submit_batch(
                 file_size=job.file_size,
                 is_public=job.is_public,
                 pages_requested=job.pages_requested,
-                pages_submitted=pages,
+                pages_submitted=job.pages_submitted,
                 figure_urls_by_page=figure_urls_by_page,
                 prompt_hash=_hash_prompt(extraction_prompt) if extraction_prompt else None,
             )

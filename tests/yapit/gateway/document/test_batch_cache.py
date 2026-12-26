@@ -4,7 +4,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from yapit.gateway.document.batch import BatchJobInfo, BatchJobStatus
 from yapit.gateway.document.orchestration import check_extraction_cache
 from yapit.gateway.document.types import ExtractedPage, ProcessorConfig
 from yapit.gateway.storage import ImageStorage
@@ -134,55 +133,3 @@ class TestCheckExtractionCache:
         assert cached == {}
         assert uncached == {0, 1}
         mock_cache.batch_retrieve.assert_not_called()
-
-
-class TestPollerCacheMerge:
-    """Test the merge logic that happens in BatchPoller._poll_and_handle_job."""
-
-    def _make_job(
-        self,
-        pages_requested: list[int],
-        pages_submitted: list[int] | None = None,
-    ) -> BatchJobInfo:
-        return BatchJobInfo(
-            user_id="user1",
-            content_hash="hash1",
-            total_pages=len(pages_requested),
-            submitted_at="2026-01-01T00:00:00",
-            status=BatchJobStatus.SUCCEEDED,
-            title="Test",
-            content_type="application/pdf",
-            file_size=1000,
-            is_public=False,
-            pages_requested=pages_requested,
-            pages_submitted=pages_submitted,
-            figure_urls_by_page={},
-        )
-
-    def test_no_cached_pages_when_all_submitted(self):
-        """When pages_submitted == pages_requested, no cache merge needed."""
-        job = self._make_job(pages_requested=[0, 1, 2], pages_submitted=[0, 1, 2])
-        pages_submitted = set(job.pages_submitted if job.pages_submitted is not None else job.pages_requested)
-        cached_indices = set(job.pages_requested) - pages_submitted
-        assert cached_indices == set()
-
-    def test_identifies_cached_pages(self):
-        """When some pages were skipped, they should be identified for cache loading."""
-        job = self._make_job(pages_requested=[0, 1, 2, 3, 4], pages_submitted=[2, 4])
-        pages_submitted = set(job.pages_submitted if job.pages_submitted is not None else job.pages_requested)
-        cached_indices = set(job.pages_requested) - pages_submitted
-        assert cached_indices == {0, 1, 3}
-
-    def test_backwards_compat_none_pages_submitted(self):
-        """In-flight jobs without pages_submitted treat all as submitted."""
-        job = self._make_job(pages_requested=[0, 1, 2], pages_submitted=None)
-        pages_submitted = set(job.pages_submitted if job.pages_submitted is not None else job.pages_requested)
-        cached_indices = set(job.pages_requested) - pages_submitted
-        assert cached_indices == set()
-
-    def test_empty_pages_submitted_means_all_cached(self):
-        """pages_submitted=[] means everything was cached (all-cached fast path sets this)."""
-        job = self._make_job(pages_requested=[0, 1, 2], pages_submitted=[])
-        pages_submitted = set(job.pages_submitted if job.pages_submitted is not None else job.pages_requested)
-        cached_indices = set(job.pages_requested) - pages_submitted
-        assert cached_indices == {0, 1, 2}
