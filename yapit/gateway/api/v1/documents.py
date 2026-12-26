@@ -705,11 +705,7 @@ async def create_website_document(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="This endpoint is for websites only. Use /document for files.",
         )
-    if not cached_doc.content:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Cached document has no content. This should not happen.",
-        )
+    assert cached_doc.content, "both prepare endpoints refuse an empty file"
 
     t0 = time.monotonic()
     if site := cached_doc.site_response:
@@ -1270,11 +1266,7 @@ async def create_document(
             detail="This endpoint is for documents only. Use /website for websites.",
         )
     _validate_page_numbers(req.pages, cached_doc.metadata.total_pages)
-    if not cached_doc.content:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Cached document has no content",
-        )
+    assert cached_doc.content, "both prepare endpoints refuse an empty file"
 
     content_hash = hashlib.sha256(cached_doc.content).hexdigest()
 
