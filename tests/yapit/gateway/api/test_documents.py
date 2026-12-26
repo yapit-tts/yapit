@@ -724,3 +724,21 @@ def test_metadata_url_fits_every_url_the_api_accepts():
 async def test_over_long_client_title_is_rejected(client, as_test_user):
     r = await client.post("/v1/documents/text", json={"content": "x", "title": "t" * 5000})
     assert r.status_code == 422
+
+
+@pytest.mark.parametrize("endpoint", ["md", "md-annotated", "og-preview"])
+@pytest.mark.asyncio
+async def test_document_reaches_a_stranger_only_once_shared(client, app, as_test_user, endpoint):
+    text = {"content": "The body of the letter.", "title": "Letter to Ada"}
+    document = (await client.post("/v1/documents/text", json=text)).json()["id"]
+
+    async def ask_as_a_stranger():
+        with patch.dict(app.dependency_overrides, {authenticate_optional: lambda: None}):
+            return await client.get(f"/v1/documents/{document}/{endpoint}")
+
+    refused = await ask_as_a_stranger()
+    assert refused.status_code == 404
+    assert "Ada" not in refused.text + str(refused.headers)
+
+    await client.patch(f"/v1/documents/{document}", json={"is_public": True})
+    assert (await ask_as_a_stranger()).status_code == 200

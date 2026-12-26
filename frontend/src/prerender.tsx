@@ -32,32 +32,27 @@ const GUEST: Auth = {
   refresh: async () => {},
 };
 
-/** The app's text for a reader that runs no scripts; index.html hides it from one that does. */
-const withoutScripts = (children: ReactNode) =>
-  renderToStaticMarkup(<main className="without-scripts">{children}</main>);
-
-function pageBody(path: PublicPath): string {
-  const Page = PAGES[path];
-  return withoutScripts(
-    <AuthContext value={GUEST}>
-      <StaticRouter location={path}>
-        <Page />
-      </StaticRouter>
-    </AuthContext>,
-  );
+/** The files nginx serves in place of the built index.html and robots.txt, by their path in the web root. */
+export function renderSite(template: string, robots: string): Record<string, string> {
+  const site = import.meta.env.VITE_SITE_URL ?? "";
+  const files: Record<string, string> = { "index.html": fill(template, { head: head(site), body: appBody() }) };
+  const fileOf = (path: string) => `pages${path === "/" ? "/index" : path}.html`;
+  for (const path of PATHS) files[fileOf(path)] = fill(template, { head: head(site, path), body: pageBody(path) });
+  for (const [alias, path] of Object.entries(ALIASES)) files[fileOf(alias)] = files[fileOf(path)];
+  if (site) {
+    files["sitemap.xml"] = sitemap(site);
+    files["robots.txt"] = `${robots.trimEnd()}\n\nSitemap: ${site}/sitemap.xml\n`;
+  }
+  return files;
 }
 
-const appBody = () =>
-  withoutScripts(
-    <div className="container max-w-3xl mx-auto py-12 px-6 space-y-4">
-      <h1 className="text-4xl font-bold">Yapit</h1>
-      <p>This page of Yapit is an app and needs JavaScript.</p>
-      <p>
-        The text of a shared document at <code>/listen/{"{id}"}</code> is at <code>/listen/{"{id}"}/md</code>, as
-        markdown.
-      </p>
-    </div>,
-  );
+function fill(template: string, slots: Record<string, string>): string {
+  return Object.entries(slots).reduce((html, [slot, content]) => {
+    const marker = `<!--${slot}-->`;
+    if (!html.includes(marker)) throw new Error(`index.html has no ${marker}`);
+    return html.replace(marker, () => content);
+  }, template);
+}
 
 /** The head of a public page, or without a path that of every other route, which names no address as its own. */
 function head(site: string, path?: PublicPath): string {
@@ -82,34 +77,39 @@ function head(site: string, path?: PublicPath): string {
   );
 }
 
-const sitemap = (site: string) => `<?xml version="1.0" encoding="UTF-8"?>
+function pageBody(path: PublicPath): string {
+  const Page = PAGES[path];
+  return withoutScripts(
+    <AuthContext value={GUEST}>
+      <StaticRouter location={path}>
+        <Page />
+      </StaticRouter>
+    </AuthContext>,
+  );
+}
+
+function appBody(): string {
+  return withoutScripts(
+    <div className="container max-w-3xl mx-auto py-12 px-6 space-y-4">
+      <h1 className="text-4xl font-bold">Yapit</h1>
+      <p>This page of Yapit is an app and needs JavaScript.</p>
+      <p>
+        The text of a shared document at <code>/listen/{"{id}"}</code> is at <code>/listen/{"{id}"}/md</code>, as
+        markdown.
+      </p>
+    </div>,
+  );
+}
+
+/** The text for a reader that runs no scripts; index.html hides it from one that does. */
+function withoutScripts(children: ReactNode): string {
+  return renderToStaticMarkup(<main className="without-scripts">{children}</main>);
+}
+
+function sitemap(site: string): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 ${PATHS.map((path) => `  <url><loc>${site}${path}</loc></url>`).join("\n")}
 </urlset>
 `;
-
-function fill(template: string, slots: Record<string, string>): string {
-  return Object.entries(slots).reduce((html, [slot, content]) => {
-    const marker = `<!--${slot}-->`;
-    if (!html.includes(marker)) throw new Error(`index.html has no ${marker}`);
-    return html.replace(marker, () => content);
-  }, template);
 }
-
-/**
- * The files nginx serves in place of the built index.html and robots.txt, by their path in the web root.
- * `site` is the origin the pages are canonical at, empty for an instance that has none.
- */
-export function renderSite(template: string, robots: string, site: string): Record<string, string> {
-  const files: Record<string, string> = { "index.html": fill(template, { head: head(site), body: appBody() }) };
-  const fileOf = (path: string) => `pages${path === "/" ? "/index" : path}.html`;
-  for (const path of PATHS) files[fileOf(path)] = fill(template, { head: head(site, path), body: pageBody(path) });
-  for (const [alias, path] of Object.entries(ALIASES)) files[fileOf(alias)] = files[fileOf(path)];
-  if (site) {
-    files["sitemap.xml"] = sitemap(site);
-    files["robots.txt"] = `${robots.trimEnd()}\n\nSitemap: ${site}/sitemap.xml\n`;
-  }
-  return files;
-}
-
-export const SITE = import.meta.env.VITE_SITE_URL ?? "";

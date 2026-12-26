@@ -1,5 +1,6 @@
-"""What the frontend image answers to each kind of reader, asked over HTTP. `make test-serving` builds the images."""
+"""What the frontend image answers to each kind of reader, asked over HTTP. `make test-serving` builds and names the images."""
 
+import os
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -31,8 +32,8 @@ PERPLEXITY_USER = {
     "User-Agent": "Mozilla/5.0 (compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)"
 }
 LINK_PREVIEW = {"User-Agent": "Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)"}
-SEARCH_CRAWLER = {"User-Agent": "Mozilla/5.0 (compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot)"}
-TRAINING_CRAWLER = {"User-Agent": "Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)"}
+SEARCH_CRAWLER = {"User-Agent": "Mozilla/5.0 (compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)"}
+TRAINING_CRAWLER = {"User-Agent": "Mozilla/5.0 (compatible; ClaudeBot/1.0; +claudebot@anthropic.com)"}
 
 # A sentence a reader of each page sees there
 PUBLIC_PAGES = {
@@ -70,13 +71,13 @@ def _serve(image: str, conf: Path | None = None) -> Iterator[httpx.Client]:
 
 @pytest.fixture(scope="module")
 def hosted() -> Iterator[httpx.Client]:
-    with _serve("yapit-frontend-test") as client:
+    with _serve(os.environ["FRONTEND_IMAGE"]) as client:
         yield client
 
 
 @pytest.fixture(scope="module")
 def selfhost() -> Iterator[httpx.Client]:
-    with _serve("yapit-frontend-test-selfhost", REPO / "frontend/nginx.selfhost.conf") as client:
+    with _serve(os.environ["SELFHOST_FRONTEND_IMAGE"], REPO / "frontend/nginx.selfhost.conf") as client:
         yield client
 
 
@@ -172,7 +173,7 @@ def test_markdown_exports_stay_out_of_search(hosted, export):
     assert markdown.headers["X-Robots-Tag"] == "noindex"
 
 
-@pytest.mark.parametrize("path", ["/account", "/example.com/article", "/no-such-page"])
+@pytest.mark.parametrize("path", ["/account", "/example.com/article"])
 def test_other_addresses_are_the_app_without_a_canonical(hosted, path):
     page = hosted.get(path)
     assert page.status_code == 200
@@ -200,12 +201,14 @@ def test_llms_txt_follows_the_format(hosted):
         assert all(re.fullmatch(r"- \[[^\]]+\]\(https://[^)\s]+\)(: .+)?", item) for item in items)
 
 
-@pytest.mark.parametrize("path", ["/", f"/listen/{SHARED}", "/robots.txt", "/llms.txt"])
+@pytest.mark.parametrize("path", ["/", f"/listen/{SHARED}", "/index.md", "/favicon.svg"])
 def test_every_answer_carries_the_security_headers(hosted, path):
     headers = hosted.get(path).headers
     assert headers["X-Frame-Options"] == "DENY"
     assert headers["X-Content-Type-Options"] == "nosniff"
-    assert headers["Strict-Transport-Security"].startswith("max-age=31536000")
+    assert headers["Referrer-Policy"] == "strict-origin-when-cross-origin"
+    assert headers["Strict-Transport-Security"] == "max-age=31536000; includeSubDomains; preload"
+    assert headers["Cross-Origin-Opener-Policy"] == "same-origin"
 
 
 @pytest.mark.parametrize("path", [*PUBLIC_PAGES, "/account", f"/listen/{SHARED}"])

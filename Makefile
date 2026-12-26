@@ -98,14 +98,9 @@ test-frontend:
 
 # What the frontend image's nginx answers to each kind of reader, for the hosted image and for the selfhost one.
 test-serving:
-	$(MAKE) -j2 frontend-test-image frontend-test-image-selfhost
-	uv run pytest tests/serving -v
-
-frontend-test-image:
-	docker build -t yapit-frontend-test frontend
-
-frontend-test-image-selfhost:
-	docker build -t yapit-frontend-test-selfhost --build-arg VITE_ENV_FILE=.env.selfhost frontend
+	image=$$(docker build -q frontend) && \
+	selfhost=$$(docker build -q --build-arg VITE_ENV_FILE=.env.selfhost frontend) && \
+	FRONTEND_IMAGE=$$image SELFHOST_FRONTEND_IMAGE=$$selfhost uv run pytest tests/serving -v
 
 # The extraction service's tests run in its own image, against the Chromium it ships, with no network:
 # the web they fetch is a stub inside the test process.
