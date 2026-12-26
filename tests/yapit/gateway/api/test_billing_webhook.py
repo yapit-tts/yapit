@@ -603,17 +603,6 @@ async def test_invoice_paid_subscription_cycle_updates_period_and_clears_grace(s
     assert refreshed.current_period_start == new_start
     assert refreshed.current_period_end == new_end
 
-    new_period = (
-        await session.exec(
-            select(UsagePeriod).where(
-                UsagePeriod.user_id == "user-invoice-cycle",
-                UsagePeriod.period_start == new_start,
-            )
-        )
-    ).first()
-    assert new_period is not None
-    assert new_period.plan_id == plan.id
-
 
 @pytest.mark.asyncio
 async def test_invoice_paid_subscription_cycle_advances_period(session):
@@ -670,19 +659,6 @@ async def test_invoice_paid_subscription_cycle_advances_period(session):
     # Period must advance to the NEW billing cycle (from line items)
     assert refreshed.current_period_start == new_start
     assert refreshed.current_period_end == new_end
-
-    # New usage period must exist with zero counters
-    new_period = (
-        await session.exec(
-            select(UsagePeriod).where(
-                UsagePeriod.user_id == "user-advance-period",
-                UsagePeriod.period_start == new_start,
-            )
-        )
-    ).first()
-    assert new_period is not None
-    assert new_period.ocr_tokens == 0
-    assert new_period.premium_voice_characters == 0
 
     # Old period must still exist with original usage
     old_period = (

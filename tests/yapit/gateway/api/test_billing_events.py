@@ -11,33 +11,12 @@ from yapit.gateway.deps import get_stripe_client
 from yapit.gateway.domain_models import PlanTier, SubscriptionStatus, UsagePeriod, UserSubscription
 
 from .conftest import settings_changed
-from .stripe_stand_in import WEBHOOK_SECRET, StripeApi, deliver, invoice, invoice_line, subscription
+from .stripe_stand_in import StripeApi, deliver, invoice, invoice_line, subscription
 from .test_billing_webhook import create_subscription, ensure_plan
 
 THIS_CYCLE = datetime(2026, 3, 1, tzinfo=dt.UTC)
 NEXT_CYCLE = datetime(2026, 4, 1, tzinfo=dt.UTC)
 CYCLE_AFTER = datetime(2026, 5, 1, tzinfo=dt.UTC)
-
-
-@pytest.fixture
-def stripe_api(app):
-    api = StripeApi()
-    app.dependency_overrides[get_stripe_client] = lambda: api.client
-    with settings_changed(app, stripe_webhook_secret=WEBHOOK_SECRET):
-        yield api
-    app.dependency_overrides.pop(get_stripe_client)
-
-
-@pytest.fixture
-async def basic(session):
-    return await ensure_plan(
-        session,
-        tier=PlanTier.basic,
-        monthly_price_id="price_basic_m",
-        yearly_price_id="price_basic_y",
-        ocr_tokens=1000,
-        premium_voice_characters=100,
-    )
 
 
 @pytest.fixture

@@ -101,7 +101,7 @@ async def get_my_usage_breakdown(
     auth_user: AuthenticatedUser,
     db: DbSession,
 ) -> UsageBreakdownResponse:
-    """Get per-voice and per-document usage breakdown for the current billing period."""
+    """Get per-voice and per-document usage breakdown for the current allowance month."""
     data = await get_usage_breakdown(auth_user.id, db)
     return UsageBreakdownResponse(**data)
 
