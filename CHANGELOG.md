@@ -3,6 +3,7 @@
 ## Unreleased
 
 * Playing a long book no longer holds up everyone else on the server. Before, each request for audio from a book as long as *War and Peace* stopped all other requests for several seconds.
+* The library page no longer loads the whole text of every document it lists, so it opens faster when it holds long books.
 
 ## v1.3.0 — 2026-12-26
 
