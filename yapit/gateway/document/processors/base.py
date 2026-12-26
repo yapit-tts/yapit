@@ -3,7 +3,8 @@
 import asyncio
 import time
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -82,13 +83,15 @@ class VisionExtractor(ABC):
         user_id: str | None = None,
         cancel_key: str | None = None,
         prompt_override: str | None = None,
-    ) -> AsyncIterator[PageResult]:
+    ) -> AsyncGenerator[PageResult, None]:
         if content_type.startswith("image/"):
             yield await self._extract_image(content, content_type, content_hash, user_id, prompt_override)
             return
 
-        async for result in self._extract_pdf(content, content_hash, pages, user_id, cancel_key, prompt_override):
-            yield result
+        results = self._extract_pdf(content, content_hash, pages, user_id, cancel_key, prompt_override)
+        async with aclosing(results):
+            async for result in results:
+                yield result
 
     @property
     def model(self) -> str:
@@ -192,22 +195,27 @@ class VisionExtractor(ABC):
         user_id: str | None,
         cancel_key: str | None,
         prompt_override: str | None = None,
-    ) -> AsyncIterator[PageResult]:
+    ) -> AsyncGenerator[PageResult, None]:
         with pymupdf.open(stream=content, filetype="pdf") as doc:
             total_pages = len(doc)
         pages_to_process = sorted(set(pages) if pages else set(range(total_pages)))
 
         logger.info(f"Extraction: starting {len(pages_to_process)} pages (PDF has {total_pages} total)")
 
-        tasks = {
+        tasks = [
             asyncio.create_task(
                 self._process_page(content, page_idx, content_hash, cancel_key, user_id, prompt_override)
-            ): page_idx
+            )
             for page_idx in pages_to_process
-        }
+        ]
 
-        for coro in asyncio.as_completed(tasks.keys()):
-            yield await coro
+        try:
+            for coro in asyncio.as_completed(tasks):
+                yield await coro
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _process_page(
         self,

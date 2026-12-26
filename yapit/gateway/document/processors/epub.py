@@ -16,7 +16,7 @@ import re
 import subprocess
 import zipfile
 import zlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import PurePosixPath
@@ -519,7 +519,7 @@ async def extract(
     pages: list[int] | None = None,
     image_storage: ImageStorage | None = None,
     content_hash: str | None = None,
-) -> AsyncIterator[PageResult]:
+) -> AsyncGenerator[PageResult, None]:
     """Extract text from EPUB via pandoc. Yields a single PageResult."""
     log = logger.bind(content_hash=content_hash)
 

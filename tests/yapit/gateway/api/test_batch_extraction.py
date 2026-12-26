@@ -118,7 +118,7 @@ async def submit(client, app, prepared=None, figures=(), **request) -> dict:
     async with yolo_worker(app.state.redis_client, figures):
         response = await client.post("/v1/documents/document", json=body)
         assert response.status_code == 202, response.text
-        await asyncio.gather(*documents._batch_preparations)
+        await asyncio.gather(*documents._extractions)
     return response.json()
 
 
@@ -568,8 +568,8 @@ async def test_a_gateway_that_gives_up_preparing_leaves_the_batch_submitted_agai
     prepared = await _upload(client, 3)
     first = asyncio.create_task(submit(client, app, prepared))
     await asyncio.wait_for(uploading.wait(), 5)
-    [given_up] = documents._batch_preparations
-    documents._batch_preparations.discard(given_up)  # it is another gateway's
+    [given_up] = documents._extractions
+    documents._extractions.discard(given_up)  # it is another gateway's
 
     gemini.aio.files.upload = upload
     submitted = await submit(client, app, prepared)

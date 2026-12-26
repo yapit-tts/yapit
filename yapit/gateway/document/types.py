@@ -1,7 +1,7 @@
 """Document extraction types, protocols, and config."""
 
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
@@ -116,7 +116,7 @@ class Extractor(Protocol):
         user_id: str | None = None,
         cancel_key: str | None = None,
         prompt_override: str | None = None,
-    ) -> AsyncIterator[PageResult]: ...
+    ) -> AsyncGenerator[PageResult, None]: ...
 
     @property
     def model(self) -> str: ...

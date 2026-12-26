@@ -161,8 +161,8 @@ async def _fetch_arxiv_html(arxiv_id: str, max_size: int) -> tuple[str, str] | N
     return resolve_relative_urls(markdown, fetched.site.url), method
 
 
-_background_tasks: set[asyncio.Task] = set()
-_batch_preparations: set[asyncio.Task] = set()
+_extractions: set[asyncio.Task] = set()
+"""What only this process is working on: documents being extracted, and batches that are not with Gemini yet."""
 
 
 class FormatInfo(BaseModel):
@@ -924,8 +924,8 @@ async def _submit_batch_extraction(
             extraction_prompt=extraction_prompt,
         )
     )
-    _batch_preparations.add(task)
-    task.add_done_callback(_batch_preparations.discard)
+    _extractions.add(task)
+    task.add_done_callback(_extractions.discard)
 
     return BatchSubmittedResponse(
         content_hash=content_hash,
@@ -985,12 +985,14 @@ async def _prepare_and_submit_batch(
         raise
 
 
-async def finish_batch_preparations(deadline_s: float) -> None:
-    """Wait until every batch being prepared is with Gemini; those that are not by the deadline fail."""
-    if not _batch_preparations:
+async def finish_extractions(deadline_s: float) -> None:
+    """Wait for the extractions under way; those not done by the deadline end with an error for their reader."""
+    if not _extractions:
         return
-    logger.info(f"Waiting for {len(_batch_preparations)} batch preparations")
-    _, unfinished = await asyncio.wait(_batch_preparations, timeout=deadline_s)
+    logger.info(f"Waiting for {len(_extractions)} extractions")
+    _, unfinished = await asyncio.wait(_extractions, timeout=deadline_s)
+    if unfinished:
+        logger.warning(f"Cutting off {len(unfinished)} extractions")
     for task in unfinished:
         task.cancel()
     await asyncio.gather(*unfinished, return_exceptions=True)
@@ -1192,6 +1194,15 @@ async def _run_extraction(
             ),
             ex=ASYNC_EXTRACTION_RESULT_TTL,
         )
+    except asyncio.CancelledError:
+        ext_log.warning("Extraction cut off by shutdown")
+        await redis.set(
+            result_key,
+            json.dumps({"error": "The server restarted while extracting your document. Please try again."}),
+            ex=ASYNC_EXTRACTION_RESULT_TTL,
+            nx=True,
+        )
+        raise
     except APIError as e:
         ext_log.warning(f"Extraction rejected: {e}")
         duration_ms = int((time.monotonic() - t0) * 1000)
@@ -1227,10 +1238,12 @@ async def _run_extraction(
         except Exception:
             ext_log.exception("Failed to store extraction error")
     finally:
-        await redis.decr(ratelimit_key)
-        # Billed per page above; release the precheck reservation.
-        if ai_transform:
-            await release_reservation(redis, user_id, content_hash)
+        try:
+            await redis.decr(ratelimit_key)
+        finally:
+            # Billed per page above; release the precheck reservation.
+            if ai_transform:
+                await release_reservation(redis, user_id, content_hash)
 
 
 @router.post(
@@ -1426,8 +1439,8 @@ async def create_document(
             max_download_size=settings.document_max_download_size,
         )
     )
-    _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
+    _extractions.add(task)
+    task.add_done_callback(_extractions.discard)
 
     return ExtractionAcceptedResponse(
         extraction_id=extraction_id,
