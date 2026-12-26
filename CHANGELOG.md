@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* Added a custom colour scheme: the appearance settings hold a prompt for any AI and a box for its answer. The scheme follows your account to every device. An AI with a shell can send it itself with `yapit set-scheme` and your API token, and `yapit get-scheme` prints the one that is set.
+
 ## v1.2.1 — 2026-12-26
 
 * Free PDF extraction now leaves out page numbers and the titles printed on every page, which were read aloud in the middle of sentences. A sentence that crosses such a page break is read as one. Lines it is not sure about stay, and so do slide titles.

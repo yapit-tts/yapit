@@ -112,6 +112,8 @@ Find which ancestor is the constraint, fix there. Flex containers especially: ch
 Light mode + multiple dark themes. All colors defined as oklch CSS variables in `frontend/src/index.css`. Anti-FOUC script in `index.html` applies theme before first paint.
 
 - **`useSettings` hook** (`frontend/src/hooks/useSettings.tsx`) — persists theme and other user preferences to localStorage with cross-tab sync.
+- **Custom scheme** — `lib/scheme.ts` reads one out of pasted text; `yapit/gateway/scheme.py` is the same reader on the server, and `tests/fixtures/scheme_readings.json` holds the two together, so a change to one goes into all three.
+  `useAccountScheme` (`frontend/src/hooks/useAccountScheme.tsx`) keeps the browser's scheme and the account's (`/v1/users/me/scheme`) the same; `lib/accountScheme.ts` decides which one gives way.
 
 Check `index.css` for existing color variables before adding new colors. Prefer theme variables over hardcoded Tailwind classes.
 
