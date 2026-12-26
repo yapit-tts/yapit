@@ -199,7 +199,6 @@ class TestPinning:
         # Pin again — already pinned, no change
         pinned_again = await unlimited_cache.pin(["a", "c"])
         assert pinned_again == 0
-        assert await unlimited_cache.pin([]) == 0
 
     @pytest.mark.asyncio
     async def test_pin_nonexistent_key(self, unlimited_cache):

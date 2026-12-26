@@ -209,8 +209,6 @@ class SqliteCache(Cache):
         return bool(row)
 
     async def batch_exists(self, keys: list[str]) -> set[str]:
-        if not keys:
-            return set()
         db = await self._get_reader()
         found: set[str] = set()
         # SQLite default SQLITE_LIMIT_VARIABLE_NUMBER is 999
@@ -223,8 +221,6 @@ class SqliteCache(Cache):
         return found
 
     async def batch_retrieve(self, keys: list[str]) -> dict[str, bytes]:
-        if not keys:
-            return {}
         db = await self._get_reader()
         result: dict[str, bytes] = {}
         for i in range(0, len(keys), 999):
@@ -336,8 +332,6 @@ class SqliteCache(Cache):
         return True
 
     async def pin(self, keys: list[str]) -> int:
-        if not keys:
-            return 0
         db = await self._get_writer()
         total = 0
         for i in range(0, len(keys), 999):
