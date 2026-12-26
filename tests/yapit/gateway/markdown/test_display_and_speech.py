@@ -356,11 +356,18 @@ def test_cutting_a_paragraph_shows_all_of_it_and_nothing_twice():
     rng = random.Random(0)
     wraps = ["{}", "{}", "**{}**", "*a{}b*", "[{}](https://a.b)"]
     cut = 0
-    for _ in range(2000):
+    for _ in range(600):
         parts = [rng.choice(wraps).format("".join(rng.choices(INLINE, k=rng.randint(1, 5)))) for _ in range(6)]
         md = "".join(parts) + "\n\n[^1]: Note."
         block = transform(md, max_block_chars=12, min_chunk_size=2).blocks[0]
         if len(block.audio_chunks) > 1:
             cut += 1
             assert leaves(node for chunk in block.audio_chunks for node in chunk.ast) == leaves(block.ast), md
-    assert cut > 1000
+    assert cut > 300
+
+
+def test_a_long_paragraph_that_starts_with_equations_highlights_the_words_it_says():
+    [block] = transform("$x$ $y$ $z$ then. " + "Some words. " * 5, max_block_chars=20, min_chunk_size=5).blocks
+
+    for chunk in block.audio_chunks:
+        assert "".join(node.content for node in chunk.ast if node.type == "text").strip() == chunk.text

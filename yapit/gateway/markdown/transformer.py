@@ -622,6 +622,8 @@ def split_with_spans(
 
     Returns audio_chunks with per-chunk AST slices.
     """
+    # The AST starts where the text does before it is stripped
+    lead = len(text) - len(text.lstrip())
     text = text.strip()
     chunk_ranges = splitter.get_chunk_ranges(text)
 
@@ -640,9 +642,10 @@ def split_with_spans(
 
         # For the last chunk, extend end to include trailing 0-length display elements
         is_last = i == len(chunk_ranges) - 1
-        ast_end = max(chunk_end, ast_len) if is_last else chunk_end
+        ast_start = lead + chunk_start if i else 0
+        ast_end = max(lead + chunk_end, ast_len) if is_last else lead + chunk_end
 
-        sliced_ast = slice_ast(ast, chunk_start, ast_end, to_the_end=is_last)
+        sliced_ast = slice_ast(ast, ast_start, ast_end, to_the_end=is_last)
         audio_chunks.append(AudioChunk(text=chunk_text, audio_block_idx=idx, ast=sliced_ast))
 
     return audio_chunks
