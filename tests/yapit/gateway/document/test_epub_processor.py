@@ -451,5 +451,5 @@ class TestSizeLimits:
     async def test_book_pandoc_cannot_convert_within_its_memory_fails_alone(self, monkeypatch):
         content = make_epub("<p>word</p>" * 100_000)
         monkeypatch.setattr(epub, "PANDOC_MEMORY_LIMIT", 64 * 2**20)
-        with pytest.raises(RuntimeError, match="out of memory"):
+        with pytest.raises(RuntimeError, match="out of memory|Cannot allocate memory"):
             _ = [r async for r in extract(content)]
