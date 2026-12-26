@@ -53,6 +53,7 @@ async def test_finished_audio_and_its_word_timestamps_reach_the_disk(app, persis
 async def test_audio_that_finishes_after_a_quiet_time_is_still_persisted(app, persisted, monkeypatch):
     redis, cache = app.state.redis_client, app.state.audio_cache
     monkeypatch.setattr(cache_persister, "BLOCK_S", 0.01)
+    await finish(redis, "expired", None)
     quiet = asyncio.Event()
 
     class Redis:

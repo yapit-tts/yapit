@@ -33,9 +33,15 @@ from .test_audio_job import QUEUE, create_document
 
 
 class Reader(SynthAdapter):
+    """Speaks a block once `tab` was told that it is queued, which a real voice always takes longer than."""
+
+    def __init__(self, tab: "Tab"):
+        self.tab = tab
+
     async def initialize(self) -> None: ...
 
     async def synthesize(self, text: str, **_kwargs) -> bytes:
+        await asyncio.wait_for(self.tab.told_queued.acquire(), timeout=10)
         if "2" in text:
             raise RuntimeError("out of memory")
         return b"" if "3" in text else f"OggS {text}".encode()
@@ -55,6 +61,7 @@ class Tab:
         self.from_gateway: asyncio.Queue = asyncio.Queue()
         self.gone: Exception | None = None
         self.found_gone = asyncio.Event()
+        self.told_queued = asyncio.Semaphore(0)
 
     def say(self, message: dict | str) -> None:
         text = message if isinstance(message, str) else json.dumps(message)
@@ -81,6 +88,8 @@ async def open_tab(app):
             raise tab.gone
         if message["type"] == "websocket.send":
             tab.from_gateway.put_nowait(message)
+            if json.loads(message["text"]).get("status") == "queued":
+                tab.told_queued.release()
 
     scope = {
         "type": "websocket",
@@ -125,10 +134,10 @@ async def running(*loops):
 
 
 @pytest.fixture
-async def synthesis_running(app, _test_settings):
+async def synthesis_running(app, tab, _test_settings):
     async with running(
         run_result_consumer(app.state.redis_client),
-        run_tts_worker(_test_settings.redis_url, "kokoro", Reader(), "worker"),
+        run_tts_worker(_test_settings.redis_url, "kokoro", Reader(tab), "worker"),
     ):
         yield
 
@@ -473,3 +482,16 @@ async def test_the_result_consumer_goes_on_after_a_result_it_cannot_read_or_use(
 
     assert {a["block_idx"]: a["status"] for a in answers} == {0: "error", 1: "cached"}
     assert await redis.xlen(TTS_BILLING_STREAM) == 1
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [{"text": "other"}, {"model_slug": "other"}, {"voice_slug": "other"}, {"parameters": {"voice": "a", "speed": 2.0}}],
+    ids=["text", "model", "voice", "speed"],
+)
+def test_audio_is_shared_only_by_what_sounds_the_same(changed):
+    spoken = {"text": "a", "model_slug": "kokoro", "voice_slug": "a", "parameters": {"voice": "a", "speed": 1.0}}
+    same = spoken | {"parameters": {"speed": 1.0, "voice": "a"}}
+
+    assert BlockVariant.get_hash(**same) == BlockVariant.get_hash(**spoken)
+    assert BlockVariant.get_hash(**spoken | changed) != BlockVariant.get_hash(**spoken)
