@@ -14,12 +14,12 @@ from google.genai import types
 from sqlmodel import select
 
 from yapit.gateway.api.v1 import documents
-from yapit.gateway.auth import User, authenticate
+from yapit.gateway.auth import User, authenticate, authenticate_optional
 from yapit.gateway.document import batch_poller
 from yapit.gateway.document.batch_poller import BatchPoller
 from yapit.gateway.document.processors.gemini import GeminiExtractor, create_gemini_config
 from yapit.gateway.document.types import ExtractedPage
-from yapit.gateway.domain_models import UsageLog
+from yapit.gateway.domain_models import SubscriptionStatus, UsageLog, UserSubscription
 from yapit.gateway.reservations import get_reservation
 
 from ..yolo_stand_in import figure, yolo_worker
@@ -36,6 +36,8 @@ class Gemini:
         self.refusal: Exception | None = None
         self.uploaded: list[dict] = []
         self.results: list[dict | None] = []
+        self.batches: list[str] = []
+        self.finished: dict[str, list[dict]] = {}
         self.polls = 0
         self.aio = SimpleNamespace(
             files=SimpleNamespace(upload=self.upload, download=self.download),
@@ -50,22 +52,23 @@ class Gemini:
 
     async def create(self, model: str, src: str, config) -> types.BatchJob:
         assert src == "files/requests"
-        return self.job()
+        self.batches.append(f"batches/{len(self.batches) + 1}")
+        return self.job(self.batches[-1])
 
     async def get(self, name: str) -> types.BatchJob:
-        assert name == "batches/1"
+        assert name in self.batches
         self.polls += 1
-        return self.job()
+        return self.job(name)
 
     async def download(self, file: str) -> bytes:
-        assert file == "files/results"
-        return "\n".join(json.dumps(line) if line else "" for line in self.results).encode()
+        results = self.finished.get(file.removeprefix("files/results/"), self.results)
+        return "\n".join(json.dumps(line) if line else "" for line in results).encode()
 
-    def job(self) -> types.BatchJob:
+    def job(self, name: str) -> types.BatchJob:
         return types.BatchJob(
-            name="batches/1",
-            state=types.JobState(self.state),
-            dest=types.BatchJobDestination(file_name="files/results"),
+            name=name,
+            state=types.JobState("JOB_STATE_SUCCEEDED" if name in self.finished else self.state),
+            dest=types.BatchJobDestination(file_name=f"files/results/{name}"),
         )
 
     def finish(self, *results: dict | None) -> None:
@@ -285,6 +288,108 @@ async def test_a_batch_is_shown_to_who_submitted_it_only(client, app, as_subscri
     assert response.status_code == 404
 
 
+def sign_in_as(app, user_id: str) -> None:
+    for dependency in (authenticate, authenticate_optional):
+        app.dependency_overrides[dependency] = lambda: User(id=user_id, is_anonymous=False)
+
+
+async def test_two_readers_submitting_one_file_each_get_their_document_and_pay_for_their_own_batch(
+    client, app, session, subscribed_user, gemini, poller
+):
+    first, second = subscribed_user["user_id"], "second-reader"
+    subscription = subscribed_user["subscription"]
+    session.add(
+        UserSubscription(
+            user_id=second,
+            plan_id=subscribed_user["plan"].id,
+            status=SubscriptionStatus.active,
+            current_period_start=subscription.current_period_start,
+            current_period_end=subscription.current_period_end,
+        )
+    )
+    await session.commit()
+    prepared = await _upload(client, 2)
+
+    sign_in_as(app, first)
+    submitted = await submit(client, app, prepared)
+    sign_in_as(app, second)
+    await submit(client, app, prepared, pages=[1])
+
+    async def seen_by(reader: str) -> dict:
+        sign_in_as(app, reader)
+        return await status(client, submitted)
+
+    assert [((s := await seen_by(r))["status"], s["total_pages"]) for r in (first, second)] == [
+        ("PENDING", 2),
+        ("PENDING", 1),
+    ]
+
+    gemini.finished["batches/2"] = [page(1, "Read for the second.", TOKENS)]
+    await poller.poll()
+    assert (await seen_by(first))["status"] == "PENDING"
+    assert await text(client, (await seen_by(second))["document_id"]) == "Read for the second."
+
+    gemini.finished["batches/1"] = [page(0, usage=TOKENS), page(1, "Read for the first.", TOKENS)]
+    await poller.poll()
+    await poller.poll()
+    assert await text(client, (await seen_by(first))["document_id"]) == "Batch page 0.\n\nRead for the first."
+
+    billed = (await session.exec(select(UsageLog))).all()
+    a_page = 1000 + 6 * (200 + 50)
+    assert sorted((b.user_id, b.details["batch_job"], b.details["page_idx"], b.amount) for b in billed) == [
+        (second, "batches/2", 1, a_page),
+        (first, "batches/1", 0, a_page),
+        (first, "batches/1", 1, a_page),
+    ]
+    for reader in (first, second):
+        assert await get_reservation(app.state.redis_client, reader, submitted["content_hash"]) is None
+
+
+async def test_a_batch_an_older_gateway_submitted_still_becomes_its_readers_document(
+    client, app, session, as_subscribed_user, gemini, poller
+):
+    redis = app.state.redis_client
+    reader, content_hash = as_subscribed_user.id, "ab" * 32
+    # What the gateway wrote while it stored batches by the file alone (d0c9732)
+    record = {
+        "job_name": "batches/old",
+        "user_id": reader,
+        "content_hash": content_hash,
+        "total_pages": 1,
+        "submitted_at": "2026-12-26T12:00:00+00:00",
+        "status": "PENDING",
+        "title": "Book",
+        "content_type": "application/pdf",
+        "file_size": 1000,
+        "pages_requested": [0],
+        "pages_submitted": [0],
+        "figure_urls_by_page": {},
+        "is_public": False,
+        "prompt_hash": None,
+        "poll_count": 7,
+        "document_id": None,
+        "error": None,
+    }
+    await redis.set(f"batch:{content_hash}", json.dumps(record))
+    await redis.sadd("active_batch_jobs", content_hash)
+    gemini.batches.append("batches/old")
+    submitted = {"content_hash": content_hash}
+    assert (await status(client, submitted))["status"] == "PENDING"
+
+    gemini.finish(page(0, usage=TOKENS))
+    await poller.poll()
+    await poller.poll()
+
+    done = await status(client, submitted)
+    assert (done["status"], gemini.polls) == ("SUCCEEDED", 1)
+    assert await text(client, done["document_id"]) == "Batch page 0."
+    [billed] = (await session.exec(select(UsageLog))).all()
+    assert billed.user_id == reader
+
+    sign_in_as(app, "someone-else")
+    assert (await client.get(f"/v1/documents/batch/{content_hash}/status")).status_code == 404
+
+
 async def test_a_batch_gemini_could_not_be_asked_about_is_asked_about_again(
     client, app, as_subscribed_user, gemini, poller
 ):
@@ -306,12 +411,15 @@ async def test_a_batch_gemini_could_not_be_asked_about_is_asked_about_again(
 
 async def test_a_batch_whose_record_expired_is_asked_about_no_more(client, app, as_subscribed_user, gemini, poller):
     submitted = await submit(client, app)
-    await app.state.redis_client.delete(f"batch:{submitted['content_hash']}")
+    redis = app.state.redis_client
+    [record] = await redis.keys("batch_job:*")
+    await redis.delete(record)
 
     await poller.poll()
 
     assert gemini.polls == 0
-    assert await app.state.redis_client.smembers("active_batch_jobs") == set()
+    assert (await client.get(f"/v1/documents/batch/{submitted['content_hash']}/status")).status_code == 404
+    assert await redis.keys("active_batch_jobs*") == []
 
 
 async def test_a_document_submitted_again_in_vain_is_asked_about_no_more(

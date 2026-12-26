@@ -195,7 +195,7 @@ async def handle_batch_failure(
 
     job.error = error or f"Job ended with status: {job.status}"
     await save_batch_job(redis, job)
-    await remove_from_active_set(redis, job.content_hash)
+    await remove_from_active_set(redis, job)
 
     await log_event(
         "batch_job_failed",
@@ -273,7 +273,7 @@ class BatchPoller:
                 job.status = BatchJobStatus.FAILED
                 await handle_batch_failure(job, self._redis, "No page could be extracted. Please try again.")
                 return
-            await remove_from_active_set(self._redis, job.content_hash)
+            await remove_from_active_set(self._redis, job)
 
         elif job.status in (BatchJobStatus.FAILED, BatchJobStatus.EXPIRED):
             await handle_batch_failure(job, self._redis)
