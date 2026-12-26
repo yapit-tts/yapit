@@ -895,7 +895,9 @@ class DocumentTransformer:
     def _annotates_math(self, node: SyntaxTreeNode) -> bool:
         """Whether node is the paragraph right after display math that says what the math does not."""
         math = node.previous_sibling
-        return math is not None and math.type == "math_block" and self._is_speak_only_paragraph(node)
+        return (
+            math is not None and math.type in ("math_block", "math_block_label") and self._is_speak_only_paragraph(node)
+        )
 
     def _is_speak_only_paragraph(self, node: SyntaxTreeNode) -> bool:
         """Check if paragraph contains only <yap-speak>...</yap-speak>."""
@@ -1000,14 +1002,12 @@ class DocumentTransformer:
             "table": self._transform_table,
             "hr": self._transform_hr,
             "math_block": self._transform_math,
+            "math_block_label": self._transform_math,
             "footnote_block": self._transform_footnote_block,
             "html_block": self._transform_html_block,
         }
 
-        handler = handlers.get(node.type)
-        if handler:
-            return handler(node)
-        return []
+        return handlers[node.type](node)
 
     def _transform_heading(self, node: SyntaxTreeNode) -> list[ContentBlock]:
         """Transform heading node."""

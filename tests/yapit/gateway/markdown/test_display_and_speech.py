@@ -304,3 +304,11 @@ def test_a_note_written_inside_the_text_is_a_note():
     notes = {note.label: (ast_text(note.blocks[0].ast), note.has_ref) for note in doc.blocks[-1].items}
     assert refs == ["note-1", "note-2", "1"]
     assert notes == {"note-1": ("two", True), "note-2": ("three", True), "1": ("Named.", True)}
+
+
+def test_a_numbered_equation_is_shown_and_says_its_annotation():
+    doc = transform("Text\n\n$$\nx = 1\n$$ (3)\n\n<yap-speak>x is one</yap-speak>")
+
+    assert [block.type for block in doc.blocks] == ["paragraph", "math"]
+    assert doc.blocks[1].content == "x = 1"
+    assert doc.get_audio_blocks() == ["Text", "x is one"]
