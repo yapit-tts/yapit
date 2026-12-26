@@ -35,6 +35,7 @@ from yapit.contracts import (
 from yapit.gateway.api.v1.ws import BlockStatus, WSBlockStatus
 from yapit.gateway.backoff import Backoff
 from yapit.gateway.metrics import log_error, log_event
+from yapit.queue import pop_entry
 
 AUDIO_CACHE_TTL_S = 300
 POLL_S = 5
@@ -66,11 +67,10 @@ async def run_result_consumer(redis: Redis) -> None:
     backoff = Backoff()
     while True:
         try:
-            result = await redis.brpop(TTS_RESULTS, timeout=POLL_S)
-            if result is None:
+            result_json = await pop_entry(redis, TTS_RESULTS, timeout=POLL_S)
+            if result_json is None:
                 continue
 
-            _, result_json = result
             worker_result = WorkerResult.model_validate_json(result_json)
             task = asyncio.create_task(_process_result(redis, worker_result))
             _background_tasks.add(task)
@@ -80,6 +80,7 @@ async def run_result_consumer(redis: Redis) -> None:
 
         except asyncio.CancelledError:
             logger.info("Result consumer shutting down")
+            await asyncio.gather(*_background_tasks, return_exceptions=True)
             raise
         except Exception as e:
             logger.exception(f"Error in result consumer: {e}")

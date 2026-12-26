@@ -2,6 +2,7 @@
 
 import asyncio
 
+from tests.deadline import NEVER_S
 from yapit.contracts import TTS_AUDIO_CACHE, TTS_PERSIST, TTS_TIMESTAMPS_CACHE
 from yapit.gateway import cache_persister
 from yapit.gateway.cache_persister import run_cache_persister
@@ -53,7 +54,7 @@ async def test_audio_that_finishes_after_a_quiet_time_is_still_persisted(app, pe
             return work
 
     async with running(run_cache_persister(Redis(), cache)):
-        await asyncio.wait_for(quiet.wait(), timeout=10)
+        await asyncio.wait_for(quiet.wait(), timeout=NEVER_S)
         await finish(redis, "late", b"OggS")
         await persisted(1)
 

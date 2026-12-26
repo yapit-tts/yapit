@@ -5,7 +5,10 @@ import runpy
 from types import SimpleNamespace
 
 import pytest
+import redis.asyncio as redis
 
+from tests.deadline import NEVER_S
+from yapit.contracts import TTS_BILLING_STREAM
 from yapit.gateway import db, synthesis
 from yapit.gateway.cache_persister import run_cache_persister
 from yapit.gateway.domain_models import BlockVariant, Document, TTSModel, Voice
@@ -50,8 +53,19 @@ def warm_cache(_test_settings, tmp_path, monkeypatch):
     return run_beside_the_gateway
 
 
-def answers_after(seconds: float) -> SimpleNamespace:
-    return SimpleNamespace(sleep=lambda _interval: asyncio.sleep(seconds))
+@pytest.fixture
+def until_more_is_spoken(_test_settings):
+    """Stands in for the wait between two looks for a block's audio: ends once another block has audio."""
+    last_heard = ["0"]
+
+    async def sleep(_interval: float) -> None:
+        async with redis.from_url(_test_settings.redis_url) as client:
+            heard = await client.xread({TTS_BILLING_STREAM: last_heard[-1]}, count=1, block=NEVER_S * 1000)
+        assert heard, "no block got audio"
+        [[_stream, [(entry_id, _)]]] = heard
+        last_heard.append(entry_id)
+
+    return sleep
 
 
 async def pinned(cache) -> set[str]:
@@ -60,9 +74,9 @@ async def pinned(cache) -> set[str]:
 
 
 async def test_previews_and_showcase_documents_are_synthesized_once_and_then_pinned(
-    app, session, _test_settings, warm_cache, persisted, monkeypatch
+    app, session, _test_settings, warm_cache, persisted, until_more_is_spoken, monkeypatch
 ):
-    monkeypatch.setattr(synthesis, "asyncio", answers_after(0.05))
+    monkeypatch.setattr(synthesis, "asyncio", SimpleNamespace(sleep=until_more_is_spoken))
     model = TTSModel(slug="kokoro", name="Kokoro")
     english, spanish = Voice(slug="af_heart", name="Heart", lang="en-us"), Voice(slug="ef_dora", name="Dora", lang="es")
     model.voices = [english, spanish, Voice(slug="af_old", name="Old", lang="en-us", is_active=False)]
@@ -107,6 +121,6 @@ async def test_previews_and_showcase_documents_are_synthesized_once_and_then_pin
 
 
 async def test_warming_without_a_worker_fails(session, kokoro, warm_cache, monkeypatch):
-    monkeypatch.setattr(synthesis, "asyncio", answers_after(0))
+    monkeypatch.setattr(synthesis, "asyncio", SimpleNamespace(sleep=lambda _interval: asyncio.sleep(0)))
 
     assert await warm_cache() == 1

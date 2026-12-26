@@ -13,6 +13,7 @@ from contextlib import contextmanager
 import pytest
 from loguru import logger
 
+from tests.deadline import NEVER_S
 from yapit.gateway import metrics
 
 
@@ -72,13 +73,13 @@ async def stop_writer():
         await asyncio.gather(metrics._writer_task, return_exceptions=True)
 
 
-async def eventually(cond, timeout=2.0):
-    deadline = time.monotonic() + timeout
+async def eventually(cond):
+    deadline = time.monotonic() + NEVER_S
     while time.monotonic() < deadline:
         if cond():
             return
         await asyncio.sleep(0.01)
-    raise AssertionError("condition not met within timeout")
+    raise AssertionError(f"condition not met within {NEVER_S}s")
 
 
 @contextmanager

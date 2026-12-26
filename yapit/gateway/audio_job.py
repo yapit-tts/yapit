@@ -56,6 +56,7 @@ from yapit.gateway.synthesis import (
     record_evicted,
     request_synthesis,
 )
+from yapit.queue import pop_entry
 
 SLICE_SIZE = 16
 STATE_TTL_S = 24 * 3600
@@ -336,11 +337,11 @@ async def top_up(redis: Redis, cache: Cache, settings: Settings, user_id: str) -
 
 
 async def _collect_wakes(redis: Redis) -> set[str]:
-    result = await redis.brpop(AUDIO_JOB_WAKE, timeout=RECONCILE_INTERVAL_S)
-    if result is None:
+    first = await pop_entry(redis, AUDIO_JOB_WAKE, timeout=RECONCILE_INTERVAL_S)
+    if first is None:
         return set()
     more = await redis.rpop(AUDIO_JOB_WAKE, MAX_WAKE_BATCH - 1) or []
-    return {result[1].decode(), *(raw.decode() for raw in more)}
+    return {first.decode(), *(raw.decode() for raw in more)}
 
 
 async def _reconcile(redis: Redis, cache: Cache, settings: Settings) -> None:
