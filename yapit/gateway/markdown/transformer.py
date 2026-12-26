@@ -642,7 +642,7 @@ def split_with_spans(
         is_last = i == len(chunk_ranges) - 1
         ast_end = max(chunk_end, ast_len) if is_last else chunk_end
 
-        sliced_ast = slice_ast(ast, chunk_start, ast_end)
+        sliced_ast = slice_ast(ast, chunk_start, ast_end, to_the_end=is_last)
         audio_chunks.append(AudioChunk(text=chunk_text, audio_block_idx=idx, ast=sliced_ast))
 
     return audio_chunks
@@ -651,14 +651,15 @@ def split_with_spans(
 # === AST SLICING ===
 
 
-def slice_ast(ast: list[InlineContent], start: int, end: int) -> list[InlineContent]:
+def slice_ast(ast: list[InlineContent], start: int, end: int, to_the_end: bool = True) -> list[InlineContent]:
     """Slice AST to extract content between character positions.
 
     Handles nested formatting - if a split falls inside a bold/italic span,
     the span is properly closed in the first chunk and reopened in the second.
 
     0-length nodes (math, footnote refs) need special handling at boundaries:
-    they should be included when at the start or end of a range, not skipped.
+    they are included at the start of a range, and at its end only where no other range
+    goes on from there (to_the_end), so that two ranges side by side show them once.
     """
     result: list[InlineContent] = []
     pos = 0
@@ -673,8 +674,8 @@ def slice_ast(ast: list[InlineContent], start: int, end: int) -> list[InlineCont
             pos = node_end
             continue
 
-        # Stop if we're past our range (use > not >= to include 0-length nodes at boundary)
-        if pos > end:
+        # Stop if we're past our range. A 0-length node at its end is not past it, unless the next range takes it.
+        if pos > end or (pos == end and pos > start and (node_len > 0 or not to_the_end)):
             break
 
         # Calculate overlap
@@ -693,6 +694,7 @@ def slice_ast(ast: list[InlineContent], start: int, end: int) -> list[InlineCont
 
 def slice_inline_node(node: InlineContent, start: int, end: int) -> list[InlineContent]:
     """Slice a single inline node at given character positions."""
+    to_the_end = end == get_inline_length(node)
     match node:
         case TextContent():
             content = node.content[start:end]
@@ -701,16 +703,16 @@ def slice_inline_node(node: InlineContent, start: int, end: int) -> list[InlineC
             content = node.content[start:end]
             return [CodeSpanContent(content=content)] if content else []
         case StrongContent():
-            inner = slice_ast(node.content, start, end)
+            inner = slice_ast(node.content, start, end, to_the_end)
             return [StrongContent(content=inner)] if inner else []
         case EmphasisContent():
-            inner = slice_ast(node.content, start, end)
+            inner = slice_ast(node.content, start, end, to_the_end)
             return [EmphasisContent(content=inner)] if inner else []
         case StrikethroughContent():
-            inner = slice_ast(node.content, start, end)
+            inner = slice_ast(node.content, start, end, to_the_end)
             return [StrikethroughContent(content=inner)] if inner else []
         case LinkContent():
-            inner = slice_ast(node.content, start, end)
+            inner = slice_ast(node.content, start, end, to_the_end)
             return [LinkContent(href=node.href, title=node.title, content=inner)] if inner else []
         case InlineImageContent():
             # Images are atomic - include whole thing if start of slice

@@ -334,3 +334,33 @@ def test_a_note_named_only_in_struck_text_or_an_inner_list_has_its_ref(ref):
     [note] = transform(f"{ref}\n\n[^1]: Note.").blocks[-1].items
 
     assert note.has_ref
+
+
+def leaves(nodes) -> list[tuple[str, str]]:
+    """What is shown, in order: each letter, and each thing that is no text once."""
+    found = []
+    for node in nodes:
+        if node.type in ("text", "code_span", "speak"):
+            found += [(node.type, letter) for letter in node.content]
+        elif node.type in ("strong", "emphasis", "strikethrough", "link"):
+            found += leaves(node.content)
+        else:
+            found.append((node.type, node.model_dump_json()))
+    return found
+
+
+INLINE = ["$x$", "![A cat](c.png)", "[^1]", "<yap-show>$y$</yap-show>", "word", "word. ", ", ", " ", "`code`", "  \n"]
+
+
+def test_cutting_a_paragraph_shows_all_of_it_and_nothing_twice():
+    rng = random.Random(0)
+    wraps = ["{}", "{}", "**{}**", "*a{}b*", "[{}](https://a.b)"]
+    cut = 0
+    for _ in range(2000):
+        parts = [rng.choice(wraps).format("".join(rng.choices(INLINE, k=rng.randint(1, 5)))) for _ in range(6)]
+        md = "".join(parts) + "\n\n[^1]: Note."
+        block = transform(md, max_block_chars=12, min_chunk_size=2).blocks[0]
+        if len(block.audio_chunks) > 1:
+            cut += 1
+            assert leaves(node for chunk in block.audio_chunks for node in chunk.ast) == leaves(block.ast), md
+    assert cut > 1000
