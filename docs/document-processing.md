@@ -105,7 +105,7 @@ Words hyphenated at a line end are put back together (`hyphenation.py`): the res
 
 `yapit/gateway/document/processors/epub.py`
 
-Pandoc (system binary, installed in gateway Dockerfile) converts EPUB→markdown including MathML→LaTeX. Significant post-processing needed because pandoc passes through a lot of EPUB-specific HTML cruft and has a known bug with cross-file footnotes ([[pandoc-epub-footnotes-bug]], [#5531](https://github.com/jgm/pandoc/issues/5531)). Footnotes are extracted directly from the EPUB ZIP and matched to inline refs by suffix ID matching. Three footnote patterns handled (old-style HTML, EPUB3 semantic, InDesign per-chapter).
+Pandoc (system binary, installed in gateway Dockerfile) converts EPUB→markdown including MathML→LaTeX. It runs sandboxed and twice: EPUB to its JSON document tree, where the processor points each image at the file in the book's ZIP, then tree to markdown. [[security]] says what that keeps out. Significant post-processing needed because pandoc passes through a lot of EPUB-specific HTML cruft and has a known bug with cross-file footnotes ([[pandoc-epub-footnotes-bug]], [#5531](https://github.com/jgm/pandoc/issues/5531)). Footnotes are extracted directly from the EPUB ZIP and matched to inline refs by suffix ID matching. Three footnote patterns handled (old-style HTML, EPUB3 semantic, InDesign per-chapter).
 
 **Known limitations:** `<sub>`/`<sup>` not rendered (task `2026-03-20-sub-sup-ast-support`), no AI path, publisher metadata not hidden.
 

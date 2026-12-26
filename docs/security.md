@@ -22,6 +22,13 @@ See [[security-audits]] for the consolidated findings, fix verification, and acc
 - **Playwright must also use the proxy** — `browser.new_context(proxy={"server": "http://smokescreen:4750"})`. Without this, `page.goto()` bypasses Smokescreen and can reach internal Docker services. Fixed in `174c47d`.
 - Application-level IP validation is insufficient for SSRF (DNS rebinding). Smokescreen was chosen over code-level IP validation because DNS rebinding defeats any application-level check.
 
+## Uploaded EPUBs
+
+- **Pandoc converts a book with `--sandbox`** and gets it on stdin, so nothing a book names is opened or fetched: no file of the gateway's, no address. It writes no files either.
+- **The gateway takes a book's images itself**, from the uploaded ZIP held in memory. An image reference is looked up among the ZIP's entry names, never on disk, and a symbolic link in the ZIP is not followed. A `data:` image is decoded from the text. A reference to anything else becomes the image's alt text, so it reaches neither the gateway nor a reader's browser.
+- **Size limits** on the ZIP's entry count and uncompressed size, read from its directory, reject decompression bombs before pandoc runs, and each pandoc run has a timeout.
+- `tests/yapit/gateway/document/test_epub_processor.py` holds this with the pandoc on `PATH`; the tests are skipped where there is none.
+
 ## Frontend Security
 
 - **No `dangerouslySetInnerHTML`** anywhere. Frontend uses a typed AST renderer — backend parses markdown into AST, frontend renders via React components. Unknown node types return `null`. Raw `html_inline` nodes dropped in `transformer.py`.
