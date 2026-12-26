@@ -31,7 +31,7 @@ Compose files — **prod is standalone, not an overlay on base**:
 - `docker-compose.selfhost.yml` — Self-hosting overlay on base (Alembic migrations, no billing, no SOPS)
 - `docker-compose.worker.yml` — External GPU workers (connects to prod Redis via Tailscale). A worker host failing the deploy with `unresolvable CDI devices nvidia.com/gpu=all` has an nvidia kernel module older than the userspace driver its last NixOS switch installed, so the CDI generator found no working NVML and wrote no spec — the host needs a reboot, not a regenerated spec.
 
-### External Workers
+### External workers
 
 `make deploy` updates the workers on each host in `WORKER_HOSTS` over ssh, as max, by calling `sudo -n yapit-workers-update <service>...` with `WORKER_REDIS_URL` on stdin.
 That root-owned command pulls the services' `:latest` images and recreates the containers that changed, and max's account can run it without standing root there.

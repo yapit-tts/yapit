@@ -264,7 +264,7 @@ Work through these in order. Every distinct error message in the window ends up 
 
 Before writing up an incident, match it against RECENT COMMITS. An incident that a deployed commit fixes is not news: leave it out of the report entirely, including the summary and the status line.
 
-Judge the match on substance. `git show <sha>` gives the full message and diff, and this checkout is the code the fix landed in: read both until you can name the failing path the commit changed. Two things break a match, and both belong in the report: no shipped or shipped-unverified DEPLOYS line deploys the commit or a later one yet (the bug is still live; say the fix awaits deploy), or the failure recurs after that deploy (the fix did not take).
+Judge the match on substance. `git show <sha>` gives the full message and diff, and this checkout is the code the fix landed in: read both until you can name the failing path the commit changed. Two things break a match, and both belong in the report: no shipped, shipped-workers-behind or shipped-unverified DEPLOYS line deploys the commit or a later one yet (the bug is still live; say the fix awaits deploy; a shipped-workers-behind line does not deploy a worker fix to the hosts it names after |), or the failure recurs after that deploy (the fix did not take).
 
 Recovery is not a fix. An outage that ended, a loop that came back after a restart, or a queue that drained, with no commit behind it, stays in the report as an issue.
 

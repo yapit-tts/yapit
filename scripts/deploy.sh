@@ -214,7 +214,7 @@ VERIFIED=1
 #
 # Example: WORKER_HOSTS="pc:kokoro-gpu,yolo-gpu cloudbox:kokoro-cpu"
 #
-# What a worker host has to provide: docs/infrastructure.md, External Workers.
+# What a worker host has to provide: docs/infrastructure.md, External workers.
 PINNED_COMPOSE=/etc/yapit/docker-compose.worker.yml
 
 # Updates the services on the host; on failure, prints why on stdout.
@@ -224,7 +224,7 @@ update_workers() {
   if [ "$rc" = 255 ]; then echo "ssh failed"; return 1
   elif [ "$rc" != 0 ]; then echo "cannot read $PINNED_COMPOSE there"; return 1
   elif [ "$pinned" != "$(cat docker-compose.worker.yml)" ]; then
-    echo "it pins another docker-compose.worker.yml: move the pin in its NixOS config"
+    echo "it pins another docker-compose.worker.yml (move the pin in its NixOS config)"
     return 1
   fi
   last=$(printf '%s\n' "$WORKER_REDIS_URL" \

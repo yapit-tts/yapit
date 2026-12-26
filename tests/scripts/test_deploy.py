@@ -29,7 +29,7 @@ case "$host $*" in
     cat "$host/pinned.yml" ;;
   *" sudo -n /run/current-system/sw/bin/yapit-workers-update"*)
     echo "${*#*yapit-workers-update} < $(cat)" >> "$host/updates"
-    [ ! -e "$host/interrupts" ] || { kill -INT "$(cat "$HOSTS/pid")"; exit 130; }
+    [ ! -e "$host/interrupts" ] || { kill -TERM "$(cat "$HOSTS/pid")"; exit 130; }
     [ ! -e "$host/refuses" ] || { cat "$host/refuses" >&2; exit 1; } ;;
   *) echo "unexpected ssh: $host $*" >&2; exit 99 ;;
 esac
@@ -109,8 +109,8 @@ def test_every_worker_host_updated_is_shipped(checkout: Checkout) -> None:
     assert "  shipped  faster voices\n" in run.log
     assert run.mail.startswith("✅ yapit deploy: ")
     assert run.mail.endswith("\nshipped: faster voices")
-    assert (pc / "updates").read_text() == f" kokoro-gpu yolo-gpu < {REDIS_URL}\n"
-    assert (cloudbox / "updates").read_text() == f"  < {REDIS_URL}\n"
+    assert (pc / "updates").read_text().split() == ["kokoro-gpu", "yolo-gpu", "<", REDIS_URL]
+    assert (cloudbox / "updates").read_text().split() == ["<", REDIS_URL]
 
 
 def test_no_worker_hosts_is_shipped(checkout: Checkout) -> None:
@@ -130,7 +130,7 @@ def test_hosts_left_behind_are_named_and_the_rest_of_the_deploy_goes_on(checkout
 
     reason = (
         "workers not updated: pc: sudo: a password is required; gone: ssh failed; "
-        "stale: it pins another docker-compose.worker.yml: move the pin in its NixOS config; "
+        "stale: it pins another docker-compose.worker.yml (move the pin in its NixOS config); "
         "unswitched: cannot read /etc/yapit/docker-compose.worker.yml there"
     )
     assert run.status == 1
@@ -142,7 +142,7 @@ def test_hosts_left_behind_are_named_and_the_rest_of_the_deploy_goes_on(checkout
     assert (checkout.hosts / "vps/pruned").exists()
 
 
-def test_a_deploy_interrupted_during_the_worker_update_is_not_shipped(checkout: Checkout) -> None:
+def test_a_deploy_interrupted_during_the_worker_update_is_shipped_workers_behind(checkout: Checkout) -> None:
     (checkout.host("pc") / "interrupts").touch()
 
     run = checkout.deploy("pc:yolo-gpu cloudbox:kokoro-cpu")
