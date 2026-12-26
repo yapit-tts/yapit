@@ -40,7 +40,7 @@ docker exec yapit-postgres-1 psql -U yapit -d yapit -c \
 
 # Usage periods
 docker exec yapit-postgres-1 psql -U yapit -d yapit -c \
-  "SELECT * FROM usageperiod ORDER BY created DESC LIMIT 5;"
+  "SELECT * FROM usageperiod ORDER BY period_start DESC LIMIT 5;"
 ```
 
 ## Webhook Logs

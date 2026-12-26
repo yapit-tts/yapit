@@ -62,6 +62,7 @@ Production-ready Stripe Managed Payments integration with:
 |------|-----|
 | `yapit/gateway/api/v1/billing.py` | Webhooks, billing endpoints |
 | `yapit/gateway/billing_ops.py` | Core plan change logic (`apply_plan_change`) — shared by webhooks and billing sync |
+| `yapit/gateway/allowance.py` | Which month a subscriber is in, what is carried over into it |
 | `yapit/gateway/usage.py` | Waterfall consumption, limits, reservations |
 | `yapit/gateway/billing_sync.py` | Background reconciliation (hourly), point-of-decision sync |
 | `yapit/gateway/domain_models.py` | Plan, UserSubscription, UsagePeriod models |
@@ -82,13 +83,19 @@ Upgrades remain immediate with `always_invoice` proration. Stripe natively keeps
 
 **Grace period fields** (`grace_tier`, `grace_until`, `previous_plan_id`) have been dropped from the `UserSubscription` table (migration `86c4c0dd6eeb`).
 
-### UsagePeriod.plan_id — Correct Rollover After Plan Changes
+### Allowance Months: a Plan's Limits Are per Month (2026-12)
 
-Each `UsagePeriod` records which plan governed it (`plan_id` FK). This matters for rollover: when a period ends, unused capacity must be calculated against the plan that was active during that period, not the subscription's current plan (which may have just changed).
+Stripe's billing period is a month or a year, and `UserSubscription.current_period_*` is always Stripe's: the renewal and cancellation dates are read from it.
+`yapit/gateway/allowance.py` splits it into allowance months, one `UsagePeriod` row each, and everything that asks about usage goes through it:
 
-- Set on creation (checkout handler, invoice handler, and lazy-create path in `get_or_create_usage_period`)
-- Updated on mid-cycle upgrade (`_handle_subscription_updated`, `billing_sync`)
-- Rollover falls back to `subscription.plan` if NULL (old periods from before migration)
+- **`read_allowance`** says which month it is, what was used in it and what the rollover is. It writes nothing, so a month begins at the first reading that falls into it, with no job on a timer.
+- **`settle`** does the same under the subscription's row lock and stores it. Recording usage calls it, and so does every handler before it changes a subscription's status, plan or billing period: the ended months are worth what the *old* values say.
+- **`carry_over_renewed_period`** carries over the last month of a billing period, once its renewal invoice is paid. For a monthly plan that is the only month.
+
+The latest `UsagePeriod` row of a billing period says how far settling has got; months nobody used have no row.
+`UsagePeriod.plan_id` is the plan that governed the month, set when the row is created and on a plan change within the month.
+`UsagePeriod.carried_by_renewal` makes a renewal invoice count once, however often and in whatever order it is delivered.
+`UserSubscription.last_rollover_invoice_id` did that before December 2026 and is only read, for an invoice from then that is delivered again.
 
 ### Display-Only State: Stripe API vs Local DB
 
@@ -107,7 +114,7 @@ Replaced page-based billing with token-based to eliminate exploit vectors and ma
 **Token equivalents:** `input_tokens + (output_tokens × 6)` — Gemini output costs 6× input.
 
 **Waterfall consumption order:**
-1. Subscription limit (counter goes UP, resets each billing cycle)
+1. Subscription limit (counter goes UP, resets each allowance month)
 2. Rollover IF positive (skip if negative/debt)
 3. Purchased (pure pool, down to 0)
 4. Overflow → rollover debt (rollover goes more negative)
@@ -139,11 +146,12 @@ All handled via `scripts/stripe_setup.py` — upsert pattern, products, prices, 
 
 **Two testing layers:**
 
-1. **Deterministic unit/API-integration tests** (77 tests, no live Stripe calls):
+1. **Deterministic unit/API-integration tests** (no live Stripe calls):
    - `tests/yapit/gateway/api/test_billing_webhook.py` — Webhook handler logic, stale guards, invoice period handling
    - `tests/yapit/gateway/api/test_billing_endpoints.py` — Origin validation, "No such customer" retry, plan validation, trial eligibility
    - `tests/yapit/gateway/api/test_billing_handlers_matrix.py` — Plan change matrix (downgrade updates plan, upgrade updates plan + usage period, highest tier tracking)
    - `tests/yapit/gateway/api/test_billing_ordering.py` — Handler ordering convergence, idempotency (duplicate checkout/invoice), stale replay
+   - `tests/yapit/gateway/api/test_yearly_allowance.py` — Yearly against monthly over a year, delivery orders of a renewal, races into a new month, tier changes, ended access; `set_time` moves the clock
    - `tests/yapit/gateway/api/test_billing_sync.py` — `sync_subscription` drift detection/correction, "subscription gone" path
    - `tests/yapit/gateway/api/test_users_subscription_summary.py` — Cancellation flags (`cancel_at`, `cancel_at_period_end`)
    - `tests/yapit/gateway/api/test_usage.py` — Waterfall consumption, debt blocking, redis reservations, effective plan fallback
@@ -278,7 +286,7 @@ Fix: With Issue 1 fixed, script now reaches product updates. Re-run `stripe_setu
 ### Debugging Webhook Issues
 - **Webhook 500 errors** — Check gateway container logs for the actual traceback, not just Stripe dashboard/CLI status codes.
 - **Webhook event ordering** — Stripe doesn't guarantee order. `checkout.session.completed` and `customer.subscription.created` can race. We use PostgreSQL `INSERT ON CONFLICT` upserts by `user_id` to handle this atomically.
-- **Webhook idempotency** — Handlers must be idempotent (Stripe retries on non-2xx). We use database upserts for UserSubscription and UsagePeriod (with UniqueConstraint on `user_id, period_start`). No event ID tracking needed.
+- **Webhook idempotency** — Handlers must be idempotent (Stripe retries on non-2xx). UserSubscription is upserted; UsagePeriod rows are written under the subscription's row lock (see Allowance Months). No event ID tracking needed.
 - **subscription.deleted not found** — Idempotent no-op (200). Account deletion anonymizes `user_id` but keeps the row, so webhook lookups fall back to `stripe_subscription_id`. A delete-before-checkout race self-heals: checkout.completed fetches authoritative status from Stripe, and hourly billing sync reconciles any drift. (Previously 500'd to force Stripe retry — caused 3-day retry storms for deleted users.)
 
 ### Assumptions / Corners Cut
