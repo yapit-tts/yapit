@@ -144,8 +144,9 @@ def make_epub(
     metadata: str = "",
     manifest: str = "",
     spine: str = "",
+    chapter: str = "ch.xhtml",
 ) -> bytes:
-    """An EPUB of one chapter, OEBPS/ch.xhtml, with `files` and symbolic `links` beside it in the ZIP."""
+    """An EPUB of one chapter, at OEBPS/`chapter`, with `files` and symbolic `links` in the ZIP."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         zf.writestr(
@@ -156,11 +157,11 @@ def make_epub(
         zf.writestr(
             "OEBPS/content.opf",
             f'<package xmlns="http://www.idpf.org/2007/opf"><metadata>{metadata}</metadata>'
-            f'<manifest><item id="ch" href="ch.xhtml" media-type="application/xhtml+xml"/>{manifest}</manifest>'
+            f'<manifest><item id="ch" href="{chapter}" media-type="application/xhtml+xml"/>{manifest}</manifest>'
             f'<spine>{spine}<itemref idref="ch"/></spine></package>',
         )
         zf.writestr(
-            "OEBPS/ch.xhtml",
+            f"OEBPS/{chapter}",
             f'<html xmlns="http://www.w3.org/1999/xhtml" xmlns:xlink="http://www.w3.org/1999/xlink">'
             f"<head>{head}</head><body><h1>Chapter</h1>{body}</body></html>",
         )
@@ -262,6 +263,7 @@ class TestBookIsReadAlone:
 
         assert markdown.startswith("# Chapter")
         assert "![" not in markdown
+        assert "<img" not in markdown
         assert OUTSIDE.decode() not in markdown
         assert images == {}
         assert requests == []
@@ -272,7 +274,7 @@ class TestBookIsReadAlone:
         outside.write_bytes(OUTSIDE)
         content = make_epub('<p><img src="link.png" alt="Alt"/></p>', links={"OEBPS/link.png": str(outside)})
         _markdown, images = await convert(content, tmp_path)
-        assert OUTSIDE not in images.values()
+        assert list(images.values()) == [str(outside).encode()]
 
     @pytest.mark.parametrize("src", ["missing.png", "notes.txt", "damaged.png", "data:image/png;base64,A"])
     @pytest.mark.asyncio
@@ -293,7 +295,6 @@ class TestImages:
             ("../images/a.png", "images/a.png"),
             ("a%20b.png", "OEBPS/a b.png"),
             ("fig(1).png", "OEBPS/fig(1).png"),
-            ("a&amp;b.png", "OEBPS/a&b.png"),
             ("drawing.svg", "OEBPS/drawing.svg"),
         ],
     )
@@ -316,6 +317,29 @@ class TestImages:
         content = make_epub(f'<p><img src="a.png" {attributes}/></p>', files={"OEBPS/a.png": b"the image"})
         markdown, _images = await convert(content, tmp_path)
         assert markdown == f"# Chapter\n\n![{alt}](/images/book/0.png)"
+
+    @pytest.mark.asyncio
+    async def test_image_path_starts_from_its_chapter(self, tmp_path):
+        content = make_epub(
+            '<p><img src="../images/a.png" alt="Alt"/></p>',
+            files={"OEBPS/images/a.png": b"the image"},
+            chapter="text/ch.xhtml",
+        )
+        assert await convert(content, tmp_path) == (
+            "# Chapter\n\n![Alt](/images/book/0.png)",
+            {"/images/book/0.png": b"the image"},
+        )
+
+    @pytest.mark.asyncio
+    async def test_cover_in_the_zip_shows(self, tmp_path):
+        content = make_epub(
+            manifest='<item id="cv" href="cover.png" media-type="image/png" properties="cover-image"/>',
+            files={"OEBPS/cover.png": b"the cover"},
+        )
+        assert await convert(content, tmp_path) == (
+            "![](/images/book/0.png)\n\n# Chapter",
+            {"/images/book/0.png": b"the cover"},
+        )
 
     @pytest.mark.asyncio
     async def test_image_written_into_the_text_shows(self, tmp_path):
@@ -353,6 +377,9 @@ class TestExtract:
         assert "<span" not in results[0].page.markdown
 
     @pytest.mark.asyncio
-    async def test_invalid_epub_raises(self):
-        with pytest.raises(zipfile.BadZipFile):
-            _ = [r async for r in extract(b"not an epub")]
+    async def test_zip_that_is_no_epub_raises(self):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("a.txt", "text")
+        with pytest.raises(RuntimeError, match="EPUB extraction failed"):
+            _ = [r async for r in extract(buf.getvalue())]

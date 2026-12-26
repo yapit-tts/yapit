@@ -25,9 +25,9 @@ See [[security-audits]] for the consolidated findings, fix verification, and acc
 ## Uploaded EPUBs
 
 - **Pandoc converts a book with `--sandbox`** and gets it on stdin, so nothing a book names is opened or fetched: no file of the gateway's, no address. It writes no files either.
-- **The gateway takes a book's images itself**, from the uploaded ZIP held in memory. An image reference is looked up among the ZIP's entry names, never on disk, and a symbolic link in the ZIP is not followed. A `data:` image is decoded from the text. A reference to anything else becomes the image's alt text, so it reaches neither the gateway nor a reader's browser.
-- **Size limits** on the ZIP's entry count and uncompressed size, read from its directory, reject decompression bombs before pandoc runs, and each pandoc run has a timeout.
-- `tests/yapit/gateway/document/test_epub_processor.py` holds this with the pandoc on `PATH`; the tests are skipped where there is none.
+- **The gateway takes a book's images itself**, from the uploaded ZIP held in memory. An image reference is looked up among the ZIP's entry names, never on disk, and a symbolic link in the ZIP is not followed. A `data:` image is decoded from the text. An image reference to anything else becomes the image's alt text, so it reaches neither the gateway nor a reader's browser.
+- **Size limits**: the ZIP's entry count and declared uncompressed size are checked before pandoc runs, and each pandoc run has a timeout.
+- `tests/yapit/gateway/document/test_epub_processor.py` holds the first two with the pandoc on `PATH`; the tests are skipped where there is none.
 
 ## Frontend Security
 

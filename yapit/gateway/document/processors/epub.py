@@ -366,7 +366,7 @@ def convert_footnotes(markdown: str, notes: dict[str, str]) -> str:
 def _opf_path(epub: zipfile.ZipFile) -> str | None:
     """Path in the ZIP of the OPF, the package file that lists the book's contents."""
     container = ET.fromstring(epub.read("META-INF/container.xml"))
-    rootfile = container.find(".//c:rootfile", {"c": "urn:oasis:names:tc:opendocument:xmlns:container"})
+    rootfile = container.find(".//{*}rootfile")
     return None if rootfile is None else rootfile.get("full-path", "")
 
 
@@ -442,7 +442,9 @@ def _convert(content: bytes) -> tuple[str, dict[str, BookImage]]:
     tokens: dict[str, str | None] = {}
 
     with zipfile.ZipFile(BytesIO(content)) as epub:
-        opf_dir = posixpath.dirname(_opf_path(epub) or "")
+        opf_path = _opf_path(epub)
+        assert opf_path is not None, "pandoc converts no book without an OPF"
+        opf_dir = posixpath.dirname(opf_path)
 
         def token(src: str) -> str | None:
             in_text = src.startswith("data:")
