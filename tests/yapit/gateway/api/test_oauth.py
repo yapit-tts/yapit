@@ -18,7 +18,6 @@ from tests.yapit.gateway.api.conftest import (
     sign_in,
     signed_in_user,
 )
-from yapit.gateway.auth.oauth import provider_http
 from yapit.gateway.domain_models import OAuthIdentity, UserAccount
 
 ISSUERS = {"google": "https://accounts.google.com", "github": "https://github.com/login/oauth"}
@@ -53,6 +52,9 @@ class StubProvider:
         code = secrets.token_urlsafe(8)
         self.grants[code] = {"provider": provider, **query}
         return {"code": code, "state": query["state"], "iss": ISSUERS[provider]}
+
+    async def answer(self, request: httpx.Request) -> httpx.Response:
+        return await httpx.MockTransport(self.handle).handle_async_request(request)
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         if (request.url.host, request.url.path) in (
@@ -92,14 +94,9 @@ class StubProvider:
 
 
 @pytest.fixture
-def provider(app):
+def provider(app, monkeypatch):
     stub = StubProvider()
-
-    async def stub_http():
-        async with httpx.AsyncClient(transport=httpx.MockTransport(stub.handle)) as client:
-            yield client
-
-    app.dependency_overrides[provider_http] = stub_http
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", stub.answer)
     with settings_changed(
         app,
         google_client_id=CLIENTS["google"][0],
@@ -108,7 +105,6 @@ def provider(app):
         github_client_secret=CLIENTS["github"][1],
     ):
         yield stub
-    del app.dependency_overrides[provider_http]
 
 
 async def start(browser, provider_name: str, **params) -> httpx.Response:
@@ -439,11 +435,3 @@ async def test_callback_without_a_code_is_refused(browser, provider):
     del query["code"]
 
     assert await callback(browser, "github", query) == "/auth/sign-in?error=provider"
-
-
-async def test_the_gateway_brings_its_own_client_to_the_providers(browser, app, provider):
-    stub = app.dependency_overrides.pop(provider_http)
-    try:
-        assert await callback(browser, "github", {"state": "of-no-flow"}) == "/auth/sign-in?error=state"
-    finally:
-        app.dependency_overrides[provider_http] = stub

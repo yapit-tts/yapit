@@ -868,7 +868,15 @@ async def test_sign_in_and_email_change_mails_carry_their_code_in_the_subject(br
     assert change_subject == f"Yapit email change code: {change_code}"
 
 
-async def test_signing_out_twice_is_no_error(browser):
+async def test_signing_out_twice_is_no_error(browser, app):
+    await sign_in(browser, app, "reader@example.com")
+    cookie = browser.cookies[SESSION_COOKIE]
+
+    for _ in range(2):
+        browser.cookies.set(SESSION_COOKIE, cookie)
+        assert (await browser.post("/v1/auth/sign-out", headers=SAME_ORIGIN)).status_code == 204
+
+    browser.cookies.clear()
     assert (await browser.post("/v1/auth/sign-out", headers=SAME_ORIGIN)).status_code == 204
 
 

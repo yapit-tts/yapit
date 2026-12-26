@@ -95,8 +95,8 @@ async def test_a_reader_is_subscribed_once_their_checkout_completes(client, as_t
 @pytest.mark.parametrize(
     "checkout, bought",
     [
-        ({"mode": "payment"}, {}),
-        ({"metadata": {}}, {}),
+        ({"mode": "payment"}, {"plan_tier": "basic"}),
+        ({"metadata": {}}, {"plan_tier": "basic"}),
         ({}, {}),
         ({}, {"plan_tier": "plus"}),
     ],

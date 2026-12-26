@@ -60,7 +60,7 @@ async def pinned(cache) -> set[str]:
 
 
 async def test_previews_and_showcase_documents_are_synthesized_once_and_then_pinned(
-    app, session, _test_settings, warm_cache, monkeypatch
+    app, session, _test_settings, warm_cache, persisted, monkeypatch
 ):
     monkeypatch.setattr(synthesis, "asyncio", answers_after(0.05))
     model = TTSModel(slug="kokoro", name="Kokoro")
@@ -99,9 +99,7 @@ async def test_previews_and_showcase_documents_are_synthesized_once_and_then_pin
         run_tts_worker(_test_settings.redis_url, "openai-tts", Reader(), "speech-server"),
     ):
         assert await warm_cache() == 0
-        async with asyncio.timeout(10):
-            while await cache.batch_exists(list(expected)) != expected:
-                await asyncio.sleep(0.05)
+        await persisted(len(expected))
 
     # No worker any more, so a second run succeeds only on what the first one left
     assert await warm_cache() == 0

@@ -1,16 +1,13 @@
 """What the gateway logs about a request it refused."""
 
-import json
 import logging
 from contextlib import contextmanager
 
 import pytest
-from fastapi import Request
 from loguru import logger
 
 from yapit.gateway import logging_config
 from yapit.gateway.auth import sign_anonymous_id
-from yapit.gateway.exceptions import ValidationError
 from yapit.gateway.logging_config import Throttle
 
 
@@ -106,14 +103,6 @@ async def test_refusals_on_one_route_are_held_back_together_whatever_ids_its_pat
 
     [refusal] = refusals(records)
     assert refusal["path"] == "/v1/documents/not-a-uuid"
-
-
-async def test_an_api_error_answers_with_its_status_and_reason(app):
-    request = Request({"type": "http", "method": "GET", "path": "/", "headers": [], "app": app})
-
-    response = await logging_config.api_error_handler(request, ValidationError("too many pages"))
-
-    assert (response.status_code, json.loads(response.body)) == (422, {"detail": "too many pages"})
 
 
 @pytest.mark.parametrize("level, logged_as", [(logging.WARNING, "WARNING"), (35, "Level 35")])

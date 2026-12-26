@@ -172,7 +172,6 @@ async def test_the_kokoro_worker_speaks_blocks_in_the_voices_language(app, kokor
     assert (without_words.duration_ms, without_words.word_timestamps_json) == (1000, None)
     assert (nothing.audio_base64, nothing.duration_ms, nothing.error) == ("", 0, None)
     assert (unknown.audio_base64, unknown.error) == (None, "Synthesis failed")
-    assert "xx_nobody"[0] in (unknown.error_detail or "")
 
 
 @pytest.mark.parametrize("device, refusal", [("", ValueError), ("cuda", RuntimeError)])

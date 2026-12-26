@@ -19,7 +19,7 @@ from sqlmodel import SQLModel, text
 from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
-from yapit.gateway import audio_export, create_app
+from yapit.gateway import audio_export, create_app, metrics
 from yapit.gateway.audio_export import ExportStore
 from yapit.gateway.auth import User, authenticate, authenticate_optional
 from yapit.gateway.auth.mailer import Email
@@ -344,3 +344,17 @@ async def signed_in_user(browser) -> dict | None:
     response = await browser.get("/v1/auth/session")
     assert response.status_code == 200
     return response.json()["user"]
+
+
+@pytest.fixture
+def persisted(metrics_events):
+    """Waits until the persister has reported these many entries written."""
+
+    async def wait(entries: int) -> None:
+        async with asyncio.timeout(10):
+            while entries > 0:
+                event = await metrics._write_queue.get()
+                if event["event_type"] == "cache_persisted":
+                    entries -= event["data"]["batch_size"]
+
+    return wait

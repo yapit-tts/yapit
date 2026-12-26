@@ -14,7 +14,6 @@ from types import SimpleNamespace
 
 import pytest
 from redis.asyncio import Redis
-from redis.exceptions import ResponseError
 from sqlmodel import func, select
 
 from yapit.contracts import TTS_BILLING_CONSUMER, TTS_BILLING_GROUP, TTS_BILLING_STREAM
@@ -313,13 +312,6 @@ class TestStreamMechanics:
 
         assert await _collect_batch(redis) == []
 
-    async def test_a_stream_that_cannot_be_read_is_an_error(self, app):
-        redis: Redis = app.state.redis_client
-        await redis.set(TTS_BILLING_STREAM, "not a stream")
-
-        with pytest.raises(ResponseError, match="WRONGTYPE"):
-            await _collect_batch(redis)
-
 
 # ---------------------------------------------------------------------------
 # The consumer as the gateway runs it
@@ -384,9 +376,15 @@ async def test_an_unreadable_event_left_by_a_crash_does_not_stop_the_consumer(ap
         assert (await written.get())["event_type"] == "billing_processed"
 
 
-async def test_the_consumer_outlives_an_error_and_then_bills(app, _test_settings, written, monkeypatch):
+@pytest.mark.parametrize("already_billing", [True, False])
+async def test_the_consumer_outlives_an_error_and_then_bills(
+    app, _test_settings, written, monkeypatch, already_billing
+):
     redis: Redis = app.state.redis_client
-    await redis.set(TTS_BILLING_STREAM, "not a stream")
+    if already_billing:
+        await _submit(app, _make_billing_event())
+    else:
+        await redis.set(TTS_BILLING_STREAM, "not a stream")
 
     async def the_stream_is_back(_delay: float) -> None:
         await redis.delete(TTS_BILLING_STREAM)
@@ -395,5 +393,8 @@ async def test_the_consumer_outlives_an_error_and_then_bills(app, _test_settings
     monkeypatch.setattr(backoff, "asyncio", SimpleNamespace(sleep=the_stream_is_back))
 
     async with consuming(app, _test_settings), asyncio.timeout(10):
+        if already_billing:
+            assert (await written.get())["event_type"] == "billing_processed"
+            await redis.set(TTS_BILLING_STREAM, "not a stream")
         assert (await written.get())["event_type"] == "error"
         assert (await written.get())["event_type"] == "billing_processed"

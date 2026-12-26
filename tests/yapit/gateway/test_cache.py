@@ -1,6 +1,7 @@
 """Tests for SqliteCache LRU behavior and maintenance."""
 
 import asyncio
+import sqlite3
 import tempfile
 from pathlib import Path
 
@@ -308,12 +309,11 @@ class TestVacuum:
 
 async def test_a_read_survives_its_recency_not_being_written(unlimited_cache, metrics_events, monkeypatch):
     await unlimited_cache.store("key", b"data")
-    writer = await unlimited_cache._get_writer()
-    await writer.execute("DROP TABLE cache")
-    await writer.commit()
-    unlimited_cache._lru_pending.add("key")
+    assert await unlimited_cache.retrieve_data("key") == b"data"
+    with sqlite3.connect(unlimited_cache.db_path) as db:
+        db.execute("DROP TABLE cache")
 
-    await unlimited_cache._flush_lru()
+    await unlimited_cache.close()
 
     [error] = metrics_events()
     assert "LRU flush failed" in error["data"]["message"]

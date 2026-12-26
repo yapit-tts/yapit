@@ -136,4 +136,4 @@ async def test_a_papers_text_comes_from_its_html_version_else_from_its_pdf(
     if text:
         assert document["original_text"] == text
     else:
-        assert "minimal" in document["original_text"].lower() or "test" in document["original_text"].lower()
+        assert "Test PDF Document" in document["original_text"]

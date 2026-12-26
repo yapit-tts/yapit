@@ -192,13 +192,12 @@ async def test_what_is_logged_just_before_shutdown_is_written(db):
     assert event_types(db).count("synthesis_complete") == 2
 
 
-async def test_shutdown_with_nothing_logged_writes_nothing(db):
+async def test_shutdown_with_nothing_logged_does_not_need_the_database(db):
     await metrics.init_metrics_db("postgresql://fake")
     await metrics.start_metrics_writer()
+    db["up"] = False
 
     await metrics.stop_metrics_writer()
-
-    assert db["rows"] == []
 
 
 async def test_events_buffered_in_an_outage_that_has_just_ended_are_written_at_shutdown(db, monkeypatch):

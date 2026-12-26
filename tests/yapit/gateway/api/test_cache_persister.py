@@ -2,27 +2,11 @@
 
 import asyncio
 
-import pytest
-
 from yapit.contracts import TTS_AUDIO_CACHE, TTS_PERSIST, TTS_TIMESTAMPS_CACHE
-from yapit.gateway import cache_persister, metrics
+from yapit.gateway import cache_persister
 from yapit.gateway.cache_persister import run_cache_persister
 
 from .test_playback import running
-
-
-@pytest.fixture
-def persisted(metrics_events):
-    """Waits until the persister has reported these many entries written."""
-
-    async def wait(entries: int) -> None:
-        async with asyncio.timeout(10):
-            while entries > 0:
-                event = await metrics._write_queue.get()
-                assert event["event_type"] == "cache_persisted", event
-                entries -= event["data"]["batch_size"]
-
-    return wait
 
 
 async def finish(redis, variant_hash: str, audio: bytes | None, timestamps: bytes | None = None) -> None:

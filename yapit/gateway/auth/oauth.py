@@ -293,6 +293,6 @@ async def disconnect(db: AsyncSession, user_id: str, provider: str) -> bool:
 
 
 async def provider_http() -> AsyncIterator[httpx.AsyncClient]:
-    """The HTTP client that talks to the providers; tests swap in a stub provider through it."""
+    """The HTTP client that talks to the providers."""
     async with httpx.AsyncClient(timeout=PROVIDER_TIMEOUT_S) as client:
         yield client

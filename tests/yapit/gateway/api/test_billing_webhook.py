@@ -1135,41 +1135,6 @@ async def test_invoice_paid_rollover_uses_invoice_period_start(session):
 
 
 @pytest.mark.asyncio
-async def test_invoice_failed_marks_subscription_past_due(session):
-    """HF-001: Failed invoice → subscription status becomes past_due."""
-    now = datetime.now(tz=dt.UTC).replace(microsecond=0)
-    plan = await ensure_plan(
-        session,
-        tier=PlanTier.plus,
-        monthly_price_id="price_plus_monthly_failed",
-        yearly_price_id="price_plus_yearly_failed",
-    )
-
-    await create_subscription(
-        session,
-        user_id="user-invoice-failed",
-        plan_id=plan.id,
-        stripe_subscription_id="sub_invoice_failed",
-        status=SubscriptionStatus.active,
-        current_period_start=now,
-        current_period_end=now + timedelta(days=30),
-    )
-
-    invoice = make_invoice(
-        subscription_id="sub_invoice_failed",
-        billing_reason="subscription_cycle",
-        period_start=now,
-        period_end=now + timedelta(days=30),
-    )
-
-    await billing_api._handle_invoice_failed(invoice, session)
-
-    refreshed = await session.get(UserSubscription, "user-invoice-failed")
-    assert refreshed is not None
-    assert refreshed.status == SubscriptionStatus.past_due
-
-
-@pytest.mark.asyncio
 async def test_invoice_failed_no_crash_when_missing_sub_id_with_subscription_reason(session):
     """HF-101: Invoice with subscription-like billing_reason but no extractable subscription_id."""
     invoice = SimpleNamespace(

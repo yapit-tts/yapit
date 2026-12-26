@@ -353,27 +353,50 @@ async def test_a_tab_that_is_gone_is_let_go(client, app, kokoro, metrics_events,
     assert ("error" in heard) == isinstance(how, RuntimeError)
 
 
-async def test_moving_the_cursor_leaves_a_block_a_worker_took(client, app, session, kokoro, tab):
+async def test_moving_the_cursor_with_nothing_asked_for_is_no_error(client, session, kokoro, tab):
+    document_id = await create_document(client, 1)
+
+    tab.say({"type": "cursor_moved", "document_id": str(document_id), "cursor": 0})
+    tab.play(document_id, 0)
+
+    assert (await tab.hear())["status"] == "queued"
+
+
+async def test_moving_the_cursor_takes_waiting_blocks_off_the_queue(client, app, session, kokoro, tab):
     redis = app.state.redis_client
     document_id = await create_document(client, 2)
+    tab.play(document_id, 0, 1)
+    assert [(await tab.hear())["status"] for _ in range(2)] == ["queued", "queued"]
+    evicted, replaced = [
+        TTS_INFLIGHT.format(hash=await variant_hash(session, document_id, block, kokoro)) for block in (0, 1)
+    ]
+    await redis.set(replaced, "a-newer-job")
+
+    tab.say({"type": "cursor_moved", "document_id": str(document_id), "cursor": 5})
+    tab.say({"type": "sing"})
+    await tab.hear()
+
+    assert (await redis.zcard(QUEUE), await redis.hlen(TTS_JOBS)) == (0, 0)
+    assert await redis.mget(evicted, replaced) == [None, b"a-newer-job"]
+
+
+async def test_moving_the_cursor_leaves_a_block_a_worker_took(client, app, session, kokoro, tab):
+    redis = app.state.redis_client
+    document_id = await create_document(client, 1)
     moved = {"type": "cursor_moved", "document_id": str(document_id), "cursor": 0}
 
-    async def play(*blocks: int) -> None:
-        tab.play(document_id, *blocks)
-        assert [(await tab.hear())["status"] for _ in blocks] == ["queued"] * len(blocks)
+    async def play() -> None:
+        tab.play(document_id, 0)
+        assert (await tab.hear())["status"] == "queued"
 
-    tab.say(moved)  # nothing asked for yet
-    await play(0)
+    await play()
     [taken] = await redis.zrange(QUEUE, 0, -1)
     await redis.zrem(QUEUE, taken)
     await redis.hdel(TTS_JOBS, taken)
     tab.say(moved)
-    await play(0)  # joins the job the worker has
+    await play()  # joins the job the worker has
     tab.say(moved)
-    await play(0, 1)
-    await redis.delete(TTS_INFLIGHT.format(hash=await variant_hash(session, document_id, 1, kokoro)))
-    tab.say(moved)
-    await play(0)
+    await play()
 
     marker = TTS_INFLIGHT.format(hash=await variant_hash(session, document_id, 0, kokoro))
     assert await redis.get(marker) == taken, "the worker's result is still awaited"

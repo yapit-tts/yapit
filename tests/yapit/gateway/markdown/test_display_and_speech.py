@@ -282,11 +282,14 @@ def test_only_the_annotation_itself_is_left_out_of_the_text():
     assert doc.get_audio_blocks() == ["x", "First.", "Second.", "Third."]
 
 
-@pytest.mark.parametrize("shown", ["<yap-show>\n$$\ny\n$$\n</yap-show>", "> [!NOTE] Title\n>\n> $$\n> y\n> $$"])
-def test_an_equation_after_an_annotated_first_one_does_not_say_its_annotation(shown):
+@pytest.mark.parametrize(
+    "shown, said",
+    [("<yap-show>\n$$\ny\n$$\n</yap-show>", ["x"]), ("> [!NOTE] Title\n>\n> $$\n> y\n> $$", ["x", "Title"])],
+)
+def test_an_equation_after_an_annotated_first_one_does_not_say_its_annotation(shown, said):
     doc = transform(f"$$\nx\n$$\n\n<yap-speak>x</yap-speak>\n\n{shown}")
 
-    assert doc.get_audio_blocks() in (["x"], ["x", "Title"])
+    assert doc.get_audio_blocks() == said
 
 
 @pytest.mark.parametrize("quote", ["> ", "> [!NOTE]\n>\n> "])
