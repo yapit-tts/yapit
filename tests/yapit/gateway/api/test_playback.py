@@ -312,11 +312,15 @@ async def test_a_message_that_cannot_be_forwarded_does_not_cost_the_next(client,
 
 
 @pytest.mark.parametrize(
-    "answering, how",
-    [(False, OSError("connection reset")), (True, RuntimeError("the socket is closed"))],
-    ids=["forwarding from its channel", "answering it"],
+    "next_message, how",
+    [
+        ("forwarded", OSError("connection reset")),
+        ("answer", OSError("connection reset")),
+        ("block", OSError("connection reset")),
+        ("answer", RuntimeError("the socket is closed")),
+    ],
 )
-async def test_a_tab_that_is_gone_is_let_go(client, app, kokoro, metrics_events, answering, how):
+async def test_a_tab_that_is_gone_is_let_go(client, app, kokoro, metrics_events, next_message, how):
     """The gateway finds out at the next message it sends."""
     app.dependency_overrides[authenticate_ws] = lambda: DEFAULT_TEST_USER
     document_id = await create_document(client, 1)
@@ -326,14 +330,18 @@ async def test_a_tab_that_is_gone_is_let_go(client, app, kokoro, metrics_events,
         tab.say({"type": "watch", "document_id": str(document_id)})
         await tab.hear()
         tab.gone = how
-        if answering:
+        if next_message == "forwarded":
+            await app.state.redis_client.publish(channel, "{}")
+        elif next_message == "answer":
             tab.say({"type": "sing"})
         else:
-            await app.state.redis_client.publish(channel, "{}")
+            tab.play(document_id, 0)
         await asyncio.wait_for(tab.found_gone.wait(), timeout=10)
     app.dependency_overrides.pop(authenticate_ws)
 
-    assert metrics_events()[-1]["event_type"] == "ws_disconnect"
+    heard = [e["event_type"] for e in metrics_events()]
+    assert heard[-1] == "ws_disconnect"
+    assert ("error" in heard) == isinstance(how, RuntimeError)
 
 
 async def test_moving_the_cursor_leaves_a_block_a_worker_took(client, app, session, kokoro, tab):

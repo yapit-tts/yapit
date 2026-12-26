@@ -130,6 +130,8 @@ async def tts_websocket(
                 else:
                     await ws.send_json({"type": "error", "error": f"Unknown message type: {msg_type}"})
 
+            except WebSocketDisconnect:
+                raise
             except ValidationError as e:
                 ws_log.error(f"WS validation error: {e}")
                 await ws.send_json({"type": "error", "error": str(e)})
@@ -256,6 +258,8 @@ async def _handle_synthesize(
                         duration_ms=getattr(result, "duration_ms", None),
                     ).model_dump(mode="json")
                 )
+            except WebSocketDisconnect:
+                raise
             except Exception as e:
                 logger.bind(user_id=user.id, document_id=str(msg.document_id)).exception(
                     f"Failed to process block {idx}: {e}"
