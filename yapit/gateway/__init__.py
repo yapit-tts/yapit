@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import openai
 import redis.asyncio as redis
 import uvicorn
 from fastapi import FastAPI, Request
@@ -217,8 +218,7 @@ async def lifespan(app: FastAPI):
         logger.warning("OPENAI_TTS_BASE_URL is set but OPENAI_TTS_MODEL is missing — OpenAI TTS disabled")
     if settings.openai_tts_base_url and settings.openai_tts_model:
         adapter = OpenAITTSAdapter(
-            base_url=settings.openai_tts_base_url,
-            api_key=settings.openai_tts_api_key or "",
+            openai.AsyncOpenAI(base_url=settings.openai_tts_base_url, api_key=settings.openai_tts_api_key or ""),
             model=settings.openai_tts_model,
         )
         task = asyncio.create_task(

@@ -104,7 +104,7 @@ async def tts_websocket(
         if doc_str not in subscribed_docs:
             await pubsub.subscribe(get_pubsub_channel(user.id, doc_str))
             subscribed_docs.add(doc_str)
-            # Start listener after first subscription so listen() blocks properly
+            # Start listener after first subscription so get_message() blocks properly
             if pubsub_task is None:
                 pubsub_task = asyncio.create_task(_pubsub_listener(ws, pubsub))
 
@@ -373,10 +373,10 @@ async def _pubsub_listener(ws: WebSocket, pubsub):
     backoff = Backoff(max_s=PUBSUB_MAX_BACKOFF_S)
     while True:
         try:
-            async for message in pubsub.listen():
-                backoff.reset()
-                if message["type"] == "message":
-                    await ws.send_text(message["data"].decode())
+            message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=None)
+            backoff.reset()
+            if message is not None:
+                await ws.send_text(message["data"].decode())
         except WebSocketDisconnect:
             return
         except Exception:

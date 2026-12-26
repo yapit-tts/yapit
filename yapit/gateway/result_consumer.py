@@ -37,6 +37,7 @@ from yapit.gateway.backoff import Backoff
 from yapit.gateway.metrics import log_error, log_event
 
 AUDIO_CACHE_TTL_S = 300
+POLL_S = 5
 
 _background_tasks: set[asyncio.Task] = set()
 
@@ -65,7 +66,7 @@ async def run_result_consumer(redis: Redis) -> None:
     backoff = Backoff()
     while True:
         try:
-            result = await redis.brpop(TTS_RESULTS, timeout=5)
+            result = await redis.brpop(TTS_RESULTS, timeout=POLL_S)
             if result is None:
                 continue
 
@@ -291,17 +292,7 @@ async def _notify_subscribers(
     subscribers = await redis.smembers(subscriber_key)
 
     for entry in subscribers:
-        parts = entry.decode().split(":")
-        if len(parts) != 3:
-            logger.bind(
-                variant_hash=result.variant_hash,
-                user_id=result.user_id,
-                model_slug=result.model_slug,
-                voice_slug=result.voice_slug,
-            ).error(f"Invalid subscriber entry format: {entry}")
-            continue
-
-        user_id, doc_id_str, block_idx_str = parts
+        user_id, doc_id_str, block_idx_str = entry.decode().split(":")
         doc_id = uuid.UUID(doc_id_str)
         block_idx = int(block_idx_str)
 

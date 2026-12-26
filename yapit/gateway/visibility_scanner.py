@@ -109,7 +109,7 @@ async def _check_processing_set(
             if queue_type == "tts":
                 error_result = build_tts_dlq_error(raw_job.decode(), error_msg)
                 await redis.lpush(TTS_RESULTS, error_result.model_dump_json())
-            elif queue_type == "yolo":
+            else:
                 yolo_error = YoloResult(
                     job_id=uuid.UUID(job_id),
                     figures=[],
