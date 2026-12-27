@@ -1,4 +1,4 @@
-import { useEffect, type ComponentProps } from "react";
+import { useEffect } from "react";
 import { Link } from "react-router";
 import { markNewsSeen } from "@/lib/newsSeen";
 import { NEWS } from "@/whatsNew";
@@ -27,27 +27,27 @@ const WhatsNewPage = () => {
               {link.label}
             </Link>
           )}
-          {film && <Film src={film.src} poster={film.still} aria-label={film.alt} width={film.width} height={film.height} />}
+          {film && (
+            <video
+              ref={playUnlessMotionIsReduced}
+              src={film.src}
+              poster={film.still}
+              aria-label={film.alt}
+              width={film.width}
+              height={film.height}
+              muted
+              loop
+              playsInline
+              controls
+              preload="none"
+              className="mt-4 h-auto w-full rounded-lg border border-border"
+            />
+          )}
         </article>
       ))}
     </div>
   );
 };
-
-function Film(props: ComponentProps<"video">) {
-  return (
-    <video
-      {...props}
-      ref={playUnlessMotionIsReduced}
-      muted
-      loop
-      playsInline
-      controls
-      preload="none"
-      className="mt-4 h-auto w-full rounded-lg border border-border"
-    />
-  );
-}
 
 function playUnlessMotionIsReduced(video: HTMLVideoElement | null): void {
   if (!video || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
