@@ -31,7 +31,7 @@ import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { Hint, KeyChip } from "@/components/hint";
-import { ChevronUp, Loader2, User2, LogOut, LogIn, Trash2, Pencil, CreditCard, Lightbulb, Settings, Info, Link2, Check, Sun, Moon, Search } from "lucide-react";
+import { ChevronUp, Loader2, User2, LogOut, LogIn, Trash2, Pencil, CreditCard, Lightbulb, Settings, Info, Link2, Check, Sun, Moon, Search, Sparkles } from "lucide-react";
 import { useApi } from "@/api";
 import { useAuth } from "@/hooks/useAuthUser";
 import { useSubscription } from "@/hooks/useSubscription";
@@ -440,6 +440,10 @@ function DocumentSidebar() {
                 <DropdownMenuItem onClick={() => { closeMobileSheet(); navigate("/about"); }}>
                   <Info className="mr-2 h-4 w-4" />
                   About
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => { closeMobileSheet(); navigate("/whats-new"); }}>
+                  <Sparkles className="mr-2 h-4 w-4" />
+                  What's new
                 </DropdownMenuItem>
                 {authEnabled && (
                   <>

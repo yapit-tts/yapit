@@ -40,6 +40,7 @@ PUBLIC_PAGES = {
     "/": "Transform text, websites, and documents into natural-sounding speech",
     "/tips": "Paste a URL, upload a PDF, or type text directly.",
     "/about": "I spend a lot of time staring at my computer screen",
+    "/whats-new": "Yapit takes on those colours, and they follow your account to every device.",
     "/subscription": "Unlimited Kokoro TTS (server)",
     "/terms": "By using Yapit (yapit.md), you agree to these terms.",
     "/privacy": "Original files are NOT stored",
@@ -126,6 +127,11 @@ def test_the_readers_scheme_is_on_before_the_stylesheet_lets_the_page_paint(host
 
 def test_folded_faq_answers_are_in_the_html(hosted):
     assert "The free local voices are desktop-only since they need WebGPU." in _text(hosted.get("/tips").text)
+
+
+def test_about_links_to_whats_new_which_keeps_older_entries(hosted):
+    assert 'href="/whats-new"' in hosted.get("/about").text
+    assert "Save a document, or only some of its sections, as one audio file" in _text(hosted.get("/whats-new").text)
 
 
 def test_plans_are_named_without_a_price(hosted):

@@ -20,6 +20,7 @@
 *.png
 !frontend/public/icon-*.png
 !frontend/public/og-image.png
+!frontend/public/whats-new/*.jpg
 *.zip
 *.tar
 *.gz

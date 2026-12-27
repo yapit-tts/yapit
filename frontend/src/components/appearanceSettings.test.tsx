@@ -41,6 +41,15 @@ it("a pasted scheme shows at once and is stored by Keep", async () => {
   expect([page(), kept()]).toEqual(["#0b1d2a", "#0b1d2a"]);
 });
 
+it("no theme reads as chosen while a pasted scheme shows", async () => {
+  const chosen = () => screen.queryAllByRole("button", { pressed: true }).map((button) => button.textContent);
+  expect(chosen()).toContain("Charcoal");
+  await paste(ANSWER);
+  expect(chosen()).not.toContain("Charcoal");
+  await press("Keep");
+  expect(chosen()).toContain("Custom");
+});
+
 it.each([
   ["Cancel", () => press("Cancel")],
   ["closing the settings", () => act(async () => rerender(<Settings open={false} />))],

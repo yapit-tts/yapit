@@ -13,6 +13,7 @@ const SubscriptionPage = lazy(() => import("@/pages/SubscriptionPage"));
 const TipsPage = lazy(() => import("@/pages/TipsPage"));
 const AccountPage = lazy(() => import("@/pages/AccountPage"));
 const AboutPage = lazy(() => import("@/pages/AboutPage"));
+const WhatsNewPage = lazy(() => import("@/pages/WhatsNewPage"));
 const CheckoutSuccessPage = lazy(() => import("@/pages/CheckoutSuccessPage"));
 const CheckoutCancelPage = lazy(() => import("@/pages/CheckoutCancelPage"));
 const TermsPage = lazy(() => import("@/pages/TermsPage"));
@@ -136,6 +137,14 @@ const AppRoutes = () => {
 			element={
 				<MainLayout>
 					<Lazy><AboutPage /></Lazy>
+				</MainLayout>
+			}
+		/>
+		<Route
+			path="/whats-new"
+			element={
+				<MainLayout>
+					<Lazy><WhatsNewPage /></Lazy>
 				</MainLayout>
 			}
 		/>

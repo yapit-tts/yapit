@@ -9,12 +9,14 @@ import SubscriptionPage from "@/pages/SubscriptionPage";
 import TermsPage from "@/pages/TermsPage";
 import TextInputPage from "@/pages/TextInputPage";
 import TipsPage from "@/pages/TipsPage";
+import WhatsNewPage from "@/pages/WhatsNewPage";
 import { ALIASES, PRICES_URL, PUBLIC_PAGES, type PublicPath } from "@/publicPages";
 
 const PAGES: Record<PublicPath, ComponentType> = {
   "/": TextInputPage,
   "/tips": TipsPage,
   "/about": AboutPage,
+  "/whats-new": WhatsNewPage,
   "/subscription": SubscriptionPage,
   "/terms": TermsPage,
   "/privacy": PrivacyPage,
