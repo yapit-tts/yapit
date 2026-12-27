@@ -15,6 +15,7 @@ React SPA with Vite, shadcn/ui components, Tailwind CSS. See [[frontend-performa
 ## What's new
 
 `frontend/src/whatsNew.ts` holds the entries, for the `/whats-new` page, the sidebar's row and the banner.
+It imports its pictures and films from `frontend/src/assets/whats-new`, so a changed one has a new address and no browser shows the old one.
 
 - **Every entry has the row** above the plan in the sidebar, until the reader opens the list or puts the row away. It then flies into the user menu, where What's new is from then on.
 - **An entry with a `banner` also has the banner**, a card on the start page with a picture and one line. Ending the banner leaves the row; seeing the list ends both.

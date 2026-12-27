@@ -1,3 +1,7 @@
+import customThemeFilm from "@/assets/whats-new/custom-theme.mp4";
+import customThemeStill from "@/assets/whats-new/custom-theme.webp";
+import threeThemes from "@/assets/whats-new/three-themes.webp";
+
 type Instance = "yapit.md" | "selfhost";
 
 interface Picture {
@@ -29,10 +33,10 @@ export const ENTRIES: NewsEntry[] = [
     title: "Custom themes",
     text: "Copy the prompt from the settings into any AI, tell it what you like, and paste its answer back. Yapit takes on those colours, and they follow your account to every device. A coding agent like Claude Code puts them on for you, as you see here.",
     link: { label: "Make a theme", to: "?settings=custom-theme" },
-    banner: { text: "Make your own theme", picture: { src: "/whats-new/three-themes.webp", width: 640, height: 400 } },
+    banner: { text: "Make your own theme", picture: { src: threeThemes, width: 640, height: 400 } },
     film: {
-      src: "/whats-new/custom-theme.mp4",
-      still: "/whats-new/custom-theme.webp",
+      src: customThemeFilm,
+      still: customThemeStill,
       alt: "The prompt is copied from Yapit's settings and pasted into Claude Code. It asks what the reader likes, they answer, and the page beside it takes on the new colours; asked for a bit warmer, it changes once more.",
       width: 1696,
       height: 1048,
