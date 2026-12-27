@@ -64,6 +64,7 @@ async function fly(row: HTMLElement, button: HTMLElement): Promise<void> {
   const copy = row.cloneNode(true) as HTMLElement;
   copy.inert = true;
   copy.ariaHidden = "true";
+  copy.classList.add("rounded-md", "bg-sidebar-accent"); // it passes over the rows below
   Object.assign(copy.style, {
     position: "fixed",
     zIndex: "60",
