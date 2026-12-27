@@ -9,14 +9,18 @@ type Triple = [number, number, number];
 
 const HEX = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i;
 const FUNCTION = /^(rgba?|hsla?|oklch)\(([^()]*)\)$/i;
-const NUMBER = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|deg)?$/i;
+const NUMBER = /^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(%|deg)?$/i;
 
-/** NUMBER takes quadratic time on a long run of digits. */
-const MAX_COLOUR_LENGTH = 200;
+const READERS: Record<string, (parts: string[]) => Colour | null> = {
+  rgb: readRgb,
+  rgba: readRgb,
+  hsl: readHsl,
+  hsla: readHsl,
+  oklch: readOklch,
+};
 
 /** Reads hex, rgb(), hsl() or oklch() with plain numbers in it; null for anything else. */
 export function readColour(text: string): Colour | "see-through" | null {
-  if (text.length > MAX_COLOUR_LENGTH) return null;
   const trimmed = text.trim();
   if (HEX.test(trimmed)) return readHex(trimmed.slice(1).toLowerCase());
 
@@ -30,16 +34,7 @@ export function readColour(text: string): Colour | "see-through" | null {
     if (alpha < 1) return "see-through";
   }
 
-  switch (call[1].toLowerCase()) {
-    case "rgb":
-    case "rgba":
-      return readRgb(parts);
-    case "hsl":
-    case "hsla":
-      return readHsl(parts);
-    default:
-      return readOklch(parts);
-  }
+  return READERS[call[1].toLowerCase()](parts);
 }
 
 export function contrast(a: Colour, b: Colour): number {

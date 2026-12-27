@@ -118,13 +118,11 @@ function SwatchButton({ swatch, worn, onClick }: { swatch: Swatch; worn: boolean
   );
 }
 
-const NOTHING_READ: SchemeReading = { scheme: null, refused: [], faint: [] };
-
 function CustomScheme() {
   const { settings, previewScheme } = useSettings();
   const keepScheme = useKeepScheme();
   const [isOpen, setIsOpen] = useState(false);
-  const [reading, setReading] = useState(NOTHING_READ);
+  const [reading, setReading] = useState<SchemeReading | null>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const boxId = useId();
   const reportId = useId();
@@ -132,14 +130,14 @@ function CustomScheme() {
   useEffect(() => () => previewScheme(null), [previewScheme]);
 
   const read = (text: string) => {
-    const next = text.trim() ? readScheme(text) : NOTHING_READ;
+    const next = text.trim() ? readScheme(text) : null;
     setReading(next);
-    previewScheme(next.scheme);
+    previewScheme(next?.scheme ?? null);
   };
 
   const close = () => {
     setIsOpen(false);
-    setReading(NOTHING_READ);
+    setReading(null);
     previewScheme(null);
     toggleRef.current?.focus();
   };
@@ -149,8 +147,8 @@ function CustomScheme() {
     close();
   };
 
-  const { scheme, refused, faint } = reading;
-  const report = [...refused, ...faint];
+  const scheme = reading?.scheme;
+  const report = reading ? [...reading.refused, ...reading.faint] : [];
 
   return (
     <>
@@ -179,7 +177,7 @@ function CustomScheme() {
 
           <Textarea
             aria-label="The AI's answer"
-            aria-invalid={refused.length > 0}
+            aria-invalid={scheme === null}
             aria-describedby={reportId}
             placeholder={"mode: dark\nbackground: #1a1a1a\nsurface: …"}
             spellCheck={false}

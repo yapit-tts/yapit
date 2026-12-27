@@ -81,7 +81,7 @@ describe("what storage gives back", () => {
     }
   });
 
-  // Without a limit of its own the search takes half a minute, and the test runs out of time.
+  // A number search in quadratic time runs this test out of time.
   it("refuses a colour of any length at once", () => {
     const long = `rgb(${"1".repeat(100_000)}x 0 0)`;
     expect(checkScheme({ mode: "light", colours: { ...COLOURS, text: long } })).toBeNull();

@@ -72,7 +72,7 @@ _MODE_VALUE = re.compile(rf"(dark|light){_NEXT}", re.IGNORECASE | re.ASCII)
 
 _HEX = re.compile(r"#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})", re.IGNORECASE | re.ASCII)
 _FUNCTION = re.compile(r"(rgba?|hsla?|oklch)\(([^()]*)\)", re.IGNORECASE | re.ASCII)
-_NUMBER = re.compile(r"([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|deg)?", re.IGNORECASE | re.ASCII)
+_NUMBER = re.compile(r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(%|deg)?", re.IGNORECASE | re.ASCII)
 _SEPARATOR = re.compile(rf"{_S}*[,/]{_S}*|{_S}+")
 
 
