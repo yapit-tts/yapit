@@ -29,11 +29,5 @@ export function meetAccount(settings: AppSettings, account: AccountScheme | null
 
   const taken = { schemeSent: true, schemeSetAt: account.setAt };
   if (unsent && sameScheme(unsent, account.scheme)) return { updates: taken };
-  return {
-    updates: {
-      ...puttingOn(account.scheme, settings, systemDark),
-      ...taken,
-      ...(unsent && { earlierScheme: unsent }),
-    },
-  };
+  return { updates: { ...puttingOn(account.scheme, settings, systemDark), ...taken } };
 }

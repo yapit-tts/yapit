@@ -37,9 +37,8 @@ const THEMES = [
 
 export function AppearanceSettings({ label }: { label: string }) {
   const { settings, setSettings } = useSettings();
-  const keepScheme = useKeepScheme();
   const isDark = useIsDark();
-  const { customScheme, earlierScheme } = settings;
+  const { customScheme } = settings;
   const custom = customScheme?.mode === (isDark ? "dark" : "light") ? customScheme : null;
   const wearsCustom = custom !== null && settings.wearCustom;
 
@@ -83,7 +82,12 @@ export function AppearanceSettings({ label }: { label: string }) {
             )}
             {custom && (
               <SwatchButton
-                swatch={swatchOf(custom, "Custom")}
+                swatch={{
+                  label: "Custom",
+                  bg: custom.colours.background,
+                  text: custom.colours.text,
+                  accent: custom.colours.primary,
+                }}
                 worn={wearsCustom}
                 onClick={() => setSettings({ wearCustom: true })}
               />
@@ -93,25 +97,8 @@ export function AppearanceSettings({ label }: { label: string }) {
       )}
 
       <CustomScheme />
-
-      {earlierScheme && (
-        <SettingRow
-          label="Earlier custom scheme"
-          description="Set aside when your account's scheme replaced it. Choosing it swaps the two."
-        >
-          <SwatchButton
-            swatch={swatchOf(earlierScheme, "Swap")}
-            worn={false}
-            onClick={() => keepScheme(earlierScheme, { earlierScheme: customScheme })}
-          />
-        </SettingRow>
-      )}
     </>
   );
-}
-
-function swatchOf({ colours }: Scheme, label: string): Swatch {
-  return { label, bg: colours.background, text: colours.text, accent: colours.primary };
 }
 
 function SwatchButton({ swatch, worn, onClick }: { swatch: Swatch; worn: boolean; onClick: () => void }) {

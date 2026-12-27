@@ -23,8 +23,6 @@ export interface AppSettings {
   schemeSent: boolean;
   /** Which of the account's schemes this browser took or sent last, by the server's set_at. */
   schemeSetAt: string | null;
-  /** This browser's own scheme, from before the account's took its place. */
-  earlierScheme: Scheme | null;
 }
 
 export const SETTINGS_KEY = "yapit-settings";
@@ -41,7 +39,6 @@ const defaultSettings: AppSettings = {
   wearCustom: false,
   schemeSent: false,
   schemeSetAt: null,
-  earlierScheme: null,
 };
 
 export function readSettings(stored: string | null): AppSettings {
@@ -55,7 +52,6 @@ export function readSettings(stored: string | null): AppSettings {
       wearCustom: settings.wearCustom === true,
       schemeSent: settings.schemeSent === true,
       schemeSetAt: typeof settings.schemeSetAt === "string" ? settings.schemeSetAt : null,
-      earlierScheme: checkScheme(settings.earlierScheme),
     };
   } catch (e) {
     console.warn("Failed to read settings:", e);

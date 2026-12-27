@@ -3,12 +3,11 @@ import { useApi } from "@/api";
 import { useSettings, useSystemDark } from "@/hooks/useSettings";
 import { meetAccount, readAccountScheme } from "@/lib/accountScheme";
 import { sameScheme, writeScheme, type Scheme } from "@/lib/scheme";
-import type { AppSettings } from "@/lib/settings";
 import { puttingOn } from "@/lib/wearScheme";
 
 const SCHEME_URL = "/v1/users/me/scheme";
 
-type KeepScheme = (scheme: Scheme, updates?: Partial<AppSettings>) => void;
+type KeepScheme = (scheme: Scheme) => void;
 
 const KeepSchemeContext = createContext<KeepScheme | null>(null);
 
@@ -74,9 +73,9 @@ export const AccountSchemeProvider: FC<PropsWithChildren> = ({ children }) => {
     };
   }, [isAnonymous, meet]);
 
-  const keep = useCallback<KeepScheme>((scheme, updates) => {
+  const keep = useCallback<KeepScheme>((scheme) => {
     const { settings, systemDark } = latest.current;
-    const kept = { ...puttingOn(scheme, settings, systemDark), schemeSent: false, ...updates };
+    const kept = { ...puttingOn(scheme, settings, systemDark), schemeSent: false };
     setSettings(kept);
     latest.current = { settings: { ...settings, ...kept }, systemDark }; // the send can end before the next render
     if (!isAnonymous) void send(scheme);

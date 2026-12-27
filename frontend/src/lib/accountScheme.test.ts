@@ -24,16 +24,16 @@ describe("a browser with a scheme from before signing in", () => {
     expect(after).toEqual(before);
   });
 
-  it("wears the account's and sets its own aside", () => {
+  it("wears the account's in place of its own", () => {
     const { after, send } = afterMeeting(before, accounts);
     expect(send).toBeUndefined();
-    expect(after).toMatchObject({ customScheme: accounts.scheme, wearCustom: true, earlierScheme: own });
+    expect(after).toMatchObject({ customScheme: accounts.scheme, wearCustom: true });
   });
 
-  it("sets nothing aside when the two are the same", () => {
+  it("stays as it is when the two are the same", () => {
     const unworn = browser({ customScheme: own, wearCustom: false });
     const { after } = afterMeeting(unworn, { scheme: own, setAt: "2" });
-    expect(after).toMatchObject({ customScheme: own, wearCustom: false, earlierScheme: null });
+    expect(after).toMatchObject({ customScheme: own, wearCustom: false });
     expect(afterMeeting(after, { scheme: own, setAt: "2" })).toEqual({ after, send: undefined });
   });
 });
@@ -45,9 +45,9 @@ describe("a browser that holds the account's scheme", () => {
     expect(afterMeeting(before, { scheme: own, setAt: "1" })).toEqual({ after: before, send: undefined });
   });
 
-  it("wears a scheme sent from outside, also one that is sent again, and sets nothing aside", () => {
+  it("wears a scheme sent from outside, also one that is sent again", () => {
     expect(afterMeeting(before, accounts).after).toMatchObject({
-      customScheme: accounts.scheme, wearCustom: true, earlierScheme: null, schemeSetAt: "2",
+      customScheme: accounts.scheme, wearCustom: true, schemeSetAt: "2",
     });
     expect(afterMeeting(before, { scheme: own, setAt: "2" }).after).toMatchObject({ customScheme: own, wearCustom: true });
   });
@@ -60,12 +60,6 @@ describe("a browser that holds the account's scheme", () => {
     const kept = { ...before, customScheme: scheme("#112233"), schemeSent: false };
     expect(afterMeeting(kept, { scheme: own, setAt: "1" }).send).toEqual(kept.customScheme);
   });
-});
-
-it("a scheme set aside is dropped once it is the one on", () => {
-  const before = browser({ customScheme: accounts.scheme, schemeSent: true, schemeSetAt: "1", earlierScheme: own });
-  expect(afterMeeting(before, { scheme: own, setAt: "2" }).after.earlierScheme).toBeNull();
-  expect(afterMeeting(before, { scheme: scheme("#112233"), setAt: "2" }).after.earlierScheme).toEqual(own);
 });
 
 it("a scheme of the other mode brings its theme along", () => {
