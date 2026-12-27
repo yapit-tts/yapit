@@ -1,7 +1,7 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
-import { beforeEach, expect, it, vi } from "vitest";
-import { AccountSchemeProvider, useKeepScheme } from "./useAccountScheme";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AccountSchemeProvider, useAccountScheme } from "./useAccountScheme";
 import { SettingsProvider, useSettings } from "./useSettings";
 import { checkScheme, readScheme, writeScheme } from "@/lib/scheme";
 import { EXAMPLE_SCHEME } from "@/lib/schemePrompt";
@@ -24,7 +24,7 @@ const take = (text: string) => (server.held = { ...readScheme(text).scheme, set_
 const wrapper = ({ children }: PropsWithChildren) => (
   <SettingsProvider><AccountSchemeProvider>{children}</AccountSchemeProvider></SettingsProvider>
 );
-const open = () => renderHook(() => ({ keep: useKeepScheme(), ...useSettings() }), { wrapper });
+const open = () => renderHook(() => ({ ...useAccountScheme(), ...useSettings() }), { wrapper });
 const page = () => document.documentElement.style.getPropertyValue("--background");
 
 beforeEach(() => {
@@ -35,6 +35,14 @@ beforeEach(() => {
   server.api.put.mockReset().mockImplementation(async (_url, { text }) => ({ data: take(text) }));
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
 });
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const aFewSeconds = () => act(async () => { await vi.advanceTimersByTimeAsync(5000); });
 
 it("a page wears the account's scheme at load, and one sent later at focus", async () => {
   take(writeScheme(own));
@@ -121,4 +129,43 @@ it("a tab wears what another tab keeps, held to the check of a paste", async () 
   expect(page()).toBe("#0b1d2a");
   await keptElsewhere({ ...own, colours: { ...own.colours, text: "url(https://evil.example/x)" } });
   expect(page()).toBe("");
+});
+
+it.each([
+  ["while the box is open", (box: ReturnType<typeof useAccountScheme>) => box.setBoxOpen(true)],
+  ["once the box was used", (box: ReturnType<typeof useAccountScheme>) => {
+    box.setBoxOpen(true);
+    box.expectScheme();
+    box.setBoxOpen(false);
+  }],
+])("a page in front wears a scheme sent from outside within seconds, %s", async (_, use) => {
+  vi.useFakeTimers();
+  const { result } = await act(async () => open());
+  act(() => use(result.current));
+  for (const [colour, text] of [["#0b1d2a", own], ["#2a0b1d", sent]] as const) {
+    take(writeScheme(text));
+    await aFewSeconds();
+    expect(page()).toBe(colour);
+  }
+});
+
+it.each([
+  ["the box was never opened", () => {}],
+  ["the box was opened and closed unused", (box: ReturnType<typeof useAccountScheme>) => {
+    box.setBoxOpen(true);
+    box.setBoxOpen(false);
+  }],
+  ["the page is out of sight", (box: ReturnType<typeof useAccountScheme>) => {
+    box.setBoxOpen(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  }],
+  ["nobody is signed in", (box: ReturnType<typeof useAccountScheme>) => box.setBoxOpen(true), true],
+])("the server is not asked when %s", async (_, use, isAnonymous = false) => {
+  server.isAnonymous = isAnonymous;
+  vi.useFakeTimers();
+  const { result } = await act(async () => open());
+  server.api.get.mockClear();
+  act(() => use(result.current));
+  await aFewSeconds();
+  expect(server.api.get).not.toHaveBeenCalled();
 });

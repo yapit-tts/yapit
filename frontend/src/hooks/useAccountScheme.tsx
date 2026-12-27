@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, type FC, type PropsWithChildren } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type FC, type PropsWithChildren } from "react";
 import { useApi } from "@/api";
 import { useSettings, useSystemDark } from "@/hooks/useSettings";
 import { meetAccount, readAccountScheme } from "@/lib/accountScheme";
@@ -7,9 +7,18 @@ import { puttingOn } from "@/lib/wearScheme";
 
 const SCHEME_URL = "/v1/users/me/scheme";
 
-type KeepScheme = (scheme: Scheme) => void;
+const ASK_EVERY_MS = 3000;
 
-const KeepSchemeContext = createContext<KeepScheme | null>(null);
+interface AccountSchemeActions {
+  /** Puts a custom scheme on in this browser, and on the account of one that is signed in. */
+  keep: (scheme: Scheme) => void;
+  /** Says whether the box for a custom scheme is open. */
+  setBoxOpen: (open: boolean) => void;
+  /** Says that the reader has taken something from the box, so a scheme may come from outside for the rest of the visit. */
+  expectScheme: () => void;
+}
+
+const AccountSchemeContext = createContext<AccountSchemeActions | null>(null);
 
 /** Keeps the custom scheme of a signed-in browser and the one its account holds the same. */
 export const AccountSchemeProvider: FC<PropsWithChildren> = ({ children }) => {
@@ -24,6 +33,9 @@ export const AccountSchemeProvider: FC<PropsWithChildren> = ({ children }) => {
   const sendsStarted = useRef(0);
   const sendsUnderWay = useRef(0);
   const asking = useRef(false);
+  const [boxOpen, setBoxOpen] = useState(false);
+  const [expecting, setExpecting] = useState(false);
+  const expectScheme = useCallback(() => setExpecting(true), []);
 
   const send = useCallback(async (scheme: Scheme) => {
     const mine = ++sendsStarted.current;
@@ -73,7 +85,16 @@ export const AccountSchemeProvider: FC<PropsWithChildren> = ({ children }) => {
     };
   }, [isAnonymous, meet]);
 
-  const keep = useCallback<KeepScheme>((scheme) => {
+  // An agent sends a scheme from a terminal beside the page, and nothing tells the page that it has arrived.
+  useEffect(() => {
+    if (isAnonymous || !(boxOpen || expecting)) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void meet();
+    }, ASK_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [isAnonymous, boxOpen, expecting, meet]);
+
+  const keep = useCallback<AccountSchemeActions["keep"]>((scheme) => {
     const { settings, systemDark } = latest.current;
     const kept = { ...puttingOn(scheme, settings, systemDark), schemeSent: false };
     setSettings(kept);
@@ -81,12 +102,12 @@ export const AccountSchemeProvider: FC<PropsWithChildren> = ({ children }) => {
     if (!isAnonymous) void send(scheme);
   }, [isAnonymous, setSettings, send]);
 
-  return <KeepSchemeContext.Provider value={keep}>{children}</KeepSchemeContext.Provider>;
+  const value = useMemo(() => ({ keep, setBoxOpen, expectScheme }), [keep, expectScheme]);
+  return <AccountSchemeContext.Provider value={value}>{children}</AccountSchemeContext.Provider>;
 };
 
-/** Puts a custom scheme on in this browser, and on the account of one that is signed in. */
-export function useKeepScheme(): KeepScheme {
-  const keep = useContext(KeepSchemeContext);
-  if (!keep) throw new Error("useKeepScheme must be used within an AccountSchemeProvider");
-  return keep;
+export function useAccountScheme(): AccountSchemeActions {
+  const context = useContext(AccountSchemeContext);
+  if (!context) throw new Error("useAccountScheme must be used within an AccountSchemeProvider");
+  return context;
 }

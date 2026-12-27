@@ -55,11 +55,17 @@ Answer with one code block like it: the mode and every name in the table, one pe
 
 I will paste your answer into Yapit. If it reports a problem, I will send you what it says; answer with the whole scheme again.
 
-If you can run shell commands, send the scheme yourself instead of answering with it. Write it to a file, then run:
+If you can run shell commands, put the scheme on yourself instead of answering with it. Yapit has a command line for that: write the scheme to a file, then run
 
 \`\`\`
 uvx yapit@latest set-scheme scheme.txt
 \`\`\`
 
-It signs in with an API token that it reads from the environment variable YAPIT_TOKEN. I make the token in Yapit's account settings and set the variable myself: never ask me to paste it here. For a self-hosted Yapit, YAPIT_BASE_URL holds its address. If the command refuses the scheme, correct what it names and run it again. If it cannot send for any other reason, tell me what it said and answer with the code block.
+uvx comes with uv (https://docs.astral.sh/uv). If it is missing, ask me before you install it.
+
+The command needs an API token. Ask me for one: I make it on Yapit's account page, under API tokens. Hand it to the command in the environment variable YAPIT_TOKEN and nowhere else: never print it, repeat it to me or write it to a file. If I run Yapit on a server of my own, ask me for its address and set YAPIT_BASE_URL to it; one without accounts needs no token.
+
+The Yapit page I have open changes a few seconds after each run. If you can take screenshots, look at the page: is the text easy to read, does the marked word stand out, do the colours fit what I asked for? If you cannot see it, ask me how it looks. Change what is off and run the command again, until I am happy with it.
+
+If the command refuses the scheme, correct what it names and run it again. If it cannot send for any other reason, tell me what it said and answer with the code block.
 `;

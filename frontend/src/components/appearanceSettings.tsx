@@ -1,9 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { Link } from "react-router";
 import { Check, Copy, Monitor, Moon, Sun } from "lucide-react";
+import { useApi } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { SettingRow } from "@/components/settingRow";
-import { useKeepScheme } from "@/hooks/useAccountScheme";
+import { useAccountScheme } from "@/hooks/useAccountScheme";
 import { useIsDark, useSettings, type DarkTheme, type Theme } from "@/hooks/useSettings";
 import { readScheme, type Scheme, type SchemeReading } from "@/lib/scheme";
 import { SCHEME_PROMPT } from "@/lib/schemePrompt";
@@ -121,7 +123,9 @@ function SwatchButton({ swatch, worn, onClick }: { swatch: Swatch; worn: boolean
 /** `arrivedHere` is for a reader sent to this setting: it starts open, in sight and focused. */
 function CustomScheme({ arrivedHere }: { arrivedHere: boolean }) {
   const { settings, previewScheme } = useSettings();
-  const keepScheme = useKeepScheme();
+  const { isAnonymous } = useApi();
+  const accountScheme = useAccountScheme();
+  const { setBoxOpen } = accountScheme;
   const [isOpen, setIsOpen] = useState(arrivedHere);
   const [reading, setReading] = useState<SchemeReading | null>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -137,6 +141,11 @@ function CustomScheme({ arrivedHere }: { arrivedHere: boolean }) {
     boxRef.current?.querySelector("button")?.focus({ preventScroll: true });
   }, [arrivedHere]);
 
+  useEffect(() => {
+    setBoxOpen(isOpen);
+    return () => setBoxOpen(false);
+  }, [isOpen, setBoxOpen]);
+
   const read = (text: string) => {
     const next = text.trim() ? readScheme(text) : null;
     setReading(next);
@@ -151,7 +160,8 @@ function CustomScheme({ arrivedHere }: { arrivedHere: boolean }) {
   };
 
   const keep = (scheme: Scheme) => {
-    keepScheme(scheme);
+    accountScheme.keep(scheme);
+    accountScheme.expectScheme();
     close();
   };
 
@@ -176,11 +186,19 @@ function CustomScheme({ arrivedHere }: { arrivedHere: boolean }) {
 
       {isOpen && (
         <div ref={boxRef} id={boxId} className="flex min-w-0 flex-col gap-3 py-3 border-b border-border last:border-0">
-          <div className="flex items-center justify-between gap-4">
-            <p className="text-xs text-muted-foreground">
-              Give the prompt to any AI, then paste its answer below.
-            </p>
-            <CopyButton label="Copy prompt" text={SCHEME_PROMPT} />
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-2 text-xs text-muted-foreground">
+              <p>Give the prompt to any AI, then paste its answer below.</p>
+              <p>
+                <span className="font-medium text-foreground">A coding agent does it best</span>, one that works on your
+                computer, like Claude Code or Codex. It puts the colours on Yapit itself, looks at them and tries again,
+                and you watch this page change.
+                {isAnonymous && (
+                  <> For that, <Link to="/auth/sign-in" className="text-primary hover:underline">sign in</Link> first.</>
+                )}
+              </p>
+            </div>
+            <CopyButton label="Copy prompt" text={SCHEME_PROMPT} onCopy={accountScheme.expectScheme} />
           </div>
 
           <Textarea
@@ -219,11 +237,12 @@ function CustomScheme({ arrivedHere }: { arrivedHere: boolean }) {
   );
 }
 
-function CopyButton({ label, text }: { label: string; text: string }) {
+function CopyButton({ label, text, onCopy }: { label: string; text: string; onCopy?: () => void }) {
   const [outcome, setOutcome] = useState<{ text: string; copied: boolean } | null>(null);
   const current = outcome?.text === text ? outcome : null;
 
   const copy = async () => {
+    onCopy?.();
     try {
       await navigator.clipboard.writeText(text);
       setOutcome({ text, copied: true });
