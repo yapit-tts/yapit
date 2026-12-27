@@ -2,9 +2,11 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SidebarProvider } from "@/components/ui/sidebar";
-import { NEWS_SEEN_KEY, noteVisit } from "@/lib/newsSeen";
+import { BANNER_ENDED_KEY, NEWS_SEEN_KEY, noteVisit, unseenNews } from "@/lib/newsSeen";
 import { NEWS } from "@/whatsNew";
 import { WhatsNewBanner } from "./whatsNewBanner";
+
+const [NEWEST] = NEWS;
 
 const banner = () => screen.queryByRole("complementary", { name: "What's new" });
 
@@ -31,31 +33,35 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("a reader who was here before there was news sees the newest entry, on every visit until they end it", () => {
+it("a reader who was here before there was news sees the banner, on every visit until they end it", () => {
   beenHereBefore();
   visit();
   visit();
-  expect(banner()).toHaveTextContent(NEWS[0].title);
+  expect(banner()).toHaveTextContent(NEWEST.banner!.text);
 });
 
 it.each([
   ["closing", () => screen.getByRole("button", { name: "Dismiss" })],
   ["following", () => screen.getByRole("link")],
-])("%s it ends it for good", (_, control) => {
+])("%s it ends it for good, and the news stays unseen", (_, control) => {
   beenHereBefore();
   visit();
   fireEvent.click(control());
   expect(banner()).toBeNull();
   visit();
   expect(banner()).toBeNull();
+  expect(unseenNews()).toBe(NEWEST);
 });
 
-it("closing it in one tab ends it in the others", () => {
+it.each([
+  ["closing it", BANNER_ENDED_KEY],
+  ["seeing the news", NEWS_SEEN_KEY],
+])("%s in one tab ends it in the others", (_, key) => {
   beenHereBefore();
   visit();
   act(() => {
-    localStorage.setItem(NEWS_SEEN_KEY, NEWS[0].date);
-    window.dispatchEvent(new StorageEvent("storage", { key: NEWS_SEEN_KEY }));
+    localStorage.setItem(key, NEWEST.date);
+    window.dispatchEvent(new StorageEvent("storage", { key }));
   });
   expect(banner()).toBeNull();
 });
@@ -72,7 +78,7 @@ it("a reader who saw an older entry sees one banner, for the newest", () => {
   localStorage.setItem(NEWS_SEEN_KEY, "2020-01-01");
   visit();
   expect(screen.getAllByRole("complementary")).toHaveLength(1);
-  expect(banner()).toHaveTextContent(NEWS[0].title);
+  expect(banner()).toHaveTextContent(NEWEST.banner!.text);
 });
 
 it.each(["getItem", "setItem"] as const)("a browser whose %s is refused shows none", (method) => {

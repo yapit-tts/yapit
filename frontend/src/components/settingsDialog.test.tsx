@@ -36,7 +36,7 @@ it("the banner's link opens the custom scheme over the document being read, and 
       </SettingsProvider>
     </MemoryRouter>,
   );
-  await act(async () => { fireEvent.click(screen.getByRole("link", { name: "Make a scheme" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("link", { name: "Show me" })); });
   expect(screen.getByLabelText("The AI's answer")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Copy prompt" })).toHaveFocus();
 

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AppearanceSettings } from "./appearanceSettings";
 import { AccountSchemeProvider } from "@/hooks/useAccountScheme";
@@ -7,7 +8,8 @@ import { writeScheme } from "@/lib/scheme";
 import { EXAMPLE_SCHEME } from "@/lib/schemePrompt";
 import { SETTINGS_KEY } from "@/lib/settings";
 
-vi.mock("@/api", () => ({ useApi: () => ({ api: {}, isAnonymous: true }) }));
+const account = vi.hoisted(() => ({ isAnonymous: true, api: { get: vi.fn() } }));
+vi.mock("@/api", () => ({ useApi: () => ({ ...account }) }));
 
 const ANSWER = writeScheme({ ...EXAMPLE_SCHEME, colours: { ...EXAMPLE_SCHEME.colours, background: "#0b1d2a" } });
 
@@ -19,9 +21,11 @@ const paste = (value: string) =>
 
 function Settings({ open }: { open: boolean }) {
   return (
-    <SettingsProvider>
-      <AccountSchemeProvider>{open && <AppearanceSettings label="Theme" />}</AccountSchemeProvider>
-    </SettingsProvider>
+    <MemoryRouter>
+      <SettingsProvider>
+        <AccountSchemeProvider>{open && <AppearanceSettings label="Theme" />}</AccountSchemeProvider>
+      </SettingsProvider>
+    </MemoryRouter>
   );
 }
 
@@ -32,7 +36,11 @@ beforeEach(async () => {
   ({ rerender } = render(<Settings open />));
   await press("Add");
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  account.isAnonymous = true;
+});
 
 it("a pasted scheme shows at once and is stored by Keep", async () => {
   await paste(ANSWER);
@@ -59,4 +67,25 @@ it.each([
   await leave();
   expect([page(), kept()]).toEqual(["", undefined]);
   expect(screen.queryByRole("button", { name: "Keep" })).toBeNull();
+});
+
+it("the account is asked for a scheme while the box is open, and on after its prompt was copied", async () => {
+  vi.useFakeTimers();
+  account.isAnonymous = false;
+  account.api.get.mockResolvedValue({ data: null });
+  const asked = async () => {
+    account.api.get.mockClear();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    return account.api.get.mock.calls.length > 0;
+  };
+  cleanup();
+  ({ rerender } = render(<Settings open />));
+  await press("Add");
+  expect(await asked()).toBe(true);
+  await press("Cancel");
+  expect(await asked()).toBe(false);
+  await press("Add");
+  await press("Copy prompt");
+  await act(async () => rerender(<Settings open={false} />));
+  expect(await asked()).toBe(true);
 });
