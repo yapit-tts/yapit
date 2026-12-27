@@ -19,11 +19,11 @@ export function SettingRow({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 py-3 border-b border-border last:border-0">
+    <div className="flex items-center justify-between py-3 border-b border-border last:border-0">
       <div className="flex flex-col gap-0.5">
         <Label className="text-sm font-medium">{label}</Label>
         {description && (
-          <span className="text-xs text-muted-foreground">{description}</span>
+          <span className="pr-3 text-xs text-muted-foreground">{description}</span>
         )}
       </div>
       {children}
