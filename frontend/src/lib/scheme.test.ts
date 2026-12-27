@@ -46,7 +46,7 @@ describe("the box and the server read a text alike", () => {
 it("a text over the length limit is refused", () => {
   expect(readScheme(ANSWER + " ".repeat(1e6))).toEqual({
     scheme: null,
-    refused: ["This text is longer than 10,000 characters. Answer with the scheme alone."],
+    refused: ["This text is longer than 10,000 characters. Answer with the theme alone."],
     faint: [],
   });
 });
@@ -99,7 +99,7 @@ describe("the prompt", () => {
   });
 
   it("tells an agent with a shell the command, to ask for the token and to keep it to itself, and holds none", () => {
-    expect(SCHEME_PROMPT).toContain("yapit@latest set-scheme");
+    expect(SCHEME_PROMPT).toContain("yapit@latest set-theme");
     expect(SCHEME_PROMPT).toContain("YAPIT_TOKEN");
     expect(SCHEME_PROMPT).toMatch(/Ask me for one.*never print it/);
     expect(SCHEME_PROMPT).not.toMatch(/yapit_|Bearer|@(?!latest)/);

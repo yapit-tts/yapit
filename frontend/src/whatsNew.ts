@@ -25,9 +25,9 @@ export interface NewsEntry {
 export const ENTRIES: NewsEntry[] = [
   {
     date: "2026-12-27",
-    title: "A colour scheme of your own",
+    title: "Custom themes",
     text: "Copy the prompt from the settings into any AI, tell it what you like, and paste its answer back. Yapit takes on those colours, and they follow your account to every device.",
-    link: { label: "Make a scheme", to: "?settings=custom-scheme" },
+    link: { label: "Make a theme", to: "?settings=custom-theme" },
     banner: { text: "Make your own theme", picture: { src: "/whats-new/three-themes.webp", width: 640, height: 400 } },
     picture: {
       src: "/whats-new/custom-scheme.jpg",

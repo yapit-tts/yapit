@@ -5,7 +5,7 @@ import { meetAccount, readAccountScheme } from "@/lib/accountScheme";
 import { sameScheme, writeScheme, type Scheme } from "@/lib/scheme";
 import { puttingOn } from "@/lib/wearScheme";
 
-const SCHEME_URL = "/v1/users/me/scheme";
+const SCHEME_URL = "/v1/users/me/theme";
 
 const ASK_EVERY_MS = 3000;
 
@@ -46,7 +46,7 @@ export const AccountSchemeProvider: FC<PropsWithChildren> = ({ children }) => {
         setSettings({ schemeSent: true, schemeSetAt: data.set_at });
       }
     } catch (error) {
-      console.error("Failed to send the custom scheme; the next load or focus tries again:", error);
+      console.error("Failed to send the custom theme; the next load or focus tries again:", error);
     } finally {
       sendsUnderWay.current--;
     }
@@ -65,7 +65,7 @@ export const AccountSchemeProvider: FC<PropsWithChildren> = ({ children }) => {
       if (meeting.updates) setSettings(meeting.updates, { endPreview: false });
       if (meeting.send) void send(meeting.send);
     } catch (error) {
-      console.error("Failed to fetch the account's custom scheme:", error);
+      console.error("Failed to fetch the account's custom theme:", error);
     } finally {
       asking.current = false;
     }

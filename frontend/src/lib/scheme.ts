@@ -56,7 +56,7 @@ const MODE_VALUE = new RegExp(`^(dark|light)\\s*(?:$|,|//|(?:--)?(?:${NAMES})\\s
  */
 export function readScheme(text: string): SchemeReading {
   if (text.length > MAX_PASTE_LENGTH) {
-    return refuse([`This text is longer than ${MAX_PASTE_LENGTH.toLocaleString("en")} characters. Answer with the scheme alone.`]);
+    return refuse([`This text is longer than ${MAX_PASTE_LENGTH.toLocaleString("en")} characters. Answer with the theme alone.`]);
   }
 
   const plain = text.replace(/\/\*[^]*?\*\//g, " ").replace(/["'`*]/g, " ");
@@ -85,7 +85,7 @@ export function readScheme(text: string): SchemeReading {
   }
 
   if (!mode && colours.size === 0 && unread.size === 0) {
-    return refuse(["There is no scheme in this text. A scheme is lines like `background: #1a1a1a`."]);
+    return refuse(["There is no theme in this text. A theme is lines like `background: #1a1a1a`."]);
   }
 
   const lacking = ["mode", ...COLOUR_NAMES].filter((name) =>

@@ -21,7 +21,7 @@ React SPA with Vite, shadcn/ui components, Tailwind CSS. See [[frontend-performa
 - **What was seen is a date in `localStorage`, and so is which banner was ended** (`frontend/src/lib/newsSeen.ts`). A first visit starts at the newest entry's date. A browser that holds other keys of Yapit's but no date belongs to a reader from before there was news, who is shown it.
 - **`noteVisit` runs in `main.tsx` before React renders**, because the home page stores a key as soon as it mounts, which would make every new reader look like a returning one.
 - **The banner floats**, so it moves nothing. `MainLayout` puts it on the start page alone, never over a document.
-- **`?settings=custom-scheme`** on any page in `MainLayout` opens the settings over it at Custom scheme, so a link reaches the setting without leaving the page.
+- **`?settings=custom-theme`** on any page in `MainLayout` opens the settings over it at Custom theme, so a link reaches the setting without leaving the page.
 
 ## Playback Engine
 
@@ -130,12 +130,12 @@ Find which ancestor is the constraint, fix there. Flex containers especially: ch
 
 ## CSS Theming & Dark Mode
 
-Light mode + multiple dark themes. All colors defined as oklch CSS variables in `frontend/src/index.css`. Vite inlines `frontend/src/boot.ts` ahead of the stylesheet's link, which puts the reader's scheme on before the first paint.
+Light mode + multiple dark themes. All colors defined as oklch CSS variables in `frontend/src/index.css`. Vite inlines `frontend/src/boot.ts` ahead of the stylesheet's link, which puts the reader's theme on before the first paint.
 
 - **`useSettings` hook** (`frontend/src/hooks/useSettings.tsx`) — persists theme and other user preferences to localStorage with cross-tab sync.
-- **Custom scheme** — `lib/scheme.ts` reads one out of pasted text; `yapit/gateway/scheme.py` is the same reader on the server, and `tests/fixtures/scheme_readings.json` holds the two together, so a change to one goes into all three.
-  `useAccountScheme` (`frontend/src/hooks/useAccountScheme.tsx`) keeps the browser's scheme and the account's (`/v1/users/me/scheme`) the same; `lib/accountScheme.ts` decides which one gives way.
-  It asks the server at load and at focus, and every few seconds while the scheme's box in the settings is open or once it was used in this visit, so a scheme sent from a terminal shows beside it.
+- **Custom theme** — a `Scheme` in the code, where `Theme` is light, dark or system. `lib/scheme.ts` reads one out of pasted text; `yapit/gateway/scheme.py` is the same reader on the server, and `tests/fixtures/scheme_readings.json` holds the two together, so a change to one goes into all three.
+  `useAccountScheme` (`frontend/src/hooks/useAccountScheme.tsx`) keeps the browser's custom theme and the account's (`/v1/users/me/theme`) the same; `lib/accountScheme.ts` decides which one gives way.
+  It asks the server at load and at focus, and every few seconds while its box in the settings is open or once it was used in this visit, so a theme sent from a terminal shows beside it.
 
 Check `index.css` for existing color variables before adding new colors. Prefer theme variables over hardcoded Tailwind classes.
 

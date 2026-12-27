@@ -17,7 +17,7 @@ function Address() {
   return <output>{pathname + search}</output>;
 }
 
-it("the banner opens the settings at the custom scheme, and closing them leaves the start page", async () => {
+it("the banner opens the settings at the custom theme, and closing them leaves the start page", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
   Element.prototype.scrollIntoView = vi.fn();
   localStorage.setItem("yapit_anonymous_id", "a-reader");

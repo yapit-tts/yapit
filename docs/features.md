@@ -49,7 +49,7 @@ User-facing capabilities.
 
 - **Self-hosting** — `make self-host`: single-user with no billing, or multi-user with email sign-in when `AUTH_ENABLED=true`. See [[infrastructure]] and [[auth]]
 - **Dark mode** with multiple theme variants
-- **Custom colour scheme** — written by the reader's own AI from a copied prompt, pasted into settings or sent with `yapit set-scheme`; follows the account. See [[frontend]]
+- **Custom theme** — written by the reader's own AI from a copied prompt, pasted into settings or sent with `yapit set-theme`; follows the account. See [[frontend]]
 - **Lifetime engagement stats** — per-voice listening time on account page (survives document deletion)
 - **Usage breakdown** — per-voice and per-document on subscription page
 - **Guest users** — anonymous HMAC sessions, 30-day TTL cleanup. See [[guest-users]]

@@ -170,7 +170,7 @@ function CustomScheme({ arrivedHere }: { arrivedHere: boolean }) {
 
   return (
     <>
-      <SettingRow label="Custom scheme" description="Colours written by an AI of your choice">
+      <SettingRow label="Custom theme" description="Colours written by an AI of your choice">
         <Button
           ref={toggleRef}
           variant="outline"

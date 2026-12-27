@@ -215,47 +215,47 @@ async def _preferences_to_change(user_id: str, db: DbSession) -> UserPreferences
     return await db.get_one(UserPreferences, user_id)
 
 
-class AccountScheme(BaseModel):
+class AccountTheme(BaseModel):
     mode: Mode
     colours: dict[str, str]
-    set_at: str  # changes with every send, so a browser can tell a scheme sent again from one it has seen
+    set_at: str  # changes with every send, so a browser can tell a theme sent again from one it has seen
 
 
-class SchemeSent(AccountScheme):
+class ThemeSent(AccountTheme):
     faint: list[str]
 
 
-class SchemeText(BaseModel):
+class ThemeText(BaseModel):
     text: str
 
 
-@router.get("/me/scheme")
-async def get_scheme(auth_user: AuthenticatedUser, db: DbSession) -> AccountScheme | None:
+@router.get("/me/theme")
+async def get_theme(auth_user: AuthenticatedUser, db: DbSession) -> AccountTheme | None:
     prefs = await db.get(UserPreferences, auth_user.id)
     if not prefs or not prefs.custom_scheme:
         return None
-    scheme = AccountScheme.model_validate(prefs.custom_scheme)
+    scheme = AccountTheme.model_validate(prefs.custom_scheme)
     scheme.colours = {name: scheme.colours[name] for name in COLOUR_NAMES}  # jsonb does not keep the order of keys
     return scheme
 
 
-@router.put("/me/scheme")
-async def set_scheme(body: SchemeText, auth_user: AuthenticatedUser, db: DbSession) -> SchemeSent:
-    """Read a custom colour scheme out of the text and store its colours; the text itself is not kept."""
+@router.put("/me/theme")
+async def set_theme(body: ThemeText, auth_user: AuthenticatedUser, db: DbSession) -> ThemeSent:
+    """Read a custom colour theme out of the text and store its colours; the text itself is not kept."""
     reading = read_scheme(body.text)
     if reading.scheme is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail={"code": "SCHEME_REFUSED", "message": "\n".join(reading.refused)},
+            detail={"code": "THEME_REFUSED", "message": "\n".join(reading.refused)},
         )
 
     now = datetime.now(tz=dt.UTC)
-    scheme = AccountScheme(mode=reading.scheme.mode, colours=reading.scheme.colours, set_at=now.isoformat())
+    scheme = AccountTheme(mode=reading.scheme.mode, colours=reading.scheme.colours, set_at=now.isoformat())
     prefs = await _preferences_to_change(auth_user.id, db)
     prefs.custom_scheme = scheme.model_dump()
     prefs.updated = now
     await db.commit()
-    return SchemeSent(**scheme.model_dump(), faint=reading.faint)
+    return ThemeSent(**scheme.model_dump(), faint=reading.faint)
 
 
 # User stats
