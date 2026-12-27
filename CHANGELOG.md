@@ -3,6 +3,7 @@
 ## Unreleased
 
 * Added a custom colour scheme: the appearance settings hold a prompt for any AI and a box for its answer. The scheme follows your account to every device. An AI with a shell can send it itself with `yapit set-scheme` and your API token, and `yapit get-scheme` prints the one that is set.
+* A page no longer flashes light for a moment while it loads in a dark theme.
 * Playing a long book no longer holds up everyone else on the server. Before, each request for audio from a book as long as *War and Peace* stopped all other requests for several seconds.
 * Opening the library no longer makes the server load the whole text of every document it lists, several megabytes for a long book.
 * Selfhosts updating from v1.2.1 or earlier: let batch extractions finish first. A batch still running then never becomes a document, and its status page only says that the check failed.
