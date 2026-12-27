@@ -36,7 +36,7 @@ const THEMES = [
 ] as const satisfies { value: Theme; icon: typeof Sun; label: string }[];
 
 export function AppearanceSettings({ label, atCustomScheme = false }: { label: string; atCustomScheme?: boolean }) {
-  const { settings, setSettings } = useSettings();
+  const { settings, setSettings, isPreviewing } = useSettings();
   const isDark = useIsDark();
   const { customScheme } = settings;
   const custom = customScheme?.mode === (isDark ? "dark" : "light") ? customScheme : null;
@@ -73,12 +73,12 @@ export function AppearanceSettings({ label, atCustomScheme = false }: { label: s
                 <SwatchButton
                   key={value}
                   swatch={swatch}
-                  worn={!wearsCustom && settings.darkTheme === value}
+                  worn={!isPreviewing && !wearsCustom && settings.darkTheme === value}
                   onClick={() => setSettings({ darkTheme: value, wearCustom: false })}
                 />
               ))
             ) : (
-              <SwatchButton swatch={LIGHT} worn={!wearsCustom} onClick={() => setSettings({ wearCustom: false })} />
+              <SwatchButton swatch={LIGHT} worn={!isPreviewing && !wearsCustom} onClick={() => setSettings({ wearCustom: false })} />
             )}
             {custom && (
               <SwatchButton
@@ -88,7 +88,7 @@ export function AppearanceSettings({ label, atCustomScheme = false }: { label: s
                   text: custom.colours.text,
                   accent: custom.colours.primary,
                 }}
-                worn={wearsCustom}
+                worn={!isPreviewing && wearsCustom}
                 onClick={() => setSettings({ wearCustom: true })}
               />
             )}

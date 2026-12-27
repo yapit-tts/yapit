@@ -39,6 +39,7 @@ interface SettingsContextValue {
   setSettings: (updates: Partial<AppSettings>, options?: { endPreview: boolean }) => void;
   /** Shows a scheme in this tab without keeping it; null ends that. */
   previewScheme: (scheme: Scheme | null) => void;
+  isPreviewing: boolean;
 }
 
 const SettingsContext = createContext<SettingsContextValue | null>(null);
@@ -73,7 +74,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <SettingsContext.Provider value={{ settings, setSettings, previewScheme }}>
+    <SettingsContext.Provider value={{ settings, setSettings, previewScheme, isPreviewing: preview !== null }}>
       {children}
     </SettingsContext.Provider>
   );
