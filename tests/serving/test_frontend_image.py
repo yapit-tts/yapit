@@ -118,6 +118,12 @@ def test_public_pages_have_titles_and_descriptions_of_their_own(hosted):
     assert len({_description(p) for p in pages}) == len(pages)
 
 
+def test_the_readers_scheme_is_on_before_the_stylesheet_lets_the_page_paint(hosted):
+    for path in ("/", "/tips", f"/listen/{SHARED}"):
+        page = hosted.get(path, headers=BROWSER).text
+        assert page.index("yapit-settings") < page.index('rel="stylesheet"')
+
+
 def test_folded_faq_answers_are_in_the_html(hosted):
     assert "The free local voices are desktop-only since they need WebGPU." in _text(hosted.get("/tips").text)
 

@@ -119,7 +119,7 @@ Find which ancestor is the constraint, fix there. Flex containers especially: ch
 
 ## CSS Theming & Dark Mode
 
-Light mode + multiple dark themes. All colors defined as oklch CSS variables in `frontend/src/index.css`. Vite inlines `frontend/src/boot.ts` into the page, which puts the reader's scheme on before the first paint.
+Light mode + multiple dark themes. All colors defined as oklch CSS variables in `frontend/src/index.css`. Vite inlines `frontend/src/boot.ts` ahead of the stylesheet's link, which puts the reader's scheme on before the first paint.
 
 - **`useSettings` hook** (`frontend/src/hooks/useSettings.tsx`) — persists theme and other user preferences to localStorage with cross-tab sync.
 - **Custom scheme** — `lib/scheme.ts` reads one out of pasted text; `yapit/gateway/scheme.py` is the same reader on the server, and `tests/fixtures/scheme_readings.json` holds the two together, so a change to one goes into all three.
