@@ -43,7 +43,7 @@ export interface SchemeReading {
 }
 
 const NAMES = ["mode", ...COLOUR_NAMES].sort((a, b) => b.length - a.length).join("|");
-const PAIR = new RegExp(`(?<![\\w-])(?:--)?(${NAMES})\\s*:\\s*(?=([^\\n;{}]{0,200}))`, "gi");
+const PAIR = new RegExp(`(?<![\\w-])(?:--)?(${NAMES})\\s*:[^\\S\\n]*(?=([^\\n;{}]{0,200}))`, "gi");
 const COLOUR_VALUE = new RegExp(
   `^(#[\\da-f]+|[a-z]+\\([^()]*\\))\\s*(?:$|,|//|(?:--)?(?:${NAMES})\\s*:)`,
   "i",
@@ -67,6 +67,7 @@ export function readScheme(text: string): SchemeReading {
   for (const [, rawName, rawValue] of plain.matchAll(PAIR)) {
     const name = rawName.toLowerCase();
     const value = rawValue.trim();
+    if (!value) continue;
     if (name === "mode") {
       const read = MODE_VALUE.exec(value);
       if (read) mode = read[1].toLowerCase() as Scheme["mode"];

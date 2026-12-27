@@ -77,8 +77,13 @@ async def test_a_sent_scheme_is_the_accounts_and_each_send_is_told_apart(client,
     assert stored == {"mode": "dark", "colours": SCHEME_COLOURS, "set_at": sent.json()["set_at"]}
     assert list(stored["colours"]) == list(SCHEME_COLOURS)
 
-    again = await client.put("/v1/users/me/scheme", json={"text": SCHEME_TEXT})
+    again = await client.put("/v1/users/me/scheme", json={"text": SCHEME_TEXT.replace("#b0b0b0", "#505050")})
     assert again.json()["set_at"] != stored["set_at"]
+    assert [line.split(":")[0] for line in again.json()["faint"]] == [
+        "`text-quiet` is faint on `background`",
+        "`text-quiet` is faint on `surface`",
+        "`text-quiet` is faint on `sidebar`",
+    ]
 
 
 @pytest.mark.asyncio
