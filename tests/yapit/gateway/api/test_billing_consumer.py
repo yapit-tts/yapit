@@ -5,20 +5,26 @@ Layer 2: _bill_user stats gating on dedup result (Postgres only)
 Layer 3: Stream mechanics — collect, ack, pending recovery, poison (Postgres + Redis)
 """
 
+import asyncio
+import contextlib
 import datetime as dt
 import uuid
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from redis.asyncio import Redis
 from sqlmodel import func, select
 
+from tests.deadline import NEVER_S
 from yapit.contracts import TTS_BILLING_CONSUMER, TTS_BILLING_GROUP, TTS_BILLING_STREAM
+from yapit.gateway import backoff, billing_consumer, metrics
 from yapit.gateway.billing_consumer import (
     _bill_user,
     _collect_batch,
     _ensure_consumer_group,
     _recover_pending,
+    run_billing_consumer,
 )
 from yapit.gateway.domain_models import (
     Plan,
@@ -299,3 +305,97 @@ class TestStreamMechanics:
         # Poison should have been acked and deleted
         length = await redis.xlen(TTS_BILLING_STREAM)
         assert length == 0
+
+    async def test_no_new_entries_make_an_empty_batch(self, app, monkeypatch):
+        monkeypatch.setattr(billing_consumer, "READ_BLOCK_MS", 1)
+        redis: Redis = app.state.redis_client
+        await _ensure_consumer_group(redis)
+
+        assert await _collect_batch(redis) == []
+
+
+# ---------------------------------------------------------------------------
+# The consumer as the gateway runs it
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def written(metrics_events) -> asyncio.Queue:
+    """The metrics queue; the consumer writes one event per batch, which is what a test waits on."""
+    queue = metrics._write_queue
+    assert queue is not None
+    return queue
+
+
+@contextlib.asynccontextmanager
+async def consuming(app, _test_settings):
+    task = asyncio.create_task(run_billing_consumer(app.state.redis_client, _test_settings.database_url))
+    try:
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
+async def _submit(app, *events: BillingEvent) -> None:
+    for event in events:
+        await app.state.redis_client.xadd(TTS_BILLING_STREAM, {"data": event.model_dump_json()})
+
+
+async def test_synthesized_audio_is_billed_to_its_reader(app, _test_settings, session, subscribed_user, written):
+    redis: Redis = app.state.redis_client
+    await _submit(app, _make_billing_event(), _make_billing_event())
+    await redis.xadd(TTS_BILLING_STREAM, {"data": b"not an event"})
+
+    async with consuming(app, _test_settings):
+        async with asyncio.timeout(NEVER_S):
+            first = await written.get()
+            await redis.xadd(TTS_BILLING_STREAM, {"data": b"not an event"})
+            await _submit(app, _make_billing_event())
+            second = await written.get()
+
+    assert (first["event_type"], first["text_length"], first["data"]) == (
+        "billing_processed",
+        200,
+        {"events_count": 2, "users_count": 1},
+    )
+    assert second["text_length"] == 100
+    await session.refresh(subscribed_user["usage_period"])
+    assert subscribed_user["usage_period"].premium_voice_characters == 300
+    assert await redis.xlen(TTS_BILLING_STREAM) == 0
+
+
+async def test_an_unreadable_event_left_by_a_crash_does_not_stop_the_consumer(app, _test_settings, written):
+    redis: Redis = app.state.redis_client
+    await _ensure_consumer_group(redis)
+    await redis.xadd(TTS_BILLING_STREAM, {"data": b"not an event"})
+    await redis.xreadgroup(TTS_BILLING_GROUP, TTS_BILLING_CONSUMER, {TTS_BILLING_STREAM: ">"})
+    await _submit(app, _make_billing_event())
+
+    async with consuming(app, _test_settings), asyncio.timeout(NEVER_S):
+        assert (await written.get())["event_type"] == "billing_processed"
+
+
+@pytest.mark.parametrize("already_billing", [True, False])
+async def test_the_consumer_outlives_an_error_and_then_bills(
+    app, _test_settings, written, monkeypatch, already_billing
+):
+    redis: Redis = app.state.redis_client
+    if already_billing:
+        await _submit(app, _make_billing_event())
+    else:
+        await redis.set(TTS_BILLING_STREAM, "not a stream")
+
+    async def the_stream_is_back(_delay: float) -> None:
+        await redis.delete(TTS_BILLING_STREAM)
+        await _submit(app, _make_billing_event())
+
+    monkeypatch.setattr(backoff, "asyncio", SimpleNamespace(sleep=the_stream_is_back))
+
+    async with consuming(app, _test_settings), asyncio.timeout(NEVER_S):
+        if already_billing:
+            assert (await written.get())["event_type"] == "billing_processed"
+            await redis.set(TTS_BILLING_STREAM, "not a stream")
+        assert (await written.get())["event_type"] == "error"
+        assert (await written.get())["event_type"] == "billing_processed"

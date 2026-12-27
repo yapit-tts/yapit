@@ -3,6 +3,30 @@
 ## Unreleased
 
 * Added a custom colour scheme: the appearance settings hold a prompt for any AI and a box for its answer. The scheme follows your account to every device. An AI with a shell can send it itself with `yapit set-scheme` and your API token, and `yapit get-scheme` prints the one that is set.
+* A page no longer flashes light for a moment while it loads in a dark theme.
+* Playing a long book no longer holds up everyone else on the server. Before, each request for audio from a book as long as *War and Peace* stopped all other requests for several seconds.
+* Opening the library no longer makes the server load the whole text of every document it lists, several megabytes for a long book.
+* Selfhosts updating from v1.2.1 or earlier: let batch extractions finish first. A batch still running then never becomes a document, and its status page only says that the check failed.
+
+## v1.3.0 — 2026-12-26
+
+* **Security:** an uploaded EPUB could make the server read image files from its own disk and fetch addresses on its internal network, and show them to the uploader. EPUBs are now converted sandboxed, with images taken only from the book itself. Every release up to v1.2.1 is affected, so selfhosts should update.
+* When two readers submit the same large PDF for batch extraction at the same time, each now gets their document. Before, the first one's status page stopped working and their document never arrived.
+* A large PDF being prepared for batch extraction when the server restarts is now finished first, for up to two minutes, or its status page says it failed. Before, the page could wait for two days. Batches are no longer made and billed twice when an old and a new server run side by side during an update.
+* A document being extracted when the server restarts is now finished first, for up to two minutes, or its reader is told to try again. Before, the page kept waiting for a document that never came. Pages extracted by then are charged once and kept for the next try.
+* An EPUB that takes too long or too much memory to convert is refused with a message that says which. Before, it said only that the extraction failed.
+* Audio that is finished at the moment the server stops for an update now reaches its listener. Before, it could be lost, and the block stayed silent.
+* A block that an OpenAI-compatible speech server is speaking when Yapit stops for an update is now spoken again after the restart. Before, it stayed silent for up to ten minutes.
+* Audio being saved to the disk cache when the server stops for an update is now saved first. Before, it could be synthesized and billed a second time.
+* EPUB images with brackets or an ampersand in their file name now show.
+* The home page, tips, about, plans, terms, privacy and fetcher pages can be read without JavaScript, each with its own title and description, so search engines and AI assistants see what they say.
+* ChatGPT, Claude and Perplexity get a shared document's text when someone hands them its `/listen/<id>` link. Shared documents stay out of search results.
+* `/llms.txt` says how to add documents from a script, links to markdown, and says where the current prices are, as the plans page does for a reader without JavaScript. A selfhost's pages no longer name yapit.md as their address.
+* A yearly plan now gives its AI tokens and premium voice characters every month, as the monthly plan does, and what a month leaves unused rolls over into the next. The subscription page shows when usage resets, next to the renewal date.
+* Batch mode is no longer offered for images, where it always failed, and the API refuses it with a message that says it takes PDFs only.
+* An equation that stands alone in a list item with a list under it now shows. Where the item has spoken text too, that holds for documents added from this release on.
+* A link to an empty file is refused with a message that says so.
+* Warnings and errors from the libraries the gateway uses are in `gateway.jsonl` again.
 
 ## v1.2.1 — 2026-12-26
 

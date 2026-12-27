@@ -79,7 +79,7 @@ class GeminiExtractor(VisionExtractor):
 
     def __init__(
         self,
-        api_key: str,
+        client: genai.Client,
         redis: Redis,
         image_storage: ImageStorage,
         prompt_path: Path,
@@ -96,7 +96,7 @@ class GeminiExtractor(VisionExtractor):
             image_storage=image_storage,
             on_out_of_credit=on_out_of_credit,
         )
-        self._client = genai.Client(api_key=api_key)
+        self._client = client
         self._resolution = RESOLUTION_MAP[resolution]
         self._media_first = media_first
         self._thinking_level = thinking_level

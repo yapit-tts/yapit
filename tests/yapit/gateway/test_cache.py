@@ -1,6 +1,7 @@
 """Tests for SqliteCache LRU behavior and maintenance."""
 
 import asyncio
+import sqlite3
 import tempfile
 from pathlib import Path
 
@@ -160,12 +161,12 @@ class TestConcurrency:
         await unlimited_cache.store("key1", b"original")
 
         async def read_loop():
-            for _ in range(20):
+            for _ in range(60):
                 await unlimited_cache.retrieve_data("key1")
                 await asyncio.sleep(0)
 
         async def write_loop():
-            for i in range(20):
+            for i in range(60):
                 await unlimited_cache.store(f"new_{i}", b"data")
                 await asyncio.sleep(0)
 
@@ -289,3 +290,30 @@ class TestVacuum:
     async def test_vacuum_skips_empty_cache(self, unlimited_cache):
         vacuumed = await unlimited_cache.vacuum_if_needed(bloat_threshold=2.0)
         assert not vacuumed
+
+    @pytest.mark.asyncio
+    async def test_a_bloated_file_gives_its_space_back_and_keeps_what_is_cached(self, unlimited_cache):
+        await unlimited_cache.store("kept", b"k" * 10_000)
+        for i in range(60):
+            await unlimited_cache.store(f"dropped{i}", b"d" * 100_000)
+        for i in range(60):
+            await unlimited_cache.delete(f"dropped{i}")
+        before = await unlimited_cache.get_stats()
+
+        assert await unlimited_cache.vacuum_if_needed(bloat_threshold=2.0)
+
+        after = await unlimited_cache.get_stats()
+        assert after.file_size_bytes < before.file_size_bytes / 2
+        assert await unlimited_cache.retrieve_data("kept") == b"k" * 10_000
+
+
+async def test_a_read_survives_its_recency_not_being_written(unlimited_cache, metrics_events, monkeypatch):
+    await unlimited_cache.store("key", b"data")
+    assert await unlimited_cache.retrieve_data("key") == b"data"
+    with sqlite3.connect(unlimited_cache.db_path) as db:
+        db.execute("DROP TABLE cache")
+
+    await unlimited_cache.close()
+
+    [error] = metrics_events()
+    assert "LRU flush failed" in error["data"]["message"]

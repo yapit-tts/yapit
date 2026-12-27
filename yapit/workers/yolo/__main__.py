@@ -173,9 +173,6 @@ def assign_row_groups(figures: list[DetectedFigure]) -> list[DetectedFigure]:
     Returns figures sorted by visual reading order (y-center, then x) to ensure
     the output order matches Gemini's expected placeholder order for URL assignment.
     """
-    if not figures:
-        return figures
-
     sorted_figures = sorted(figures, key=lambda f: (f.bbox[1] + f.bbox[3]) / 2)
 
     # First pass: determine row membership

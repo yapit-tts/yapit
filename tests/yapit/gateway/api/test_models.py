@@ -149,3 +149,14 @@ def test_preview_sentences_language_selection():
     assert preview_sentences("es") is PREVIEW_SENTENCES["es"]
     assert preview_sentences(None) is PREVIEW_SENTENCES["en"]  # openai-tts voices have no lang
     assert preview_sentences("tlh") is PREVIEW_SENTENCES["en"]  # unknown language
+
+
+async def test_a_document_that_does_not_exist_is_not_found(client):
+    response = await client.patch("/v1/documents/00000000-0000-0000-0000-00000000dead", json={"is_public": True})
+
+    assert response.status_code == 404
+    assert response.json() == {
+        "detail": "Document UUID('00000000-0000-0000-0000-00000000dead') not found",
+        "resource_type": "Document",
+        "resource_id": "00000000-0000-0000-0000-00000000dead",
+    }

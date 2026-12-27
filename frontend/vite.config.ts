@@ -10,21 +10,25 @@ const alias = { "@": path.resolve(__dirname, "./src") };
 function inlineBoot(): Plugin {
 	return {
 		name: "inline-boot",
-		async transformIndexHtml() {
-			const [{ output }] = (await build({
-				configFile: false,
-				logLevel: "warn",
-				resolve: { alias },
-				build: {
-					write: false,
-					lib: {
-						entry: path.resolve(__dirname, "./src/boot.ts"),
-						formats: ["iife"],
-						name: "boot",
+		transformIndexHtml: {
+			// Ahead of the stylesheet's link: a script after it waits for the stylesheet, and the page may paint first.
+			order: "pre",
+			async handler() {
+				const [{ output }] = (await build({
+					configFile: false,
+					logLevel: "warn",
+					resolve: { alias },
+					build: {
+						write: false,
+						lib: {
+							entry: path.resolve(__dirname, "./src/boot.ts"),
+							formats: ["iife"],
+							name: "boot",
+						},
 					},
-				},
-			})) as Rollup.RollupOutput[];
-			return [{ tag: "script", children: output[0].code, injectTo: "body-prepend" }];
+				})) as Rollup.RollupOutput[];
+				return [{ tag: "script", children: output[0].code, injectTo: "head" }];
+			},
 		},
 	};
 }

@@ -22,6 +22,20 @@ See [[security-audits]] for the consolidated findings, fix verification, and acc
 - **Playwright must also use the proxy** — `browser.new_context(proxy={"server": "http://smokescreen:4750"})`. Without this, `page.goto()` bypasses Smokescreen and can reach internal Docker services. Fixed in `174c47d`.
 - Application-level IP validation is insufficient for SSRF (DNS rebinding). Smokescreen was chosen over code-level IP validation because DNS rebinding defeats any application-level check.
 
+## Uploaded EPUBs
+
+- **Pandoc converts a book with `--sandbox`** and gets it on stdin, so nothing a book names is opened or fetched: no file of the gateway's, no address. It writes no files either.
+- **The gateway takes a book's images itself**, from the uploaded ZIP held in memory. An image reference is looked up among the ZIP's entry names, never on disk, and a symbolic link in the ZIP is not followed. A `data:` image is decoded from the text. An image reference to anything else becomes the image's alt text, so it reaches neither the gateway nor a reader's browser.
+- **Size limits** (the constants at the top of `processors/epub.py`), checked at upload and again before conversion:
+  - The ZIP's entry count, and the sum of the sizes its entries declare.
+  - What each entry holds: the gateway unpacks it piece by piece, keeping nothing, and refuses the book at the first entry that holds more than it declares. Pandoc trusts no declared size and Python's `zipfile` unpacks past it, so the sum alone bounds neither. It also refuses any compression method but the two EPUB allows (stored, deflate), because `zipfile` cannot unpack the others piece by piece.
+- **A book is read outside the gateway's process.** From upload to the stored document, everything that parses a book, or text made from one, runs in a process of its own (`document/contained.py`), so no book holds up another request meanwhile. That covers the size checks and the title at upload, the conversion with its pandoc runs, and turning the markdown into the stored document.
+  - Each of the three steps has a time limit. Past it, the process is killed together with any pandoc it started.
+  - Each process, a pandoc included, has a memory limit (`RLIMIT_DATA`). A step runs one pandoc at a time, so a book holds at most twice that limit. Two books are converted at a time, each with limits of its own, and the others wait.
+  - What stays in the gateway's process is storing the images, which has a time limit too, and putting their URLs into the markdown.
+  - The uploader of a book past a limit is told whether time or memory ran out. The limits are the constants at the top of `processors/epub.py`.
+- `test_epub_processor.py` and `test_contained.py` in `tests/yapit/gateway/document/`, and `test_epub_limits.py` in `tests/yapit/gateway/api/`, hold these.
+
 ## Frontend Security
 
 - **No `dangerouslySetInnerHTML`** anywhere. Frontend uses a typed AST renderer — backend parses markdown into AST, frontend renders via React components. Unknown node types return `null`. Raw `html_inline` nodes dropped in `transformer.py`.

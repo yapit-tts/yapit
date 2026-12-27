@@ -113,6 +113,11 @@ def _resolve_callout_type(raw: str) -> str:
     return _CALLOUT_TYPE_MAP.get(raw, "BLUE")
 
 
+def _footnote_label(node: SyntaxTreeNode) -> str:
+    """A footnote's label. One written in the text, `^[so]`, has only its place among the document's footnotes."""
+    return node.meta.get("label") or f"note-{node.meta['id'] + 1}"
+
+
 def _footnote_sort_key(label: str) -> tuple[int, str]:
     """Sort footnotes numerically when possible, alphabetically otherwise."""
     try:
@@ -235,7 +240,7 @@ class InlineProcessor:
 
             # Handle yap-speak: extract content, add to TTS only (unless in show zone)
             if _is_tag(node, YAP_SPEAK_OPEN):
-                speak_content, consumed = self._extract_tag_content(nodes, i, YAP_SPEAK_OPEN, YAP_SPEAK_CLOSE)
+                speak_content, consumed = self._extract_tag_content(nodes, i, YAP_SPEAK_CLOSE)
                 if speak_content and self.in_show == 0:
                     self.tts_parts.append(speak_content)
                 i += consumed
@@ -248,7 +253,7 @@ class InlineProcessor:
 
             # Handle yap-cap (shouldn't appear in regular inline, but skip if it does)
             if _is_tag(node, YAP_CAP_OPEN):
-                _, consumed = self._extract_tag_content(nodes, i, YAP_CAP_OPEN, YAP_CAP_CLOSE)
+                _, consumed = self._extract_tag_content(nodes, i, YAP_CAP_CLOSE)
                 i += consumed
                 continue
 
@@ -262,38 +267,22 @@ class InlineProcessor:
             self.tts_parts.append(self._node_to_tts(node))
 
     def _node_to_tts(self, node: SyntaxTreeNode) -> str:
-        """Extract TTS text from node. Math and footnote refs are silent."""
-        if node.type == "text":
-            return node.content or ""
-        elif node.type in ("strong", "em", "s", "link"):
+        """Extract TTS text from node. Math, footnote refs and HTML tags are silent."""
+        if node.type in ("text", "code_inline"):
+            return node.content
+        if node.type in ("strong", "em", "s", "link"):
             return "".join(self._node_to_tts(c) for c in node.children)
-        elif node.type == "code_inline":
-            return node.content or ""
-        elif node.type == "image":
-            return informative_alt(node.content or "")
-        elif node.type in ("softbreak", "hardbreak"):
+        if node.type == "image":
+            return informative_alt(node.content)
+        if node.type in ("softbreak", "hardbreak"):
             return " "
-        elif node.type == "math_inline":
-            return ""  # Math is silent
-        elif node.type == "html_inline":
-            return ""  # Skip HTML tags
-        elif node.type == "footnote_ref":
-            return ""  # Footnote refs are silent
-        elif node.type == "footnote_anchor":
-            return ""  # Back-link anchors are silent
-        else:
-            return node.content or ""
+        return ""
 
-    def _extract_tag_content(
-        self, nodes: list[SyntaxTreeNode], start_idx: int, open_tag: str, close_tag: str
-    ) -> tuple[str, int]:
-        """Extract text content between open and close tags.
+    def _extract_tag_content(self, nodes: list[SyntaxTreeNode], start_idx: int, close_tag: str) -> tuple[str, int]:
+        """Extract text content between the open tag at start_idx and close_tag.
 
-        Returns (content_text, nodes_consumed). If malformed, returns ("", 1).
+        Returns (content_text, nodes_consumed).
         """
-        if start_idx >= len(nodes) or not _is_tag(nodes[start_idx], open_tag):
-            return "", 1
-
         parts: list[str] = []
         i = start_idx + 1
         while i < len(nodes):
@@ -425,61 +414,41 @@ def transform_inline_to_ast(nodes: list[SyntaxTreeNode]) -> list[InlineContent]:
     return result
 
 
+def _transform_inline_children(node: SyntaxTreeNode) -> list[InlineContent]:
+    return [ast for child in node.children if (ast := _transform_inline_node(child))]
+
+
 def _transform_inline_node(node: SyntaxTreeNode) -> InlineContent | None:
-    """Transform a single inline node to InlineContent."""
+    """Transform a single inline node to InlineContent. None for an HTML tag, which is not displayed."""
     if node.type == "text":
-        return TextContent(content=node.content or "")
+        return TextContent(content=node.content)
     elif node.type == "strong":
-        inner = []
-        for child in node.children:
-            ast = _transform_inline_node(child)
-            if ast:
-                inner.append(ast)
-        return StrongContent(content=inner)
+        return StrongContent(content=_transform_inline_children(node))
     elif node.type == "em":
-        inner = []
-        for child in node.children:
-            ast = _transform_inline_node(child)
-            if ast:
-                inner.append(ast)
-        return EmphasisContent(content=inner)
+        return EmphasisContent(content=_transform_inline_children(node))
     elif node.type == "s":
-        inner = []
-        for child in node.children:
-            ast = _transform_inline_node(child)
-            if ast:
-                inner.append(ast)
-        return StrikethroughContent(content=inner)
+        return StrikethroughContent(content=_transform_inline_children(node))
     elif node.type == "code_inline":
-        return CodeSpanContent(content=node.content or "")
+        return CodeSpanContent(content=node.content)
     elif node.type == "link":
-        inner = []
-        for child in node.children:
-            ast = _transform_inline_node(child)
-            if ast:
-                inner.append(ast)
         return LinkContent(
             href=cast(str, node.attrs.get("href", "")),
             title=cast(str | None, node.attrs.get("title")),
-            content=inner,
+            content=_transform_inline_children(node),
         )
     elif node.type == "image":
         return InlineImageContent(
             src=cast(str, node.attrs.get("src", "")),
-            alt=informative_alt(node.content or ""),
+            alt=informative_alt(node.content),
         )
     elif node.type == "math_inline":
-        return MathInlineContent(content=node.content or "")
+        return MathInlineContent(content=node.content)
     elif node.type == "softbreak":
         return TextContent(content=" ")
     elif node.type == "hardbreak":
         return HardbreakContent()
     elif node.type == "footnote_ref":
-        label = node.meta.get("label", "") if node.meta else ""
-        return FootnoteRefContent(label=label)
-    elif node.type == "footnote_anchor":
-        # Back-link anchors don't contribute to AST (they're navigational)
-        return None
+        return FootnoteRefContent(label=_footnote_label(node))
     return None
 
 
@@ -514,7 +483,7 @@ class TextSplitter:
         self.min_chunk_size = min_chunk_size
 
     def get_chunk_ranges(self, text: str) -> list[tuple[int, int]]:
-        """Get (start, end) character ranges for each chunk."""
+        """Get (start, end) character ranges for each chunk of a text without whitespace around it."""
         if not text or len(text) <= self.max_chars:
             return [(0, len(text))] if text else []
 
@@ -526,13 +495,8 @@ class TextSplitter:
         pos = 0
 
         for sentence in sentences:
-            if not sentence.strip():
-                continue
-
             # Find where this sentence starts in the original text
             sent_start = text.find(sentence, pos)
-            if sent_start == -1:
-                sent_start = pos
             sent_end = sent_start + len(sentence)
             pos = sent_end
 
@@ -572,7 +536,7 @@ class TextSplitter:
             if end < next_start and text[end:next_start].isspace():
                 ranges[i] = (start, next_start)
 
-        return ranges if ranges else [(0, len(text))]
+        return ranges
 
     def _split_long_sentence(self, sentence: str, sent_start: int, ranges: list[tuple[int, int]]) -> None:
         """Split a long sentence at natural pause points, falling back to word boundaries."""
@@ -601,17 +565,16 @@ class TextSplitter:
                     chunk_pos += 1
             else:
                 # Fall back to word boundary split
-                target_end = min(chunk_pos + self.max_chars, len(sentence))
-                if target_end < len(sentence):
-                    boundary = sentence.rfind(" ", chunk_pos, target_end)
-                    if boundary > chunk_pos:
-                        # Check if this would leave a tiny orphan
-                        orphan_len = len(sentence) - (boundary + 1)
-                        if orphan_len < self.min_chunk_size:
-                            # Include the orphan rather than creating a bad split
-                            target_end = len(sentence)
-                        else:
-                            target_end = boundary + 1
+                target_end = chunk_pos + self.max_chars
+                boundary = sentence.rfind(" ", chunk_pos, target_end)
+                if boundary > chunk_pos:
+                    # Check if this would leave a tiny orphan
+                    orphan_len = len(sentence) - (boundary + 1)
+                    if orphan_len < self.min_chunk_size:
+                        # Include the orphan rather than creating a bad split
+                        target_end = len(sentence)
+                    else:
+                        target_end = boundary + 1
                 ranges.append((sent_start + chunk_pos, sent_start + target_end))
                 chunk_pos = target_end
 
@@ -655,14 +618,13 @@ def split_with_spans(
     splitter: TextSplitter,
     start_idx: int,
 ) -> list[AudioChunk]:
-    """Split text into audio chunks, slicing AST for each chunk.
+    """Split text, not blank, into audio chunks, slicing AST for each chunk.
 
     Returns audio_chunks with per-chunk AST slices.
     """
+    # The AST starts where the text does before it is stripped
+    lead = len(text) - len(text.lstrip())
     text = text.strip()
-    if not text:
-        return []
-
     chunk_ranges = splitter.get_chunk_ranges(text)
 
     if len(chunk_ranges) <= 1:
@@ -680,9 +642,10 @@ def split_with_spans(
 
         # For the last chunk, extend end to include trailing 0-length display elements
         is_last = i == len(chunk_ranges) - 1
-        ast_end = max(chunk_end, ast_len) if is_last else chunk_end
+        ast_start = lead + chunk_start if i else 0
+        ast_end = max(lead + chunk_end, ast_len) if is_last else lead + chunk_end
 
-        sliced_ast = slice_ast(ast, chunk_start, ast_end)
+        sliced_ast = slice_ast(ast, ast_start, ast_end, to_the_end=is_last)
         audio_chunks.append(AudioChunk(text=chunk_text, audio_block_idx=idx, ast=sliced_ast))
 
     return audio_chunks
@@ -691,14 +654,15 @@ def split_with_spans(
 # === AST SLICING ===
 
 
-def slice_ast(ast: list[InlineContent], start: int, end: int) -> list[InlineContent]:
+def slice_ast(ast: list[InlineContent], start: int, end: int, to_the_end: bool = True) -> list[InlineContent]:
     """Slice AST to extract content between character positions.
 
     Handles nested formatting - if a split falls inside a bold/italic span,
     the span is properly closed in the first chunk and reopened in the second.
 
     0-length nodes (math, footnote refs) need special handling at boundaries:
-    they should be included when at the start or end of a range, not skipped.
+    they are included at the start of a range, and at its end only where no other range
+    goes on from there (to_the_end), so that two ranges side by side show them once.
     """
     result: list[InlineContent] = []
     pos = 0
@@ -713,8 +677,8 @@ def slice_ast(ast: list[InlineContent], start: int, end: int) -> list[InlineCont
             pos = node_end
             continue
 
-        # Stop if we're past our range (use > not >= to include 0-length nodes at boundary)
-        if pos > end:
+        # Stop if we're past our range. A 0-length node at its end is not past it, unless the next range takes it.
+        if pos > end or (pos == end and pos > start and (node_len > 0 or not to_the_end)):
             break
 
         # Calculate overlap
@@ -733,6 +697,7 @@ def slice_ast(ast: list[InlineContent], start: int, end: int) -> list[InlineCont
 
 def slice_inline_node(node: InlineContent, start: int, end: int) -> list[InlineContent]:
     """Slice a single inline node at given character positions."""
+    to_the_end = end == get_inline_length(node)
     match node:
         case TextContent():
             content = node.content[start:end]
@@ -741,16 +706,16 @@ def slice_inline_node(node: InlineContent, start: int, end: int) -> list[InlineC
             content = node.content[start:end]
             return [CodeSpanContent(content=content)] if content else []
         case StrongContent():
-            inner = slice_ast(node.content, start, end)
+            inner = slice_ast(node.content, start, end, to_the_end)
             return [StrongContent(content=inner)] if inner else []
         case EmphasisContent():
-            inner = slice_ast(node.content, start, end)
+            inner = slice_ast(node.content, start, end, to_the_end)
             return [EmphasisContent(content=inner)] if inner else []
         case StrikethroughContent():
-            inner = slice_ast(node.content, start, end)
+            inner = slice_ast(node.content, start, end, to_the_end)
             return [StrikethroughContent(content=inner)] if inner else []
         case LinkContent():
-            inner = slice_ast(node.content, start, end)
+            inner = slice_ast(node.content, start, end, to_the_end)
             return [LinkContent(href=node.href, title=node.title, content=inner)] if inner else []
         case InlineImageContent():
             # Images are atomic - include whole thing if start of slice
@@ -773,12 +738,12 @@ def slice_inline_node(node: InlineContent, start: int, end: int) -> list[InlineC
         case ShowContent():
             # ShowContent has 0 TTS length (display-only), include at slice start
             return [node] if start == 0 else []
-        case ListContent():
+        case _:
+            assert isinstance(node, ListContent)
             # Atomic — include whole list at slice start, don't split across chunks.
             # Splitting a list produces multiple <ul>s with separate bullets,
             # which visually breaks the structure.
             return [node] if start == 0 and end > 0 else []
-    return []
 
 
 def get_inline_length(node: InlineContent) -> int:
@@ -804,11 +769,11 @@ def get_inline_length(node: InlineContent) -> int:
         case ShowContent():
             # ShowContent is display-only, no TTS contribution
             return 0
-        case ListContent():
+        case _:
+            assert isinstance(node, ListContent)
             # Items are joined with " " in TTS text, so add (N-1) join spaces
             item_lengths = [sum(get_inline_length(child) for child in item) for item in node.items]
             return sum(item_lengths) + max(0, len(node.items) - 1)
-    return 0
 
 
 # === DOCUMENT TRANSFORMER ===
@@ -826,7 +791,6 @@ class DocumentTransformer:
         self.splitter = TextSplitter(max_block_chars, soft_limit_mult, min_chunk_size)
         self._block_counter = 0
         self._audio_idx_counter = 0
-        self._skip_indices: set[int] = set()
 
     def _next_block_id(self) -> str:
         id_ = f"b{self._block_counter}"
@@ -842,10 +806,6 @@ class DocumentTransformer:
         """Transform AST root to StructuredDocument."""
         self._block_counter = 0
         self._audio_idx_counter = 0
-        self._skip_indices = set()
-
-        # Pre-process: find display math followed by yap-speak paragraphs
-        self._find_math_annotations(ast)
 
         blocks = self._transform_children(ast)
         doc = StructuredDocument(blocks=blocks)
@@ -891,8 +851,11 @@ class DocumentTransformer:
             for node in ast:
                 if isinstance(node, FootnoteRefContent):
                     refs.append((node, node.label))
-                elif isinstance(node, (StrongContent, EmphasisContent, LinkContent, ShowContent)):
+                elif isinstance(node, (StrongContent, EmphasisContent, StrikethroughContent, LinkContent, ShowContent)):
                     collect_refs_from_ast(node.content)
+                elif isinstance(node, ListContent):
+                    for item in node.items:
+                        collect_refs_from_ast(item)
 
         for block in doc.blocks:
             collect_refs_from_block(block)
@@ -939,62 +902,29 @@ class DocumentTransformer:
         for item in footnote_items:
             item.has_ref = item.label in ref_labels
 
-    def _find_math_annotations(self, ast: SyntaxTreeNode) -> None:
-        """Find display math blocks followed by yap-speak annotation paragraphs.
-
-        Marks those paragraphs for skipping.
-        """
-        children = ast.children
-        for i, child in enumerate(children):
-            if child.type == "math_block" and i + 1 < len(children):
-                next_child = children[i + 1]
-                if self._is_speak_only_paragraph(next_child):
-                    self._skip_indices.add(i + 1)
+    def _annotates_math(self, node: SyntaxTreeNode) -> bool:
+        """Whether node is the paragraph right after display math that says what the math does not."""
+        math = node.previous_sibling
+        return (
+            math is not None and math.type in ("math_block", "math_block_label") and self._is_speak_only_paragraph(node)
+        )
 
     def _is_speak_only_paragraph(self, node: SyntaxTreeNode) -> bool:
         """Check if paragraph contains only <yap-speak>...</yap-speak>."""
-        if node.type != "paragraph" or not node.children:
+        if node.type != "paragraph":
             return False
-        inline = node.children[0]
-        if inline.type != "inline" or not inline.children:
+        children = node.children[0].children
+        # A paragraph of nothing but a no-break space has no children
+        if not children or not _is_tag(children[0], YAP_SPEAK_OPEN):
             return False
-
-        children = inline.children
-        # Must be: <yap-speak>...</yap-speak> only
-        if len(children) < 2:
-            return False
-        if not _is_tag(children[0], YAP_SPEAK_OPEN):
-            return False
-
-        # Find closing tag
-        for i, child in enumerate(children[1:], 1):
+        for i, child in enumerate(children):
             if _is_tag(child, YAP_SPEAK_CLOSE):
-                # Check nothing meaningful after
-                remaining = children[i + 1 :]
-                return all(c.type == "text" and not (c.content or "").strip() for c in remaining)
+                return all(c.type == "text" and not c.content.strip() for c in children[i + 1 :])
         return False
 
     def _extract_speak_from_paragraph(self, node: SyntaxTreeNode) -> str:
         """Extract yap-speak content from a speak-only paragraph."""
-        if not node.children:
-            return ""
-        inline = node.children[0]
-        if not inline.children:
-            return ""
-
-        children = inline.children
-        parts: list[str] = []
-        in_speak = False
-
-        for child in children:
-            if _is_tag(child, YAP_SPEAK_OPEN):
-                in_speak = True
-            elif _is_tag(child, YAP_SPEAK_CLOSE):
-                in_speak = False
-            elif in_speak and child.type == "text":
-                parts.append(child.content or "")
-
-        return "".join(parts)
+        return "".join(child.content for child in node.children[0].children if child.type == "text")
 
     def _transform_children(self, node: SyntaxTreeNode) -> list[ContentBlock]:
         """Transform all children of a node."""
@@ -1002,10 +932,7 @@ class DocumentTransformer:
         yap_show_acc: list[ContentBlock] | None = None
         saved_audio_idx = 0
 
-        for i, child in enumerate(node.children):
-            if i in self._skip_indices:
-                continue
-
+        for child in node.children:
             if child.type == "html_block":
                 content = (child.content or "").strip()
 
@@ -1019,10 +946,10 @@ class DocumentTransformer:
                         if inner:
                             inner_tree = parse_markdown(inner)
                             for c in inner_tree.children:
-                                yap_show_acc.extend(self._transform_node(c, inner_tree))
+                                yap_show_acc.extend(self._transform_node(c))
                         continue
                     # Self-contained or other html_block — normal dispatch
-                    blocks.extend(self._transform_node(child, parent=node, index=i))
+                    blocks.extend(self._transform_node(child))
                     continue
 
                 # In accumulation mode — check for close tag
@@ -1031,7 +958,7 @@ class DocumentTransformer:
                     if before_close:
                         inner_tree = parse_markdown(before_close)
                         for c in inner_tree.children:
-                            yap_show_acc.extend(self._transform_node(c, inner_tree))
+                            yap_show_acc.extend(self._transform_node(c))
                     _strip_audio_recursive(yap_show_acc)
                     self._audio_idx_counter = saved_audio_idx
                     blocks.extend(yap_show_acc)
@@ -1040,24 +967,24 @@ class DocumentTransformer:
                 # html_block inside yap-show without close tag — re-parse its content
                 inner_tree = parse_markdown(content)
                 for c in inner_tree.children:
-                    yap_show_acc.extend(self._transform_node(c, inner_tree))
+                    yap_show_acc.extend(self._transform_node(c))
                 continue
 
             if yap_show_acc is not None:
                 if _node_contains_inline_tag(child, YAP_SHOW_CLOSE):
                     # Close tag ended up as html_inline (blank line in yap-show
                     # block causes markdown-it to split it across nodes)
-                    yap_show_acc.extend(self._transform_node(child, parent=node, index=i))
+                    yap_show_acc.extend(self._transform_node(child))
                     _strip_audio_recursive(yap_show_acc)
                     self._audio_idx_counter = saved_audio_idx
                     blocks.extend(yap_show_acc)
                     yap_show_acc = None
                     continue
                 # Non-html_block inside yap-show — transform normally, accumulate
-                yap_show_acc.extend(self._transform_node(child, parent=node, index=i))
+                yap_show_acc.extend(self._transform_node(child))
                 continue
 
-            blocks.extend(self._transform_node(child, parent=node, index=i))
+            blocks.extend(self._transform_node(child))
 
         # Unclosed yap-show at end of document — include content anyway
         if yap_show_acc:
@@ -1070,10 +997,10 @@ class DocumentTransformer:
     def _transform_node(
         self,
         node: SyntaxTreeNode,
-        parent: SyntaxTreeNode | None = None,
-        index: int = 0,
     ) -> Sequence[ContentBlock]:
         """Transform a single AST node to ContentBlock(s)."""
+        if self._annotates_math(node):
+            return []
         handlers = {
             "heading": self._transform_heading,
             "paragraph": self._transform_paragraph,
@@ -1084,21 +1011,18 @@ class DocumentTransformer:
             "blockquote": self._transform_blockquote,
             "table": self._transform_table,
             "hr": self._transform_hr,
-            "math_block": lambda n: self._transform_math(n, parent, index),
+            "math_block": self._transform_math,
+            "math_block_label": self._transform_math,
             "footnote_block": self._transform_footnote_block,
             "html_block": self._transform_html_block,
         }
 
-        handler = handlers.get(node.type)
-        if handler:
-            return handler(node)
-        return []
+        return handlers[node.type](node)
 
     def _transform_heading(self, node: SyntaxTreeNode) -> list[ContentBlock]:
         """Transform heading node."""
         level = cast(Literal[1, 2, 3, 4, 5, 6], int(node.tag[1]))
-        inline = node.children[0] if node.children else None
-        children = inline.children if inline else []
+        children = node.children[0].children
 
         processor = InlineProcessor()
         tts_text = processor.process(children)
@@ -1120,14 +1044,13 @@ class DocumentTransformer:
 
     def _transform_paragraph(self, node: SyntaxTreeNode) -> Sequence[ContentBlock]:
         """Transform paragraph node."""
-        inline = node.children[0] if node.children else None
-        children = inline.children if inline else []
+        children = node.children[0].children
 
         unlinked = _unwrap_first_linked_image(children)
         if self._is_standalone_image(unlinked):
             return [self._create_image_block(unlinked)]
 
-        svg = inline_svg(inline.content) if inline else None
+        svg = inline_svg(node.children[0].content)
         if svg:
             return [self._create_svg_image_block(svg)]
 
@@ -1235,7 +1158,7 @@ class DocumentTransformer:
         if "w" in params:
             try:
                 width_pct = float(params["w"][0])
-            except (ValueError, IndexError):
+            except ValueError:
                 pass
 
         row_group = params.get("row", [None])[0]
@@ -1256,13 +1179,15 @@ class DocumentTransformer:
 
             for child in list_item.children:
                 if child.type == "paragraph":
-                    inline = child.children[0] if child.children else None
-                    children = inline.children if inline else []
+                    children = child.children[0].children
 
                     processor = InlineProcessor()
                     tts = processor.process(children)
-                    segments.append((False, tts, transform_inline_to_ast(children)))
-                    item_ast.extend(transform_inline_to_ast(children))
+                    ast = transform_inline_to_ast(children)
+                    segments.append((False, tts, ast))
+                    if item_ast:
+                        item_ast.append(TextContent(content=" "))
+                    item_ast.extend(ast)
 
                 elif child.type in ("bullet_list", "ordered_list"):
                     has_nested = True
@@ -1284,12 +1209,23 @@ class DocumentTransformer:
                 # Has nested lists: split each segment independently so chunk
                 # boundaries align with the paragraph→nested-list visual boundary.
                 # Prevents the "highlight 1 behind" bug where a chunk straddles both.
+                # A silent paragraph goes with the spoken one after it, or the last one before it.
                 audio_chunks = []
-                for _, seg_tts, seg_ast in segments:
+                silent: list[InlineContent] = []
+                last_spoken: AudioChunk | None = None
+                for is_list, seg_tts, seg_ast in segments:
                     if seg_tts.strip():
                         seg_chunks = split_with_spans(seg_tts, seg_ast, self.splitter, self._audio_idx_counter)
                         self._audio_idx_counter += len(seg_chunks)
                         audio_chunks.extend(seg_chunks)
+                        if not is_list:
+                            seg_chunks[0].silent_before = silent
+                            silent = []
+                            last_spoken = seg_chunks[-1]
+                    elif not is_list:
+                        silent += [TextContent(content=" "), *seg_ast, TextContent(content=" ")]
+                if last_spoken:
+                    last_spoken.silent_after = silent
 
             items.append(
                 ListItem(
@@ -1316,8 +1252,7 @@ class DocumentTransformer:
 
             for child in list_item.children:
                 if child.type == "paragraph":
-                    inline = child.children[0] if child.children else None
-                    children = inline.children if inline else []
+                    children = child.children[0].children
                     processor = InlineProcessor()
                     tts = processor.process(children)
                     item_tts.append(tts)
@@ -1344,8 +1279,7 @@ class DocumentTransformer:
             item_ast: list[InlineContent] = []
             for child in list_item.children:
                 if child.type == "paragraph":
-                    inline = child.children[0] if child.children else None
-                    children = inline.children if inline else []
+                    children = child.children[0].children
                     if item_ast:
                         item_ast.append(TextContent(content=" "))
                     item_ast.extend(transform_inline_to_ast(children))
@@ -1450,15 +1384,11 @@ class DocumentTransformer:
         first_child = node.children[0]
         if first_child.type != "paragraph":
             return None
-
-        # Get inline content
-        inline = first_child.children[0] if first_child.children else None
-        if not inline or inline.type != "inline" or not inline.children:
-            return None
+        inline = first_child.children[0]
 
         # Check first text node for callout pattern
-        first_node = inline.children[0]
-        if first_node.type != "text":
+        first_node = inline.children[0] if inline.children else None
+        if first_node is None or first_node.type != "text":
             return None
 
         text = first_node.content or ""
@@ -1509,11 +1439,6 @@ class DocumentTransformer:
         items: list[FootnoteItem] = []
 
         for footnote_node in node.children:
-            if footnote_node.type != "footnote":
-                continue
-
-            label = footnote_node.meta.get("label", "") if footnote_node.meta else ""
-
             # Transform footnote content (paragraphs, etc.)
             # Skip footnote_anchor nodes (back-links)
             content_blocks: list[ContentBlock] = []
@@ -1524,13 +1449,10 @@ class DocumentTransformer:
 
             items.append(
                 FootnoteItem(
-                    label=label,
+                    label=_footnote_label(footnote_node),
                     blocks=content_blocks,
                 )
             )
-
-        if not items:
-            return []
 
         items.sort(key=lambda x: _footnote_sort_key(x.label))
 
@@ -1556,21 +1478,18 @@ class DocumentTransformer:
     def _transform_math(
         self,
         node: SyntaxTreeNode,
-        parent: SyntaxTreeNode | None,
-        index: int,
     ) -> list[MathBlock]:
         """Transform display math block."""
         content = node.content or ""
 
-        # Check if followed by yap-speak paragraph (already marked for skipping)
+        following = node.next_sibling
         tts_text = ""
-        if parent and index + 1 in self._skip_indices:
-            next_node = parent.children[index + 1]
-            tts_text = self._extract_speak_from_paragraph(next_node)
+        if following and self._annotates_math(following):
+            tts_text = self._extract_speak_from_paragraph(following).strip()
 
         audio_chunks: list[AudioChunk] = []
-        if tts_text.strip():
-            ast: list[InlineContent] = [TextContent(content=tts_text.strip())]
+        if tts_text:
+            ast: list[InlineContent] = [TextContent(content=tts_text)]
             audio_chunks = split_with_spans(tts_text, ast, self.splitter, self._audio_idx_counter)
             self._audio_idx_counter += len(audio_chunks)
 
@@ -1592,16 +1511,14 @@ class DocumentTransformer:
             if child.type == "thead":
                 for tr in child.children:
                     for th in tr.children:
-                        inline = th.children[0] if th.children else None
-                        children = inline.children if inline else []
+                        children = th.children[0].children
                         ast = transform_inline_to_ast(children)
                         headers.append(TableCell(ast=ast))
-            elif child.type == "tbody":
+            else:
                 for tr in child.children:
                     row: list[TableCell] = []
                     for td in tr.children:
-                        inline = td.children[0] if td.children else None
-                        children = inline.children if inline else []
+                        children = td.children[0].children
                         ast = transform_inline_to_ast(children)
                         row.append(TableCell(ast=ast))
                     rows.append(row)
@@ -1633,7 +1550,7 @@ class DocumentTransformer:
             inner_tree = parse_markdown(inner_md)
             blocks: list[ContentBlock] = []
             for child in inner_tree.children:
-                blocks.extend(self._transform_node(child, inner_tree))
+                blocks.extend(self._transform_node(child))
             _strip_audio_recursive(blocks)
             self._audio_idx_counter = saved_audio_idx
             return blocks

@@ -1,4 +1,4 @@
-import { Component, memo, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { Component, Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import { Copy, Download, Check, ChevronRight, FileDown, FileCode2, FileAudio } from "lucide-react";
@@ -93,6 +93,8 @@ interface AudioChunk {
   text: string;
   audio_block_idx: number;
   ast?: InlineContent[];
+  silent_before?: InlineContent[];  // Shown beside the chunk, not highlighted with it
+  silent_after?: InlineContent[];
 }
 
 type InlineContent =
@@ -416,21 +418,27 @@ function ListBlockView({
         if (hasNestedLists) {
           // Items with nested lists: render inline text and nested lists separately.
           // Can't use AudioContent because <ul> inside <span> is invalid HTML.
-          const visibleChunks = item.audio_chunks.filter(c => c.ast?.some(n => n.type !== "list"));
+          const showsInline = (c: AudioChunk) =>
+            [c.ast, c.silent_before, c.silent_after].some(nodes => nodes?.some(n => n.type !== "list"));
+          const visibleChunks = item.audio_chunks.filter(showsInline);
           const lostChunkIdxs = item.audio_chunks
-            .filter(c => !c.ast?.some(n => n.type !== "list"))
+            .filter(c => !showsInline(c))
             .map(c => c.audio_block_idx);
 
           return (
             <li key={idx} className="my-1">
               {/* Inline text: each chunk gets its own span for per-chunk highlighting */}
               {visibleChunks.map(chunk => (
-                <span key={chunk.audio_block_idx} data-audio-idx={chunk.audio_block_idx}>
-                  <InlineContentRenderer nodes={chunk.ast} />
-                </span>
+                <Fragment key={chunk.audio_block_idx}>
+                  <InlineContentRenderer nodes={chunk.silent_before} />
+                  <span data-audio-idx={chunk.audio_block_idx}>
+                    <InlineContentRenderer nodes={chunk.ast} />
+                  </span>
+                  <InlineContentRenderer nodes={chunk.silent_after} />
+                </Fragment>
               ))}
-              {/* Fallback for no visible chunks (old docs) */}
-              {visibleChunks.length === 0 && !lostChunkIdxs.length && (
+              {/* None of it is spoken, as with an equation alone */}
+              {visibleChunks.length === 0 && (
                 <InlineContentRenderer nodes={item.ast.filter(n => n.type !== "list")} />
               )}
               {/* Nested list: highlight target for nested-list audio chunks.

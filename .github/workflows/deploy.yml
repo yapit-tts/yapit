@@ -88,7 +88,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - run: uv venv && uv pip install ".[test]"
+      - run: uv sync --locked --extra test
       - run: make test-unit
 
   test-integration:
@@ -99,7 +99,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - run: uv venv && uv pip install ".[test]"
+      - run: uv sync --locked --extra test
       - uses: docker/setup-buildx-action@v4
       - name: Create env files
         run: |
@@ -131,6 +131,11 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci --prefix frontend
       - run: npm test --prefix frontend
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv sync --locked --extra test
+      - run: make test-serving
 
   test-extraction:
     if: ${{ inputs.skip_tests != true && !contains(github.event.head_commit.message, '[skip tests]') }}

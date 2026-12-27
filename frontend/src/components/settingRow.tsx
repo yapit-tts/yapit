@@ -23,7 +23,7 @@ export function SettingRow({
       <div className="flex flex-col gap-0.5">
         <Label className="text-sm font-medium">{label}</Label>
         {description && (
-          <span className="text-xs text-muted-foreground">{description}</span>
+          <span className="pr-3 text-xs text-muted-foreground">{description}</span>
         )}
       </div>
       {children}

@@ -59,10 +59,6 @@ class Cache(abc.ABC):
         """Return {key: data} for all keys that exist in cache."""
 
     @abc.abstractmethod
-    async def retrieve_ref(self, key: str) -> str | None:
-        """Return the cache_ref for `key`, or None if missing."""
-
-    @abc.abstractmethod
     async def retrieve_data(self, key: str, *, max_age_s: float | None = None) -> bytes | None:
         """Return raw bytes for `key`, or None if missing or stored more than `max_age_s` ago."""
 
@@ -114,7 +110,6 @@ class SqliteCache(Cache):
         self._writer: aiosqlite.Connection | None = None
         self._lru_pending: set[str] = set()
         self._lru_task: asyncio.Task | None = None
-        self._closed = False
 
         self._init_schema()
 
@@ -195,15 +190,13 @@ class SqliteCache(Cache):
         )
         if commit:
             await db.commit()
-            if self._max_size_bytes:
-                await self._enforce_max_size()
+            await self._enforce_max_size()
         return key
 
     async def commit(self) -> None:
         db = await self._get_writer()
         await db.commit()
-        if self._max_size_bytes:
-            await self._enforce_max_size()
+        await self._enforce_max_size()
 
     async def exists(self, key: str) -> bool:
         db = await self._get_reader()
@@ -212,8 +205,6 @@ class SqliteCache(Cache):
         return bool(row)
 
     async def batch_exists(self, keys: list[str]) -> set[str]:
-        if not keys:
-            return set()
         db = await self._get_reader()
         found: set[str] = set()
         # SQLite default SQLITE_LIMIT_VARIABLE_NUMBER is 999
@@ -226,8 +217,6 @@ class SqliteCache(Cache):
         return found
 
     async def batch_retrieve(self, keys: list[str]) -> dict[str, bytes]:
-        if not keys:
-            return {}
         db = await self._get_reader()
         result: dict[str, bytes] = {}
         for i in range(0, len(keys), 999):
@@ -241,9 +230,6 @@ class SqliteCache(Cache):
             self._lru_pending.update(result.keys())
             self._ensure_lru_task()
         return result
-
-    async def retrieve_ref(self, key: str) -> str | None:
-        return key if await self.exists(key) else None
 
     async def retrieve_data(self, key: str, *, max_age_s: float | None = None) -> bytes | None:
         stored_after = time.time() - max_age_s if max_age_s is not None else float("-inf")
@@ -339,8 +325,6 @@ class SqliteCache(Cache):
         return True
 
     async def pin(self, keys: list[str]) -> int:
-        if not keys:
-            return 0
         db = await self._get_writer()
         total = 0
         for i in range(0, len(keys), 999):
@@ -361,7 +345,6 @@ class SqliteCache(Cache):
         return cursor.rowcount
 
     async def close(self) -> None:
-        self._closed = True
         if self._lru_task and not self._lru_task.done():
             self._lru_task.cancel()
             try:

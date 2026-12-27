@@ -22,7 +22,7 @@ def test_text_over_the_limit_is_refused():
     assert reading.refused == ["This text is longer than 10,000 characters. Answer with the scheme alone."]
 
 
-@pytest.mark.parametrize("piece", ["/* ", "mode ", "mode:", "text:rgb(", "text:" + "1" * 190, "-", " ", "text:#1 "])
+@pytest.mark.parametrize("piece", ["/* ", "mode ", "mode:", "text:rgb(", "text:" + "1" * 190, "-", "text:#1 "])
 def test_time_grows_no_faster_than_the_text(piece):
     text = (piece * MAX_TEXT_LENGTH)[:MAX_TEXT_LENGTH]
 

@@ -1,6 +1,6 @@
 import { beforeAll, describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { AudioContent, BlockErrorBoundary } from "./structuredDocument";
+import { AudioContent, BlockErrorBoundary, StructuredDocumentView } from "./structuredDocument";
 import type { InlineContent, AudioChunk } from "./structuredDocument";
 import { SettingsProvider } from "@/hooks/useSettings";
 
@@ -99,6 +99,62 @@ describe("AudioContent", () => {
     ];
     const { container } = renderWithSettings(<AudioContent audioChunks={chunks} />);
     expect(container.querySelector("strong")?.textContent).toBe("bold");
+  });
+});
+
+// --- Lists ---
+
+describe("a list item with a list under it", () => {
+  it("shows an equation that is all it says itself", () => {
+    const inner: InlineContent = { type: "list", ordered: false, items: [[{ type: "text", content: "inner" }]] };
+    const item = { ast: [{ type: "math_inline", content: "x" }, inner], audio_chunks: [makeChunk(0, "inner", [inner])] };
+    const block = { type: "list", id: "b0", ordered: false, items: [item], audio_chunks: [] };
+
+    const { container } = renderWithSettings(
+      <StructuredDocumentView structuredContent={JSON.stringify({ version: "1.0", blocks: [block] })} />,
+    );
+
+    expect(container.querySelector("li > .math-inline .katex")).toBeInTheDocument();
+    expect(container.querySelector("li li")?.textContent).toBe("inner");
+  });
+
+  it("shows an equation beside its spoken text, outside what is highlighted", () => {
+    const inner: InlineContent = { type: "list", ordered: false, items: [[{ type: "text", content: "inner" }]] };
+    const x: InlineContent = { type: "math_inline", content: "x" };
+    const y: InlineContent = { type: "math_inline", content: "y" };
+    const said: InlineContent = { type: "text", content: "Said." };
+    const chunks = [{ ...makeChunk(0, "Said."), silent_before: [x], silent_after: [y] }, makeChunk(1, "inner", [inner])];
+    const block = {
+      type: "list", id: "b0", ordered: false, audio_chunks: [],
+      items: [{ ast: [x, said, y, inner], audio_chunks: chunks }],
+    };
+
+    const { container } = renderWithSettings(
+      <StructuredDocumentView structuredContent={JSON.stringify({ version: "1.0", blocks: [block] })} />,
+    );
+
+    const highlighted = container.querySelector('[data-audio-idx="0"]')!;
+    expect(highlighted.textContent).toBe("Said.");
+    expect(highlighted.previousElementSibling?.querySelector("annotation")?.textContent).toBe("x");
+    expect(highlighted.nextElementSibling?.querySelector("annotation")?.textContent).toBe("y");
+  });
+
+  it("shows an equation beside the rest of an image's long description", () => {
+    const inner: InlineContent = { type: "list", ordered: false, items: [[{ type: "text", content: "inner" }]] };
+    const image: InlineContent = { type: "inline_image", src: "a.png", alt: "A cat. On a mat." };
+    const x: InlineContent = { type: "math_inline", content: "x" };
+    const chunks = [
+      makeChunk(0, "A cat.", [image]),
+      { ...makeChunk(1, "On a mat.", []), silent_after: [x] },
+      makeChunk(2, "inner", [inner]),
+    ];
+    const block = { type: "list", id: "b0", ordered: false, audio_chunks: [], items: [{ ast: [image, x, inner], audio_chunks: chunks }] };
+
+    const { container } = renderWithSettings(
+      <StructuredDocumentView structuredContent={JSON.stringify({ version: "1.0", blocks: [block] })} />,
+    );
+
+    expect(container.querySelector("li > .math-inline annotation")?.textContent).toBe("x");
   });
 });
 

@@ -20,6 +20,7 @@ import av
 import numpy as np
 import pytest
 
+from tests.deadline import NEVER_S
 from yapit.contracts import TTS_AUDIO_CACHE, TTS_JOBS, WorkerResult, get_pubsub_channel, get_queue_name
 from yapit.gateway import audio_export
 from yapit.gateway.api.v1 import audio_jobs
@@ -27,8 +28,9 @@ from yapit.gateway.audio_export import EXPORT_TTL_S, Chapter, ExportFormat, Expo
 from yapit.gateway.auth import User, authenticate, authenticate_optional
 from yapit.gateway.cache import CacheConfig
 from yapit.gateway.config import get_settings
-from yapit.gateway.domain_models import BlockVariant, Document, TTSModel, Voice
+from yapit.gateway.domain_models import BlockVariant, Document
 from yapit.gateway.result_consumer import _process_result
+from yapit.gateway.spoken_texts import spoken_texts
 from yapit.workers.kokoro.ogg_opus import pcm_to_ogg_opus
 
 from .conftest import DEFAULT_TEST_USER
@@ -39,16 +41,6 @@ RATE = 24_000
 AMPLITUDE = 8000
 # Block lengths in samples, each distinct so a block dropped, doubled or reordered changes the sums
 BLOCK_SAMPLES = [RATE * 2 + 123, RATE + 7, RATE * 3 + 999, RATE // 2 + 1, RATE * 2 + 50, RATE + 333]
-
-
-@pytest.fixture
-async def kokoro(session):
-    model = TTSModel(slug="kokoro", name="Kokoro")
-    voice = Voice(slug="af_heart", name="Heart", lang="en-us", model=model)
-    session.add(model)
-    session.add(voice)
-    await session.commit()
-    return voice
 
 
 @pytest.fixture
@@ -63,8 +55,8 @@ async def book(client, session, kokoro, app, monkeypatch) -> uuid.UUID:
     response = await client.post("/v1/documents/text", json={"content": content, "title": "A Short Book"})
     assert response.status_code == 201, response.text
     document_id = uuid.UUID(response.json()["id"])
-    texts = (await session.get(Document, document_id)).audio_texts
-    for idx, (text, samples) in enumerate(zip(texts, BLOCK_SAMPLES)):
+    texts = await spoken_texts(session, document_id)
+    for idx, (text, samples) in enumerate(zip(texts.values(), BLOCK_SAMPLES)):
         variant_hash = BlockVariant.get_hash(
             text=text, model_slug="kokoro", voice_slug="af_heart", parameters=kokoro.parameters
         )
@@ -133,10 +125,10 @@ async def export_heard(
     """
     pubsub = app.state.redis_client.pubsub()
     await pubsub.subscribe(get_pubsub_channel(user_id, document_id))
-    await pubsub.get_message(timeout=1)
+    await pubsub.get_message(timeout=NEVER_S)
     states = [(await export(client, document_id, ranges, fmt)).json()]
     while states[-1]["status"] == "building":
-        message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=30)
+        message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=NEVER_S)
         assert message is not None, "the build never ended"
         if disk is not None:
             disk.append(sampled(app))
@@ -325,7 +317,7 @@ def as_guest(app):
 
 
 async def test_an_export_with_a_block_not_prepared_is_refused(client, app, book, session, kokoro):
-    texts = (await session.get(Document, book)).audio_texts
+    texts = await spoken_texts(session, book)
     gone = BlockVariant.get_hash(
         text=texts[2], model_slug="kokoro", voice_slug="af_heart", parameters=kokoro.parameters
     )
@@ -338,7 +330,7 @@ async def test_an_export_with_a_block_not_prepared_is_refused(client, app, book,
 
 
 async def test_an_export_leaves_out_a_block_with_no_audio(client, app, book, session, kokoro):
-    texts = (await session.get(Document, book)).audio_texts
+    texts = await spoken_texts(session, book)
     silent = BlockVariant.get_hash(
         text=texts[2], model_slug="kokoro", voice_slug="af_heart", parameters=kokoro.parameters
     )
@@ -372,7 +364,7 @@ def no_audio(document_id: uuid.UUID, block_idx: int, variant_hash: str) -> Worke
 async def test_an_export_whose_audio_leaves_the_cache_while_it_is_built_fails_rather_than_skip_it(
     client, app, book, session, kokoro, monkeypatch
 ):
-    texts = (await session.get(Document, book)).audio_texts
+    texts = await spoken_texts(session, book)
     evicted = BlockVariant.get_hash(
         text=texts[2], model_slug="kokoro", voice_slug="af_heart", parameters=kokoro.parameters
     )
@@ -389,6 +381,53 @@ async def test_an_export_whose_audio_leaves_the_cache_while_it_is_built_fails_ra
 
     assert state["status"] == "failed"
     assert "left the cache" in state["error"]
+
+
+async def test_an_export_of_audio_that_does_not_decode_fails(client, app, book, session, kokoro, metrics_events):
+    texts = await spoken_texts(session, book)
+    cut_short = BlockVariant.get_hash(
+        text=texts[2], model_slug="kokoro", voice_slug="af_heart", parameters=kokoro.parameters
+    )
+    audio = await app.state.audio_cache.retrieve_data(cut_short)
+    await app.state.audio_cache.store(cut_short, audio + b"OggS")
+
+    state = (await export_heard(client, app, book, [(0, 5, "Whole book")]))[-1]
+
+    assert (state["status"], state["error"]) == ("failed", "Building the audio file failed")
+    assert "error" in [e["event_type"] for e in metrics_events()]
+
+
+async def test_a_long_export_is_heard_of_once_per_percent(client, app, book):
+    heard = await export_heard(client, app, book, [(0, 5, f"Reading {i}") for i in range(20)])
+
+    percents = [int(state["progress"] * 100) for state in heard[1:-1]]
+    assert percents == sorted(set(percents)) and 90 <= len(percents) <= 100, "of 120 blocks"
+
+
+async def test_a_second_reader_asking_for_the_same_file_waits_for_the_one_build(
+    client, app, book, session, monkeypatch
+):
+    """And a reader's own second file waits for their first."""
+    await make_public(session, book)
+    asked = asyncio.Event()
+    fetch_audio = audio_export._fetch_audio
+
+    async def once_all_asked(*args):
+        await asked.wait()
+        return await fetch_audio(*args)
+
+    monkeypatch.setattr(audio_export, "_fetch_audio", once_all_asked)
+    first = (await export(client, book, [(0, 5, "Whole book")])).json()
+    refused = await export(client, book, [(0, 1, "The start")])
+
+    with signed_in_as(app, "second-reader"):
+        joined = (await export(client, book, [(0, 5, "Whole book")])).json()
+        asked.set()
+        built = (await export_heard(client, app, book, [(0, 5, "Whole book")], user_id="second-reader"))[-1]
+
+    assert (refused.status_code, "being built" in refused.json()["detail"]) == (409, True)
+    assert (joined["key"], joined["status"]) == (first["key"], "building")
+    assert built["status"] == "ready"
 
 
 @contextmanager
@@ -410,7 +449,7 @@ async def test_a_job_whose_audio_would_not_fit_the_audio_cache_is_refused_before
     # 270,000 characters at the estimate's 14 a second: 5.4 hours, some 74 MiB of 32 kbps Opus
     content = "\n\n".join("A sentence of about fifty characters, read aloud here." * 5 for _ in range(1000))
     document_id = uuid.UUID((await client.post("/v1/documents/text", json={"content": content})).json()["id"])
-    blocks = len((await session.get(Document, document_id)).audio_texts)
+    blocks = len(await spoken_texts(session, document_id))
 
     whole = {
         "model": "kokoro",
@@ -572,9 +611,9 @@ async def test_a_download_that_stops_reading_lets_its_file_go_at_its_deadline_an
     held = (await export_heard(client, app, book, [(0, 5, "Held")]))[-1]["key"]
 
     async with paused_download(app, f"/v1/documents/{book}/audio-export/{held}.m4b") as download:
-        await asyncio.wait_for(let_go.wait(), timeout=10)
+        await asyncio.wait_for(let_go.wait(), timeout=NEVER_S)
         crowding = (await export_heard(client, app, book, [(0, 5, "Crowding it out")]))[-1]
-    await asyncio.wait_for(download.task, timeout=10)
+    await asyncio.wait_for(download.task, timeout=NEVER_S)
     status, headers, body = download.received()
 
     events = metrics_events()
@@ -635,7 +674,7 @@ async def paused_download(app, path: str):
         return started["status"], started["headers"], bytes(body)
 
     download = SimpleNamespace(task=asyncio.create_task(run()), received=received)
-    await asyncio.wait_for(first_chunk.wait(), timeout=10)
+    await asyncio.wait_for(first_chunk.wait(), timeout=NEVER_S)
     try:
         yield download
     finally:
@@ -656,7 +695,7 @@ async def test_two_builds_at_once_at_the_bound_stay_within_it(client, app, book,
     pubsub = app.state.redis_client.pubsub()
     for user in ["reader-a", "reader-b"]:
         await pubsub.subscribe(get_pubsub_channel(user, book))
-        await pubsub.get_message(timeout=1)
+        await pubsub.get_message(timeout=NEVER_S)
     keys = []
     for user in ["reader-a", "reader-b"]:
         with signed_in_as(app, user):
@@ -665,7 +704,7 @@ async def test_two_builds_at_once_at_the_bound_stay_within_it(client, app, book,
 
     ends, disk = {}, []
     while len(ends) < 2:
-        message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=30)
+        message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=NEVER_S)
         assert message is not None, "a build never ended"
         disk.append(sampled(app))
         heard = json.loads(message["data"])

@@ -10,9 +10,10 @@ from fastapi import APIRouter, HTTPException, Request, status
 from loguru import logger
 from pydantic import BaseModel
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlmodel import col, select, update
+from sqlmodel import col, select
 from stripe.params.checkout._session_create_params import SessionCreateParams
 
+from yapit.gateway.allowance import carry_over_renewed_period, settle
 from yapit.gateway.billing_ops import apply_plan_change
 from yapit.gateway.billing_sync import sync_subscription
 from yapit.gateway.deps import AuthenticatedUser, DbSession, SettingsDep, StripeClient
@@ -21,27 +22,14 @@ from yapit.gateway.domain_models import (
     Plan,
     PlanTier,
     SubscriptionStatus,
-    UsagePeriod,
     UserSubscription,
     tier_rank,
 )
 from yapit.gateway.metrics import log_event
 from yapit.gateway.rate_limit import limiter
-from yapit.gateway.usage import (
-    MAX_ROLLOVER_TOKENS,
-    MAX_ROLLOVER_VOICE_CHARS,
-    get_user_subscription,
-)
+from yapit.gateway.usage import get_user_subscription
 
 router = APIRouter(prefix="/v1/billing", tags=["Billing"])
-
-
-def _calculate_rollover(limit: int, used: int, current_rollover: int, cap: int) -> tuple[int, int]:
-    """Returns (new_rollover, debt_paid). Unused first pays off debt (negative rollover), then accumulates up to cap."""
-    unused = max(0, limit - used)
-    debt_paid = min(unused, -current_rollover) if current_rollover < 0 else 0
-    new_rollover = min(current_rollover + unused, cap)
-    return new_rollover, debt_paid
 
 
 def _require_stripe(client: stripe.StripeClient | None) -> stripe.StripeClient:
@@ -296,7 +284,8 @@ async def stripe_webhook(
         elif event.type == "invoice.payment_succeeded":
             invoice = cast(stripe.Invoice, event.data.object)
             await _handle_invoice_paid(invoice, db)
-        elif event.type == "invoice.payment_failed":
+        else:
+            assert event.type == "invoice.payment_failed"
             invoice = cast(stripe.Invoice, event.data.object)
             await _handle_invoice_failed(invoice, db)
     except Exception as e:
@@ -361,6 +350,10 @@ async def _handle_checkout_completed(
     sub_status = SubscriptionStatus.from_stripe(stripe_sub.status)
     is_paid = sub_status == SubscriptionStatus.active
 
+    existing = await get_user_subscription(user_id, db)
+    if existing:
+        await settle(existing, db)
+
     # Atomic upsert prevents race with subscription.created/updated webhooks
     stmt = pg_insert(UserSubscription).values(
         user_id=user_id,
@@ -395,16 +388,6 @@ async def _handle_checkout_completed(
         },
     )
     await db.exec(stmt)
-
-    # Create initial usage period so get_or_create becomes just "get" in normal flow
-    usage_stmt = pg_insert(UsagePeriod).values(
-        user_id=user_id,
-        plan_id=plan.id,
-        period_start=period_start,
-        period_end=period_end,
-    )
-    usage_stmt = usage_stmt.on_conflict_do_nothing(index_elements=["user_id", "period_start"])
-    await db.exec(usage_stmt)
 
     await db.commit()
     log.bind(status=sub_status).info("Subscription upserted via checkout")
@@ -511,6 +494,7 @@ async def _handle_subscription_updated(
         return
 
     # Row exists and matches — apply updates
+    month = await settle(subscription, db)
     old_status = subscription.status
     new_status = SubscriptionStatus.from_stripe(stripe_sub.status)
 
@@ -529,16 +513,7 @@ async def _handle_subscription_updated(
         )
         new_plan = plan_result.first()
         if new_plan and new_plan.id and new_plan.id != subscription.plan_id:
-            apply_plan_change(subscription, new_plan, log)
-            # Update current usage period's plan_id (mid-cycle upgrade)
-            await db.exec(
-                update(UsagePeriod)
-                .where(
-                    col(UsagePeriod.user_id) == subscription.user_id,
-                    col(UsagePeriod.period_start) == subscription.current_period_start,
-                )
-                .values(plan_id=new_plan.id)
-            )
+            apply_plan_change(subscription, new_plan, month, log)
 
     subscription.updated = now
     await db.commit()
@@ -565,6 +540,7 @@ async def _handle_subscription_deleted(stripe_sub: stripe.Subscription, db: DbSe
         log.bind(current_sub=subscription.stripe_subscription_id).warning("Skipping deletion of replaced subscription")
         return
 
+    await settle(subscription, db)
     now = datetime.now(tz=dt.UTC)
     subscription.status = SubscriptionStatus.canceled
     subscription.canceled_at = (
@@ -636,35 +612,22 @@ async def _handle_invoice_paid(invoice: stripe.Invoice, db: DbSession) -> None:
         subscription.ever_paid = True
         log.info("First payment received")
 
-    # Update period dates for renewal invoices from the line item's billing cycle. The line
-    # item period is authoritative — invoice-level period_start/end "looks back one period"
-    # per Stripe docs. subscription_create is handled by checkout + subscription.updated;
+    # subscription_create is handled by checkout + subscription.updated;
     # subscription_update carries proration windows, not billing cycle boundaries.
-    if invoice.billing_reason == "subscription_cycle":
-        new_period_start, new_period_end = _extract_line_item_period(invoice, log)
-        if new_period_start and new_period_end:
-            subscription.current_period_start = new_period_start
-            subscription.current_period_end = new_period_end
-            subscription.updated = datetime.now(tz=dt.UTC)
-
-            stmt = pg_insert(UsagePeriod).values(
-                user_id=subscription.user_id,
-                plan_id=subscription.plan_id,
-                period_start=subscription.current_period_start,
-                period_end=subscription.current_period_end,
-            )
-            stmt = stmt.on_conflict_do_nothing(index_elements=["user_id", "period_start"])
-            result = await db.exec(stmt)
-            if result.rowcount > 0:
-                log.bind(
-                    period_start=str(subscription.current_period_start),
-                    period_end=str(subscription.current_period_end),
-                ).info("New usage period created")
-
     if invoice.billing_reason != "subscription_cycle":
         await db.commit()
         log.info("Non-cycle invoice processed (no period/rollover update)")
         return
+
+    # The line item carries the new billing period; the invoice's own period_start/end
+    # "looks back one period" per Stripe docs, so it is the one that ended.
+    new_period_start, new_period_end = _extract_line_item_period(invoice, log)
+    await settle(subscription, db)
+    # An invoice delivered late must not bring back a period that has since been renewed.
+    if new_period_start and new_period_end and new_period_start > subscription.current_period_start:
+        subscription.current_period_start = new_period_start
+        subscription.current_period_end = new_period_end
+        subscription.updated = datetime.now(tz=dt.UTC)
 
     if not invoice.period_start or not invoice.period_end:
         log.error("Invoice missing period dates, cannot process rollover")
@@ -676,55 +639,9 @@ async def _handle_invoice_paid(invoice: stripe.Invoice, db: DbSession) -> None:
         await db.commit()
         return
 
-    # Calculate rollover from the ending period using INVOICE dates (not subscription.current_period_*,
-    # which may have already been updated to the NEW period by subscription.updated webhook)
-    invoice_period_start = datetime.fromtimestamp(invoice.period_start, tz=dt.UTC)
-    result = await db.exec(
-        select(UsagePeriod).where(
-            UsagePeriod.user_id == subscription.user_id,
-            UsagePeriod.period_start == invoice_period_start,
-        )
-    )
-    old_period = result.first()
-    if not old_period:
-        old_period = UsagePeriod(
-            user_id=subscription.user_id,
-            period_start=invoice_period_start,
-            period_end=datetime.fromtimestamp(invoice.period_end, tz=dt.UTC),
-        )
-    # Use the plan that governed the ending period (stored on UsagePeriod)
-    if old_period.plan_id:
-        plan_result = await db.exec(select(Plan).where(Plan.id == old_period.plan_id))
-        plan = plan_result.first() or subscription.plan
-    else:
-        plan = subscription.plan
-
-    # Token rollover
-    if plan.ocr_tokens:
-        new_rollover, debt_paid = _calculate_rollover(
-            plan.ocr_tokens, old_period.ocr_tokens, subscription.rollover_tokens, MAX_ROLLOVER_TOKENS
-        )
-        if debt_paid > 0:
-            log.bind(debt_paid=debt_paid).info("Token debt payment")
-        elif new_rollover > subscription.rollover_tokens:
-            log.bind(old=subscription.rollover_tokens, new=new_rollover).info("Token rollover")
-        subscription.rollover_tokens = new_rollover
-
-    # Voice char rollover
-    if plan.premium_voice_characters:
-        new_rollover, debt_paid = _calculate_rollover(
-            plan.premium_voice_characters,
-            old_period.premium_voice_characters,
-            subscription.rollover_voice_chars,
-            MAX_ROLLOVER_VOICE_CHARS,
-        )
-        if debt_paid > 0:
-            log.bind(debt_paid=debt_paid).info("Voice debt payment")
-        elif new_rollover > subscription.rollover_voice_chars:
-            log.bind(old=subscription.rollover_voice_chars, new=new_rollover).info("Voice rollover")
-        subscription.rollover_voice_chars = new_rollover
-
-    subscription.last_rollover_invoice_id = invoice.id
+    ended_period_start = datetime.fromtimestamp(invoice.period_start, tz=dt.UTC)
+    ended_period_end = datetime.fromtimestamp(invoice.period_end, tz=dt.UTC)
+    await carry_over_renewed_period(subscription, ended_period_start, ended_period_end, db)
     await db.commit()
 
 

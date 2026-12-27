@@ -191,13 +191,11 @@ async def _queue_job(
     queue_name = get_queue_name(model.slug)
     now = time.time()
     # TTL is a safety net for orphaned keys; result_consumer DELETE is the normal cleanup path
-    was_set = await redis.set(TTS_INFLIGHT.format(hash=variant_hash), job_id_str, ex=INFLIGHT_TTL_S, nx=True)
-    if not was_set:
+    owner = await redis.set(TTS_INFLIGHT.format(hash=variant_hash), job_id_str, ex=INFLIGHT_TTL_S, nx=True, get=True)
+    if owner is not None:
         if not background:
-            owner = await redis.get(TTS_INFLIGHT.format(hash=variant_hash))
-            if owner is not None:
-                # lt: only ever moves a job up; xx: a job already pulled is not put back
-                await redis.zadd(queue_name, {owner.decode(): now}, xx=True, lt=True)
+            # lt: only ever moves a job up; xx: a job already pulled is not put back
+            await redis.zadd(queue_name, {owner.decode(): now}, xx=True, lt=True)  # ty: ignore[unresolved-attribute] - get=True
         return QueuedResult(variant_hash=variant_hash)
     # The variant was finalized once and is gone from the cache since: this job may finalize it again
     await redis.set(TTS_FINALIZED.format(hash=variant_hash), f"open:{job_id_str}", ex=TTS_FINALIZED_TTL_S, xx=True)

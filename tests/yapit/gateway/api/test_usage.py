@@ -327,6 +327,40 @@ class TestDebtAccumulation:
         assert subscribed_user["subscription"].rollover_tokens == -5_000
 
 
+class TestUnlimitedPlan:
+    async def test_a_plan_without_a_limit_allows_any_amount(self, session, subscribed_user):
+        subscribed_user["plan"].server_kokoro_characters = None
+        await session.commit()
+
+        await check_usage_limit(subscribed_user["user_id"], UsageType.server_kokoro, 10**9, session)
+
+
+class TestVoiceCharacters:
+    async def test_voice_characters_are_drawn_from_plan_then_rollover_then_purchased_then_debt(
+        self, session, subscribed_user
+    ):
+        subscription, period = subscribed_user["subscription"], subscribed_user["usage_period"]
+
+        async def after_using(amount: int) -> tuple[int, int, int]:
+            await record_usage(
+                user_id=subscribed_user["user_id"], usage_type=UsageType.premium_voice, amount=amount, db=session
+            )
+            await session.refresh(subscription)
+            await session.refresh(period)
+            return (
+                period.premium_voice_characters,
+                subscription.rollover_voice_chars,
+                subscription.purchased_voice_chars,
+            )
+
+        # The plan allows 5000; 2000 are carried over and 1000 bought.
+        assert await after_using(4_000) == (4_000, 2_000, 1_000)
+        assert await after_using(1_500) == (5_000, 1_500, 1_000)
+        assert await after_using(1_700) == (5_000, 0, 800)
+        assert await after_using(900) == (5_000, -100, 0)
+        assert (subscription.rollover_tokens, subscription.purchased_tokens) == (50_000, 25_000)
+
+
 class TestFreeUserLimits:
     """US-001: Free users (no subscription) get limit=0 for paid features."""
 

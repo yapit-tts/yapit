@@ -316,3 +316,25 @@ class TestFigureSubstitution:
 
         assert results[0].page.markdown == "# Hello\n\nWorld"
         assert results[0].page.images == []
+
+
+@pytest.mark.asyncio
+async def test_a_page_that_cannot_be_prepared_is_given_up(extractor_kwargs):
+    extractor = FakeExtractor(result=GOOD_RESULT, **extractor_kwargs)
+
+    with patch("yapit.gateway.document.processors.base.prepare_page", side_effect=OSError("disk full")):
+        [result] = await collect(extractor.extract(PDF_CONTENT, "application/pdf", "h"))
+
+    assert (result.page, result.cancelled, result.input_tokens) == (None, False, 0)
+    assert extractor.calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_model_that_places_fewer_figures_than_were_found_is_counted(extractor_kwargs, metrics_events):
+    extractor = FakeExtractor(result=GOOD_RESULT, **extractor_kwargs)
+
+    result = await extractor._call_for_page(fake_prepared_page(figure_urls=["/1", "/2"]), "h", None)
+
+    assert result.page.markdown == "# Hello\n\nWorld\n\n![](/1)\n\n![](/2)"
+    [mismatch] = [e for e in metrics_events() if e["event_type"] == "figure_count_mismatch"]
+    assert mismatch["data"]["delta"] == -2

@@ -19,7 +19,8 @@ import pymupdf
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, UploadFile, status
 from fastapi.responses import HTMLResponse
 from loguru import logger
-from pydantic import BaseModel, Field, HttpUrl, StringConstraints, UrlConstraints, ValidationError
+from pydantic import BaseModel, Field, HttpUrl, StringConstraints, UrlConstraints
+from sqlalchemy.orm.interfaces import ORMOption
 from sqlmodel import col, func, select, update
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -52,14 +53,22 @@ from yapit.gateway.deps import (
     RedisClient,
     SettingsDep,
 )
-from yapit.gateway.document.batch import BatchJobInfo, BatchJobStatus, get_batch_job, save_batch_job, submit_batch_job
-from yapit.gateway.document.batch_poller import create_document_from_batch
+from yapit.gateway.document.batch import (
+    BatchJobInfo,
+    BatchJobStatus,
+    get_batch_job,
+    save_batch_job,
+    submit_batch_job,
+    update_batch_job,
+)
+from yapit.gateway.document.batch_poller import document_from_batch
 from yapit.gateway.document.defuddle_client import extract_html, extract_page, fetch_link
 from yapit.gateway.document.http import resolve_relative_urls
 from yapit.gateway.document.orchestration import (
     check_extraction_cache,
     process_pages_to_document,
     process_with_billing,
+    uninterrupted,
 )
 from yapit.gateway.document.pdf import PER_PAGE_TOLERANCE, estimate_document_tokens
 from yapit.gateway.document.processors import epub
@@ -78,6 +87,7 @@ from yapit.gateway.exceptions import APIError, ResourceNotFoundError, UsageLimit
 from yapit.gateway.metrics import log_error, log_event
 from yapit.gateway.rate_limit import limiter
 from yapit.gateway.reservations import create_reservation, release_reservation
+from yapit.gateway.spoken_texts import WITHOUT_CONTENT, spoken_texts
 from yapit.gateway.storage import ImageStorage
 from yapit.gateway.usage import check_usage_limit, get_available_usage
 
@@ -116,11 +126,19 @@ def _parse_arxiv_title(xml: str) -> str | None:
     return None
 
 
-async def _fetch_arxiv_title(arxiv_id: str, retries: int = 2) -> str | None:
+def arxiv_transport() -> httpx.AsyncBaseTransport | None:
+    """What requests to the arXiv API go through; None is httpx's own transport."""
+    return None
+
+
+ArxivTransport = Annotated[httpx.AsyncBaseTransport | None, Depends(arxiv_transport)]
+
+
+async def _fetch_arxiv_title(arxiv_id: str, transport: httpx.AsyncBaseTransport | None, retries: int = 2) -> str | None:
     """Fetch paper title from the arxiv Atom API. Returns None on failure."""
     for attempt in range(1, retries + 1):
         try:
-            async with httpx.AsyncClient(timeout=3) as client:
+            async with httpx.AsyncClient(timeout=3, transport=transport) as client:
                 resp = await client.get(f"https://export.arxiv.org/api/query?id_list={arxiv_id}")
                 resp.raise_for_status()
             return _parse_arxiv_title(resp.text)
@@ -146,7 +164,8 @@ async def _fetch_arxiv_html(arxiv_id: str, max_size: int) -> tuple[str, str] | N
     return resolve_relative_urls(markdown, fetched.site.url), method
 
 
-_background_tasks: set[asyncio.Task] = set()
+_extractions: set[asyncio.Task] = set()
+"""What only this process is working on: documents being extracted, and batches that are not with Gemini yet."""
 
 
 class FormatInfo(BaseModel):
@@ -180,9 +199,10 @@ MIME_EXTENSIONS: dict[str, list[str]] = {
 
 @public_router.get("/supported-formats")
 async def get_supported_formats(ai_config: AiExtractorConfigDep) -> SupportedFormatsResponse:
-    batch = ai_config.supports_batch if ai_config else False
     formats: dict[str, FormatInfo] = {
-        "application/pdf": FormatInfo(free=True, ai=bool(ai_config), has_pages=True, batch=batch),
+        "application/pdf": FormatInfo(
+            free=True, ai=bool(ai_config), has_pages=True, batch=bool(ai_config and ai_config.supports_batch)
+        ),
         "application/epub+zip": FormatInfo(free=True, ai=False, has_pages=False, batch=False),
         "text/html": FormatInfo(free=True, ai=False, has_pages=False, batch=False),
         "text/plain": FormatInfo(free=True, ai=False, has_pages=False, batch=False),
@@ -192,7 +212,7 @@ async def get_supported_formats(ai_config: AiExtractorConfigDep) -> SupportedFor
     if ai_config:
         for mime_type in ai_config.supported_mime_types:
             if mime_type not in formats:
-                formats[mime_type] = FormatInfo(free=False, ai=True, has_pages=False, batch=batch)
+                formats[mime_type] = FormatInfo(free=False, ai=True, has_pages=False, batch=False)
 
     all_mimes = sorted(formats)
     all_exts = sorted({ext for m in formats for ext in MIME_EXTENSIONS.get(m, [])})
@@ -296,7 +316,7 @@ class DocumentCreateRequest(BasePreparedDocumentCreateRequest):
     Args:
         pages: List of page indices to process (0-indexed). None = all pages.
         ai_transform: Use AI-powered extraction (requires subscription). False = free extraction.
-        batch_mode: Submit as batch job (50% cheaper, async). Only valid with ai_transform=True.
+        batch_mode: Submit as batch job (50% cheaper, async). Only valid for a PDF, with ai_transform=True.
         extraction_prompt: Per-request override for the AI extraction prompt. Falls back
             to the user's stored preference, then the server default. Requires ai_transform=true.
     """
@@ -459,10 +479,8 @@ async def get_batch_status(
     user: AuthenticatedUser,
 ) -> BatchStatusResponse:
     """Get status of a batch extraction job."""
-    job = await get_batch_job(redis, content_hash)
+    job = await get_batch_job(redis, user.id, content_hash)
     if not job:
-        raise ResourceNotFoundError("BatchJob", content_hash)
-    if job.user_id != user.id:
         raise ResourceNotFoundError("BatchJob", content_hash)
 
     return BatchStatusResponse(
@@ -483,6 +501,7 @@ async def prepare_document(
     extraction_cache: ExtractionCache,
     settings: SettingsDep,
     ai_extractor_config: AiExtractorConfigDep,
+    arxiv: ArxivTransport,
 ) -> DocumentPrepareResponse:
     """Prepare a document from URL for creation."""
     url = str(body.url)
@@ -522,10 +541,12 @@ async def prepare_document(
 
     fetched = await fetch_link(url, settings.document_max_download_size)
     content, content_type = fetched.content, fetched.content_type
+    if not content:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="The linked file is empty")
 
     page_count, title = await asyncio.to_thread(_extract_document_info, content, content_type)
     if arxiv_id:
-        title = await _fetch_arxiv_title(arxiv_id) or title
+        title = await _fetch_arxiv_title(arxiv_id, arxiv) or title
     metadata = DocumentMetadata(
         content_type=content_type,
         total_pages=page_count,
@@ -594,7 +615,7 @@ async def prepare_document_upload(
             uncached_pages=uncached_pages,
         )
 
-    content_type = file.content_type or "application/octet-stream"
+    content_type = (file.content_type or "application/octet-stream").lower()
     if content_type in ("application/octet-stream", "application/zip"):
         from yapit.gateway.document.http import sniff_content_type
 
@@ -651,6 +672,7 @@ async def create_text_document(
         title=req.title,
         original_text=processed.extracted_text,
         structured_content=processed.structured_content,
+        audio_characters=processed.audio_characters,
         metadata=DocumentMetadata(
             content_type="text/plain",
             total_pages=1,
@@ -693,11 +715,7 @@ async def create_website_document(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="This endpoint is for websites only. Use /document for files.",
         )
-    if not cached_doc.content:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Cached document has no content. This should not happen.",
-        )
+    assert cached_doc.content, "both prepare endpoints refuse an empty file"
 
     t0 = time.monotonic()
     if site := cached_doc.site_response:
@@ -733,6 +751,7 @@ async def create_website_document(
         or (Path(cached_doc.metadata.file_name).stem if cached_doc.metadata.file_name else None),
         original_text=processed.extracted_text,
         structured_content=processed.structured_content,
+        audio_characters=processed.audio_characters,
         metadata=cached_doc.metadata,
         extraction_method="defuddle",
         is_public=prefs.default_documents_public if prefs else False,
@@ -825,11 +844,7 @@ async def _submit_batch_extraction(
     Checks the extraction cache first — only uncached pages are sent to the batch backend.
     If all pages are cached, creates the document immediately.
     """
-    if not ai_extractor or not ai_extractor_config:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="AI transform not configured on this server",
-        )
+    assert ai_extractor_config is not None, "batch_mode requires a config that supports it"
     assert isinstance(ai_extractor, BatchExtractor), "batch_mode requires a BatchExtractor"
 
     pages_requested = list(range(total_pages)) if pages is None else pages
@@ -854,10 +869,12 @@ async def _submit_batch_extraction(
             file_size=file_size,
             is_public=is_public,
             pages_requested=pages_requested,
-            pages_submitted=[],
+            pages_submitted=set(),
             figure_urls_by_page={},
         )
-        doc = await create_document_from_batch(job_info, cached_pages, transformer)
+        doc = await document_from_batch(job_info, cached_pages, transformer)
+        db.add(doc)
+        await db.commit()
         job_info.document_id = str(doc.id)
         await save_batch_job(redis, job_info)
         return BatchSubmittedResponse(
@@ -897,30 +914,22 @@ async def _submit_batch_extraction(
         file_size=file_size,
         is_public=is_public,
         pages_requested=pages_requested,
-        pages_submitted=uncached_list,
+        pages_submitted=uncached_pages,
         figure_urls_by_page={},
     )
     await save_batch_job(redis, job_info)
 
     task = asyncio.create_task(
         _prepare_and_submit_batch(
+            job=job_info,
             content=content,
-            content_hash=content_hash,
-            pages=uncached_list,
-            user_id=user_id,
-            is_public=is_public,
             ai_extractor=ai_extractor,
             redis=redis,
-            title=title,
-            content_type=content_type,
-            file_size=file_size,
-            pages_requested=pages_requested,
-            pages_submitted=uncached_list,
             extraction_prompt=extraction_prompt,
         )
     )
-    _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
+    _extractions.add(task)
+    task.add_done_callback(_extractions.discard)
 
     return BatchSubmittedResponse(
         content_hash=content_hash,
@@ -931,55 +940,65 @@ async def _submit_batch_extraction(
 
 
 async def _prepare_and_submit_batch(
+    job: BatchJobInfo,
     content: bytes,
-    content_hash: str,
-    pages: list[int] | None,
-    user_id: str,
-    is_public: bool,
     ai_extractor: AiExtractorDep,
     redis: RedisClient,
-    title: str | None,
-    content_type: str,
-    file_size: int,
-    pages_requested: list[int],
-    pages_submitted: list[int],
     extraction_prompt: str | None = None,
 ) -> None:
     """Background task: run YOLO detection + submit batch."""
     assert isinstance(ai_extractor, BatchExtractor)
     try:
-        batch_requests, figure_urls_by_page = await ai_extractor.prepare_for_batch(
-            content,
-            content_hash,
-            pages,
-            prompt_override=extraction_prompt,
-        )
+        try:
+            batch_requests, figure_urls_by_page = await ai_extractor.prepare_for_batch(
+                content,
+                job.content_hash,
+                sorted(job.pages_submitted),
+                prompt_override=extraction_prompt,
+            )
 
-        await submit_batch_job(
-            client=ai_extractor.client,
-            redis=redis,
-            user_id=user_id,
-            content_hash=content_hash,
-            model=ai_extractor.model,
-            page_requests=batch_requests,
-            title=title,
-            content_type=content_type,
-            file_size=file_size,
-            is_public=is_public,
-            pages_requested=pages_requested,
-            pages_submitted=pages_submitted,
-            figure_urls_by_page=figure_urls_by_page,
-        )
-    except Exception as e:
-        logger.exception(f"Batch preparation failed for {content_hash}")
-        await log_error(f"Batch preparation failed: {e}", content_hash=content_hash, user_id=user_id)
-        out_of_credit = await ai_extractor.provider_failed(e) == 402
-        await release_reservation(redis, user_id, content_hash)
-        job = await get_batch_job(redis, content_hash)
-        if job:
+            await submit_batch_job(
+                client=ai_extractor.client,
+                redis=redis,
+                user_id=job.user_id,
+                content_hash=job.content_hash,
+                model=ai_extractor.model,
+                page_requests=batch_requests,
+                title=job.title,
+                content_type=job.content_type,
+                file_size=job.file_size,
+                is_public=job.is_public,
+                pages_requested=job.pages_requested,
+                pages_submitted=job.pages_submitted,
+                figure_urls_by_page=figure_urls_by_page,
+                prompt_hash=_hash_prompt(extraction_prompt) if extraction_prompt else None,
+            )
+        except Exception as e:
+            logger.exception(f"Batch preparation failed for {job.content_hash}")
+            await log_error(f"Batch preparation failed: {e}", content_hash=job.content_hash, user_id=job.user_id)
+            out_of_credit = await ai_extractor.provider_failed(e) == 402
             job.status = BatchJobStatus.FAILED
             job.error = AI_OUT_OF_CREDIT_MESSAGE if out_of_credit else "Batch preparation failed. Please try again."
-            await save_batch_job(redis, job)
+            await update_batch_job(redis, job)
+    except asyncio.CancelledError:
+        logger.warning(f"Batch preparation for {job.content_hash} cut off by shutdown")
+        job.status = BatchJobStatus.FAILED
+        job.error = "The server restarted while preparing your document. Please try again."
+        await update_batch_job(redis, job)
+        raise
+
+
+async def finish_extractions(deadline_s: float) -> None:
+    """Wait for the extractions under way; those not done by the deadline end with an error for their reader."""
+    if not _extractions:
+        return
+    logger.info(f"Waiting for {len(_extractions)} extractions")
+    _, unfinished = await asyncio.wait(_extractions, timeout=deadline_s)
+    if unfinished:
+        logger.warning(f"Cutting off {len(unfinished)} extractions")
+    for task in unfinished:
+        task.cancel()
+    await asyncio.gather(*unfinished, return_exceptions=True)
 
 
 ASYNC_EXTRACTION_RESULT_TTL = 3600
@@ -1149,35 +1168,54 @@ async def _run_extraction(
             return
 
         ext_log.info("Building structured document")
-        processed = await asyncio.get_running_loop().run_in_executor(
-            cpu_executor, process_pages_to_document, extraction_result.pages, transformer
-        )
-        ext_log.info("Creating document in DB")
-        async with create_session() as db:
-            doc = Document.from_content(
-                user_id=user_id,
-                title=title,
-                original_text=processed.extracted_text,
-                structured_content=processed.structured_content,
-                metadata=metadata,
-                extraction_method=extraction_result.extraction_method,
-                is_public=is_public,
-                content_hash=content_hash,
+        structure = (process_pages_to_document, extraction_result.pages, transformer)
+        loop = asyncio.get_running_loop()
+        if processor_slug == epub.config.slug:
+            processed = await loop.run_in_executor(
+                epub.executor, epub.within_limits, epub.STRUCTURE_SECONDS, *structure
             )
-            db.add(doc)
-            await db.commit()
+        else:
+            processed = await loop.run_in_executor(cpu_executor, *structure)
 
+        async def store_document() -> None:
+            async with create_session() as db:
+                doc = Document.from_content(
+                    user_id=user_id,
+                    title=title,
+                    original_text=processed.extracted_text,
+                    structured_content=processed.structured_content,
+                    audio_characters=processed.audio_characters,
+                    metadata=metadata,
+                    extraction_method=extraction_result.extraction_method,
+                    is_public=is_public,
+                    content_hash=content_hash,
+                )
+                db.add(doc)
+                await db.commit()
+
+            await redis.set(
+                result_key,
+                json.dumps(
+                    {
+                        "document_id": str(doc.id),
+                        "title": doc.title,
+                        "failed_pages": extraction_result.failed_pages,
+                    }
+                ),
+                ex=ASYNC_EXTRACTION_RESULT_TTL,
+            )
+
+        ext_log.info("Creating document in DB")
+        await uninterrupted(store_document())
+    except asyncio.CancelledError:
+        ext_log.warning("Extraction cut off by shutdown")
         await redis.set(
             result_key,
-            json.dumps(
-                {
-                    "document_id": str(doc.id),
-                    "title": doc.title,
-                    "failed_pages": extraction_result.failed_pages,
-                }
-            ),
+            json.dumps({"error": "The server restarted while extracting your document. Please try again."}),
             ex=ASYNC_EXTRACTION_RESULT_TTL,
+            nx=True,
         )
+        raise
     except APIError as e:
         ext_log.warning(f"Extraction rejected: {e}")
         duration_ms = int((time.monotonic() - t0) * 1000)
@@ -1213,10 +1251,10 @@ async def _run_extraction(
         except Exception:
             ext_log.exception("Failed to store extraction error")
     finally:
-        await redis.decr(ratelimit_key)
         # Billed per page above; release the precheck reservation.
         if ai_transform:
             await release_reservation(redis, user_id, content_hash)
+        await redis.decr(ratelimit_key)
 
 
 @router.post(
@@ -1261,11 +1299,7 @@ async def create_document(
             detail="This endpoint is for documents only. Use /website for websites.",
         )
     _validate_page_numbers(req.pages, cached_doc.metadata.total_pages)
-    if not cached_doc.content:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Cached document has no content",
-        )
+    assert cached_doc.content, "both prepare endpoints refuse an empty file"
 
     content_hash = hashlib.sha256(cached_doc.content).hexdigest()
 
@@ -1285,6 +1319,12 @@ async def create_document(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Batch mode is not supported by the configured AI processor",
+        )
+
+    if req.batch_mode and cached_doc.metadata.content_type != "application/pdf":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Batch mode takes PDFs only",
         )
 
     extraction_prompt = req.extraction_prompt or (prefs.extraction_prompt if prefs else None)
@@ -1410,8 +1450,8 @@ async def create_document(
             max_download_size=settings.document_max_download_size,
         )
     )
-    _background_tasks.add(task)
-    task.add_done_callback(_background_tasks.discard)
+    _extractions.add(task)
+    task.add_done_callback(_extractions.discard)
 
     return ExtractionAcceptedResponse(
         extraction_id=extraction_id,
@@ -1438,6 +1478,7 @@ async def list_documents(
     """List user's documents, most recently accessed first."""
     result = await db.exec(
         select(Document)
+        .options(*WITHOUT_CONTENT)
         .where(Document.user_id == user.id)
         .order_by(func.coalesce(Document.last_played_at, Document.created).desc())
         .offset(offset)
@@ -1462,9 +1503,11 @@ class DocumentDetailResponse(BaseModel):
     is_owner: bool
 
 
-async def _get_document_with_optional_auth(document_id: UUID, db: DbSession, user: User | None) -> Document:
+async def _get_document_with_optional_auth(
+    document_id: UUID, db: DbSession, user: User | None, options: Sequence[ORMOption] = ()
+) -> Document:
     """Fetch document: public docs for anyone, private docs for owner only."""
-    result = await db.exec(select(Document).where(Document.id == document_id))
+    result = await db.exec(select(Document).options(*options).where(Document.id == document_id))
     document = result.first()
     if not document:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
@@ -1592,22 +1635,12 @@ class AudioBlock(BaseModel):
     est_duration_ms: int
 
 
-def _get_audio_blocks(doc: Document) -> list[AudioBlock]:
-    try:
-        texts = doc.audio_texts
-    except ValidationError:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="This document was created with an older version and is no longer compatible. Please re-upload it.",
-        )
-    return [AudioBlock(idx=i, text=t, est_duration_ms=estimate_duration_ms(len(t))) for i, t in enumerate(texts)]
-
-
 @public_router.get("/{document_id}/blocks")
 async def get_document_blocks(document_id: UUID, db: DbSession, user: OptionalUser) -> list[AudioBlock]:
     """Get audio blocks. Public docs need no auth; private docs require ownership."""
-    document = await _get_document_with_optional_auth(document_id, db, user)
-    return _get_audio_blocks(document)
+    await _get_document_with_optional_auth(document_id, db, user, options=WITHOUT_CONTENT)
+    texts = await spoken_texts(db, document_id)
+    return [AudioBlock(idx=i, text=t, est_duration_ms=estimate_duration_ms(len(t))) for i, t in texts.items()]
 
 
 class PositionUpdate(BaseModel):
@@ -1763,14 +1796,26 @@ def _extract_document_info(content: bytes, content_type: str) -> tuple[int, str 
     """
     title = None
     if content_type.lower() == "application/pdf":
-        with pymupdf.open(stream=content, filetype="pdf") as pdf:
+        try:
+            pdf = pymupdf.open(stream=content, filetype="pdf")
+        except pymupdf.FileDataError as e:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"Invalid PDF file: {e}"
+            ) from e
+        with pdf:
+            if pdf.needs_pass:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail="Invalid PDF file: it is protected with a password",
+                )
             total_pages = len(pdf)
             if pdf.metadata and pdf.metadata.get("title"):
                 title = pdf.metadata["title"]
     elif content_type.lower() == "application/epub+zip":
         try:
-            epub._validate_epub_zip(content)
-            total_pages, title = epub.extract_document_info(content)
+            total_pages, title = epub.within_limits(epub.UPLOAD_SECONDS, epub.extract_document_info, content)
+        except APIError:
+            raise
         except ValueError as e:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(e)) from e
         except Exception as e:

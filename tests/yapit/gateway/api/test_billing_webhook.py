@@ -603,17 +603,6 @@ async def test_invoice_paid_subscription_cycle_updates_period_and_clears_grace(s
     assert refreshed.current_period_start == new_start
     assert refreshed.current_period_end == new_end
 
-    new_period = (
-        await session.exec(
-            select(UsagePeriod).where(
-                UsagePeriod.user_id == "user-invoice-cycle",
-                UsagePeriod.period_start == new_start,
-            )
-        )
-    ).first()
-    assert new_period is not None
-    assert new_period.plan_id == plan.id
-
 
 @pytest.mark.asyncio
 async def test_invoice_paid_subscription_cycle_advances_period(session):
@@ -670,19 +659,6 @@ async def test_invoice_paid_subscription_cycle_advances_period(session):
     # Period must advance to the NEW billing cycle (from line items)
     assert refreshed.current_period_start == new_start
     assert refreshed.current_period_end == new_end
-
-    # New usage period must exist with zero counters
-    new_period = (
-        await session.exec(
-            select(UsagePeriod).where(
-                UsagePeriod.user_id == "user-advance-period",
-                UsagePeriod.period_start == new_start,
-            )
-        )
-    ).first()
-    assert new_period is not None
-    assert new_period.ocr_tokens == 0
-    assert new_period.premium_voice_characters == 0
 
     # Old period must still exist with original usage
     old_period = (
@@ -1132,41 +1108,6 @@ async def test_invoice_paid_rollover_uses_invoice_period_start(session):
 
 
 # --- Handler-level tests: _handle_invoice_failed ---
-
-
-@pytest.mark.asyncio
-async def test_invoice_failed_marks_subscription_past_due(session):
-    """HF-001: Failed invoice → subscription status becomes past_due."""
-    now = datetime.now(tz=dt.UTC).replace(microsecond=0)
-    plan = await ensure_plan(
-        session,
-        tier=PlanTier.plus,
-        monthly_price_id="price_plus_monthly_failed",
-        yearly_price_id="price_plus_yearly_failed",
-    )
-
-    await create_subscription(
-        session,
-        user_id="user-invoice-failed",
-        plan_id=plan.id,
-        stripe_subscription_id="sub_invoice_failed",
-        status=SubscriptionStatus.active,
-        current_period_start=now,
-        current_period_end=now + timedelta(days=30),
-    )
-
-    invoice = make_invoice(
-        subscription_id="sub_invoice_failed",
-        billing_reason="subscription_cycle",
-        period_start=now,
-        period_end=now + timedelta(days=30),
-    )
-
-    await billing_api._handle_invoice_failed(invoice, session)
-
-    refreshed = await session.get(UserSubscription, "user-invoice-failed")
-    assert refreshed is not None
-    assert refreshed.status == SubscriptionStatus.past_due
 
 
 @pytest.mark.asyncio

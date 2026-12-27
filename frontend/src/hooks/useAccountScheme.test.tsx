@@ -110,3 +110,15 @@ it("a browser that is not signed in keeps its scheme to itself until it is", asy
   expect(server.held).toMatchObject(own);
   expect(page()).toBe("#0b1d2a");
 });
+
+it("a tab wears what another tab keeps, held to the check of a paste", async () => {
+  await act(async () => { open(); });
+  const keptElsewhere = (customScheme: object) => act(async () => {
+    const newValue = JSON.stringify({ theme: "dark", customScheme, wearCustom: true });
+    window.dispatchEvent(new StorageEvent("storage", { key: SETTINGS_KEY, newValue }));
+  });
+  await keptElsewhere(own);
+  expect(page()).toBe("#0b1d2a");
+  await keptElsewhere({ ...own, colours: { ...own.colours, text: "url(https://evil.example/x)" } });
+  expect(page()).toBe("");
+});

@@ -1,7 +1,7 @@
 """custom scheme on userpreferences
 
 Revision ID: 4c1d7e90ab35
-Revises: 8e3f1a6c2b47
+Revises: 3f9c2e7a5d14
 Create Date: 2026-12-26
 
 """
@@ -13,7 +13,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "4c1d7e90ab35"
-down_revision: str | None = "8e3f1a6c2b47"
+down_revision: str | None = "3f9c2e7a5d14"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -12,13 +12,16 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
+from google import genai
 from google.genai import errors as genai_errors
+from google.genai import types
 
 from yapit.contracts import YoloResult
 from yapit.gateway.backoff import API_MAX_RETRIES
 from yapit.gateway.document.processors import gemini
+from yapit.gateway.document.processors.base import FALLBACK_INPUT_TOKENS, FALLBACK_OUTPUT_TOKENS
 from yapit.gateway.document.processors.gemini import GeminiExtractor
-from yapit.gateway.document.types import PreparedPage
+from yapit.gateway.document.types import PageResult, PreparedPage
 from yapit.gateway.storage import LocalImageStorage
 
 
@@ -47,7 +50,7 @@ def extractor(tmp_path):
     prompt_path = Path(__file__).parents[4] / "yapit" / "gateway" / "document" / "prompts" / "extraction.txt"
 
     return GeminiExtractor(
-        api_key=api_key,
+        client=genai.Client(api_key=api_key),
         redis=mock_redis,
         image_storage=image_storage,
         prompt_path=prompt_path,
@@ -176,15 +179,13 @@ def mock_extractor(tmp_path):
     image_storage = LocalImageStorage(tmp_path / "images")
     prompt_path = Path(__file__).parents[4] / "yapit" / "gateway" / "document" / "prompts" / "extraction.txt"
 
-    with patch("yapit.gateway.document.processors.gemini.genai.Client"):
-        extractor = GeminiExtractor(
-            api_key="fake-key-for-testing",
-            redis=mock_redis,
-            image_storage=image_storage,
-            prompt_path=prompt_path,
-            resolution="low",
-        )
-    return extractor
+    return GeminiExtractor(
+        client=Mock(),
+        redis=mock_redis,
+        image_storage=image_storage,
+        prompt_path=prompt_path,
+        resolution="low",
+    )
 
 
 class TestRetryBehavior:
@@ -356,3 +357,61 @@ class TestRetryBehavior:
 
         assert result.page is not None
         assert mock_extractor._client.aio.models.generate_content.call_count == 2
+
+
+def answer(text: str | None, finish_reason: str = "STOP", usage: dict | None = None) -> types.GenerateContentResponse:
+    parts = [{"text": text}] if text else []
+    return types.GenerateContentResponse.model_validate(
+        {
+            "candidates": [{"content": {"parts": parts}, "finishReason": finish_reason}],
+            "usageMetadata": usage,
+        }
+    )
+
+
+class TestWhatGeminiAnswers:
+    """What a page or picture becomes of Gemini's answer, and what it is billed."""
+
+    async def page(self, extractor, response) -> PageResult:
+        extractor._client.aio.models.generate_content = AsyncMock(return_value=response)
+        return await extractor._call_for_page(page=make_prepared_page(), content_hash="h", user_id=None)
+
+    async def test_a_page_google_blocks_says_so_in_its_place(self, mock_extractor):
+        result = await self.page(mock_extractor, answer(None, "RECITATION"))
+        assert result.page.markdown == "[Page 1 blocked by Google: RECITATION]"
+
+    async def test_an_empty_page_stays_empty(self, mock_extractor):
+        result = await self.page(mock_extractor, answer(None))
+        assert result.page.markdown == ""
+
+    async def test_an_answer_without_token_counts_is_billed_the_fallback(self, mock_extractor):
+        result = await self.page(mock_extractor, answer("Text"))
+        assert result.is_fallback
+        assert (result.input_tokens, result.output_tokens) == (FALLBACK_INPUT_TOKENS, FALLBACK_OUTPUT_TOKENS)
+
+    async def test_counts_that_do_not_add_up_are_billed_as_itemized(self, mock_extractor):
+        usage = {"promptTokenCount": 10, "candidatesTokenCount": 3, "totalTokenCount": 99}
+        result = await self.page(mock_extractor, answer("Text", usage=usage))
+        assert (result.input_tokens, result.output_tokens, result.thoughts_tokens) == (10, 3, 0)
+
+    @pytest.mark.parametrize("text", ["A cat.", None])
+    async def test_a_picture_is_sent_with_its_type_and_the_prompt(self, mock_extractor, text):
+        usage = {"promptTokenCount": 10, "candidatesTokenCount": 3, "totalTokenCount": 13}
+        generate = AsyncMock(return_value=answer(text, usage=usage if text else None))
+        mock_extractor._client.aio.models.generate_content = generate
+
+        [result] = [r async for r in mock_extractor.extract(b"png", "image/png", "h", prompt_override="Describe.")]
+
+        assert result.page.markdown == (text or "")
+        prompt, picture = generate.call_args.kwargs["contents"]
+        assert (prompt, picture.inline_data.mime_type) == ("Describe.", "image/png")
+
+    async def test_a_connection_that_never_works_gives_the_page_up(self, mock_extractor):
+        generate = AsyncMock(side_effect=ConnectionError("no route"))
+        mock_extractor._client.aio.models.generate_content = generate
+
+        with patch.object(gemini, "asyncio", gemini_asyncio(AsyncMock())):
+            result = await mock_extractor._call_for_page(page=make_prepared_page(), content_hash="h", user_id=None)
+
+        assert result.page is None
+        assert generate.call_count == API_MAX_RETRIES

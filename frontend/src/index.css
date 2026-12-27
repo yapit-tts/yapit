@@ -13,6 +13,7 @@
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  --color-dialog: var(--dialog);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
@@ -51,6 +52,7 @@
   --foreground: var(--text);
   --card: var(--surface);
   --card-foreground: var(--text);
+  --dialog: var(--surface);
   --popover: var(--surface);
   --popover-foreground: var(--text);
   --primary-foreground: var(--on-primary);
@@ -91,6 +93,7 @@
 }
 
 :root:not(.theme-custom) {
+  --dialog: var(--background);
   --synthesizing-block: oklch(0.795 0.184 86.047 / 0.4);
 }
 

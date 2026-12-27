@@ -64,13 +64,15 @@ _OUTER_SPACES = re.compile(f"^{_S}+|{_S}+\\Z")
 
 _NAMES = "|".join(sorted(("mode", *COLOUR_NAMES), key=len, reverse=True))
 _NEXT = rf"{_S}*(?:\Z|,|//|(?:--)?(?:{_NAMES}){_S}*:)"
-_PAIR = re.compile(rf"(?<![\w-])(?:--)?({_NAMES}){_S}*:{_S}*(?=([^\n;{{}}]{{0,200}}))", re.IGNORECASE | re.ASCII)
+_PAIR = re.compile(
+    rf"(?<![\w-])(?:--)?({_NAMES}){_S}*:(?:(?!\n){_S})*(?=([^\n;{{}}]{{0,200}}))", re.IGNORECASE | re.ASCII
+)
 _COLOUR_VALUE = re.compile(rf"(#[\da-f]+|[a-z]+\([^()]*\)){_NEXT}", re.IGNORECASE | re.ASCII)
 _MODE_VALUE = re.compile(rf"(dark|light){_NEXT}", re.IGNORECASE | re.ASCII)
 
 _HEX = re.compile(r"#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})", re.IGNORECASE | re.ASCII)
 _FUNCTION = re.compile(r"(rgba?|hsla?|oklch)\(([^()]*)\)", re.IGNORECASE | re.ASCII)
-_NUMBER = re.compile(r"([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|deg)?", re.IGNORECASE | re.ASCII)
+_NUMBER = re.compile(r"([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(%|deg)?", re.IGNORECASE | re.ASCII)
 _SEPARATOR = re.compile(rf"{_S}*[,/]{_S}*|{_S}+")
 
 
@@ -92,6 +94,8 @@ def read_scheme(text: str) -> SchemeReading:
     for pair in _PAIR.finditer(plain):
         name = pair[1].lower()
         value = _trim(pair[2])
+        if not value:
+            continue
         if name == "mode":
             if read := _MODE_VALUE.match(value):
                 mode = "dark" if read[1].lower() == "dark" else "light"

@@ -4,7 +4,7 @@ import io
 
 import pymupdf
 
-from yapit.gateway.document.types import DocumentEstimate, ExtractedImage, PageEstimate
+from yapit.gateway.document.types import DocumentEstimate, PageEstimate
 
 CHARS_PER_TOKEN = 4
 PROMPT_OVERHEAD_PER_PAGE = 5_000
@@ -24,49 +24,6 @@ def extract_single_page_pdf(content: bytes, page_idx: int) -> bytes:
     doc.close()
     src.close()
     return result
-
-
-def extract_images_from_page(doc: pymupdf.Document, page_idx: int) -> list[ExtractedImage]:
-    """Extract embedded raster images from a PDF page.
-
-    Skips images that cover >80% of page area (likely scanned page background).
-    """
-    page = doc[page_idx]
-    images = []
-
-    image_list = page.get_images(full=True)
-    page_area = page.rect.width * page.rect.height
-
-    for img_info in image_list:
-        xref = img_info[0]
-
-        try:
-            rects = page.get_image_rects(xref)
-            if not rects:
-                continue
-
-            rendered_rect = rects[0]
-            rendered_area = rendered_rect.width * rendered_rect.height
-            coverage = rendered_area / page_area
-            if coverage > 0.8:
-                continue
-
-            img_data = doc.extract_image(xref)
-            if not img_data:
-                continue
-
-            images.append(
-                ExtractedImage(
-                    data=img_data["image"],
-                    format=img_data.get("ext", "png"),
-                    width=img_data.get("width", 0),
-                    height=img_data.get("height", 0),
-                )
-            )
-        except Exception:
-            continue
-
-    return images
 
 
 MIN_SCAN_DPI = 100
