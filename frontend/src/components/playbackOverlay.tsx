@@ -364,7 +364,7 @@ export function PlaybackOverlay({
 
   return (
     <>
-      {!hasPlayed && <WhatsNewBanner bottom="calc(var(--playbar-height, 120px) + 1rem)" right={rightEdge} />}
+      {!hasPlayed && <WhatsNewBanner bottom="calc(var(--playbar-height, 120px) + 0.25rem)" right={rightEdge} />}
       {isPlaying && isScrollDetached && !backToReadingDismissed && (
         <div
           className="fixed z-50 flex justify-center pointer-events-none transition-[left,right] duration-200 ease-linear"
