@@ -37,7 +37,7 @@ export const ENTRIES: NewsEntry[] = [
     film: {
       src: customThemeFilm,
       still: customThemeStill,
-      alt: "The prompt is copied from Yapit's settings and pasted into Claude Code. It asks what the reader likes, they answer, and the page beside it takes on the new colours; asked for a bit warmer, it changes once more.",
+      alt: "The prompt is copied from Yapit's settings and pasted into Claude Code. It asks what the reader likes, they answer, and the page beside it takes on the new colours; asked for more violet, it changes once more.",
       width: 1696,
       height: 1048,
     },
