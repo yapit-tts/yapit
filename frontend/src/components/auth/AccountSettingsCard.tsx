@@ -5,7 +5,7 @@ import { useApi } from "@/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { SectionHeading, SettingRow } from "@/components/settingsDialog";
+import { SectionHeading, SettingRow } from "@/components/settingRow";
 import { ProviderIcon } from "@/components/auth/ProviderIcon";
 import { CODE_LENGTH, CodeInput } from "@/components/auth/CodeInput";
 import { useAuth, type AuthUser } from "@/hooks/useAuthUser";

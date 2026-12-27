@@ -12,6 +12,18 @@ React SPA with Vite, shadcn/ui components, Tailwind CSS. See [[frontend-performa
 - `VITE_SITE_URL` is the origin in canonicals and the sitemap. `.env.selfhost` sets none, so a selfhost has neither, nor a link to yapit.md's prices.
 - `make test-serving` builds the hosted and the selfhost image and checks what nginx answers to each kind of reader.
 
+## What's new
+
+`frontend/src/whatsNew.ts` holds the entries, for the `/whats-new` page, the sidebar's row and the banner.
+It imports its pictures and films from `frontend/src/assets/whats-new`, so a changed one has a new address and no browser shows the old one.
+
+- **Every entry has the row** above the plan in the sidebar, until the reader opens the list or puts the row away. It then flies into the user menu, where What's new is from then on.
+- **An entry with a `banner` also has the banner**, a card on the start page with a picture and one line. Ending the banner leaves the row; seeing the list ends both.
+- **What was seen is a date in `localStorage`, and so is which banner was ended** (`frontend/src/lib/newsSeen.ts`). A first visit starts at the newest entry's date. A browser that holds other keys of Yapit's but no date belongs to a reader from before there was news, who is shown it.
+- **`noteVisit` runs in `main.tsx` before React renders**, because the home page stores a key as soon as it mounts, which would make every new reader look like a returning one.
+- **The banner floats**, so it moves nothing, and shows on the start page alone.
+- **`?settings=custom-theme`** on any page in `MainLayout` opens the settings over it at Custom theme, so a link reaches the setting without leaving the page.
+
 ## Playback Engine
 
 Standalone state machine that owns all playback logic. Extracted from PlaybackPage's tangled useEffects into a pure module with dependency injection.
@@ -119,9 +131,12 @@ Find which ancestor is the constraint, fix there. Flex containers especially: ch
 
 ## CSS Theming & Dark Mode
 
-Light mode + multiple dark themes. All colors defined as oklch CSS variables in `frontend/src/index.css`. Anti-FOUC script in `index.html` applies theme before first paint.
+Light mode + multiple dark themes. All colors defined as oklch CSS variables in `frontend/src/index.css`. Vite inlines `frontend/src/boot.ts` ahead of the stylesheet's link, which puts the reader's theme on before the first paint.
 
 - **`useSettings` hook** (`frontend/src/hooks/useSettings.tsx`) — persists theme and other user preferences to localStorage with cross-tab sync.
+- **Custom theme** — a `Scheme` in the code, where `Theme` is light, dark or system. `lib/scheme.ts` reads one out of pasted text; `yapit/gateway/scheme.py` is the same reader on the server, and `tests/fixtures/scheme_readings.json` holds the two together, so a change to one goes into all three.
+  `useAccountScheme` (`frontend/src/hooks/useAccountScheme.tsx`) keeps the browser's custom theme and the account's (`/v1/users/me/theme`) the same; `lib/accountScheme.ts` decides which one gives way.
+  It asks the server at load and at focus, and every few seconds while its box in the settings is open or once it was used in this visit, so a theme sent from a terminal shows beside it.
 
 Check `index.css` for existing color variables before adding new colors. Prefer theme variables over hardcoded Tailwind classes.
 

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, Response, status
 from loguru import logger
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import func, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, delete, select
 
 from yapit.contracts import MAX_EXTRACTION_PROMPT_LENGTH
@@ -28,6 +29,7 @@ from yapit.gateway.domain_models import (
     UserVoiceStats,
 )
 from yapit.gateway.rate_limit import limiter
+from yapit.gateway.scheme import COLOUR_NAMES, Mode, read_scheme
 from yapit.gateway.usage import get_engagement_stats, get_usage_breakdown, get_usage_summary, get_user_subscription
 
 router = APIRouter(prefix="/v1/users", tags=["Users"])
@@ -185,11 +187,7 @@ async def update_preferences(
     db: DbSession,
 ) -> PreferencesResponse:
     """Update user preferences for cross-device sync."""
-    prefs = await db.get(UserPreferences, auth_user.id)
-    if not prefs:
-        prefs = UserPreferences(user_id=auth_user.id)
-        db.add(prefs)
-
+    prefs = await _preferences_to_change(auth_user.id, db)
     if body.pinned_voices is not None:
         prefs.pinned_voices = body.pinned_voices
     if body.auto_import_shared_documents is not None:
@@ -208,6 +206,56 @@ async def update_preferences(
         default_documents_public=prefs.default_documents_public,
         extraction_prompt=prefs.extraction_prompt,
     )
+
+
+async def _preferences_to_change(user_id: str, db: DbSession) -> UserPreferences:
+    """The account's row, made here for its first change; a browser that signs in sends several changes at once."""
+    new = UserPreferences(user_id=user_id).model_dump()
+    await db.exec(pg_insert(UserPreferences).values(new).on_conflict_do_nothing(index_elements=["user_id"]))
+    return await db.get_one(UserPreferences, user_id)
+
+
+class AccountTheme(BaseModel):
+    mode: Mode
+    colours: dict[str, str]
+    set_at: str  # changes with every send, so a browser can tell a theme sent again from one it has seen
+
+
+class ThemeSent(AccountTheme):
+    faint: list[str]
+
+
+class ThemeText(BaseModel):
+    text: str
+
+
+@router.get("/me/theme")
+async def get_theme(auth_user: AuthenticatedUser, db: DbSession) -> AccountTheme | None:
+    prefs = await db.get(UserPreferences, auth_user.id)
+    if not prefs or not prefs.custom_scheme:
+        return None
+    scheme = AccountTheme.model_validate(prefs.custom_scheme)
+    scheme.colours = {name: scheme.colours[name] for name in COLOUR_NAMES}  # jsonb does not keep the order of keys
+    return scheme
+
+
+@router.put("/me/theme")
+async def set_theme(body: ThemeText, auth_user: AuthenticatedUser, db: DbSession) -> ThemeSent:
+    """Read a custom colour theme out of the text and store its colours; the text itself is not kept."""
+    reading = read_scheme(body.text)
+    if reading.scheme is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "THEME_REFUSED", "message": "\n".join(reading.refused)},
+        )
+
+    now = datetime.now(tz=dt.UTC)
+    scheme = AccountTheme(mode=reading.scheme.mode, colours=reading.scheme.colours, set_at=now.isoformat())
+    prefs = await _preferences_to_change(auth_user.id, db)
+    prefs.custom_scheme = scheme.model_dump()
+    prefs.updated = now
+    await db.commit()
+    return ThemeSent(**scheme.model_dump(), faint=reading.faint)
 
 
 # User stats

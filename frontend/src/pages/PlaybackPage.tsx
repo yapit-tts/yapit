@@ -557,7 +557,7 @@ const PlaybackPage = () => {
 
       {showKeybindings && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm" onClick={() => setShowKeybindings(false)}>
-          <div className="bg-background border rounded-xl shadow-2xl p-6 max-w-sm w-full mx-4" onClick={e => e.stopPropagation()}>
+          <div className="bg-dialog border rounded-xl shadow-2xl p-6 max-w-sm w-full mx-4" onClick={e => e.stopPropagation()}>
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-semibold">Keyboard shortcuts</h2>
               <button onClick={() => setShowKeybindings(false)} className="p-1 text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>

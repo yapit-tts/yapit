@@ -1,12 +1,23 @@
 """Test user API endpoints."""
 
+import asyncio
 import datetime as dt
 from datetime import date, datetime, timedelta
 
 import pytest
 from fastapi import status
+from sqlalchemy import text
 
-from yapit.gateway.domain_models import Document, TTSModel, UsageLog, UsageType, UserVoiceStats, Voice
+from yapit.gateway.db import create_session
+from yapit.gateway.domain_models import (
+    Document,
+    TTSModel,
+    UsageLog,
+    UsageType,
+    UserPreferences,
+    UserVoiceStats,
+    Voice,
+)
 
 # Preferences tests
 
@@ -43,6 +54,91 @@ async def test_update_preferences_overwrites(client, as_test_user):
     await client.patch("/v1/users/me/preferences", json={"pinned_voices": ["voice1"]})
     response = await client.patch("/v1/users/me/preferences", json={"pinned_voices": ["voice2"]})
     assert response.json()["pinned_voices"] == ["voice2"]
+
+
+# Custom scheme tests
+
+SCHEME_COLOURS = {
+    "background": "#101010",
+    "surface": "#181818",
+    "sidebar": "#141414",
+    "border": "#404040",
+    "text": "#f0f0f0",
+    "text-quiet": "#b0b0b0",
+    "primary": "oklch(0.7 0.11 140)",
+    "on-primary": "#000000",
+    "highlight": "#202020",
+    "success": "rgb(80 200 80)",
+    "warning": "#ccaa00",
+    "error": "#ff5555",
+    "working": "hsl(40 90% 60%)",
+}
+SCHEME_TEXT = "\n".join(["mode: dark", *(f"{name}: {colour}" for name, colour in SCHEME_COLOURS.items())])
+
+
+@pytest.mark.asyncio
+async def test_a_sent_scheme_is_the_accounts_and_each_send_is_told_apart(client, as_test_user):
+    assert (await client.get("/v1/users/me/theme")).json() is None
+
+    sent = await client.put("/v1/users/me/theme", json={"text": f"Here it is:\n```\n{SCHEME_TEXT}\n```"})
+    assert sent.status_code == status.HTTP_200_OK
+    assert sent.json()["faint"] == []
+
+    stored = (await client.get("/v1/users/me/theme")).json()
+    assert stored == {"mode": "dark", "colours": SCHEME_COLOURS, "set_at": sent.json()["set_at"]}
+    assert list(stored["colours"]) == list(SCHEME_COLOURS)
+
+    again = await client.put("/v1/users/me/theme", json={"text": SCHEME_TEXT.replace("#b0b0b0", "#505050")})
+    assert again.json()["set_at"] != stored["set_at"]
+    assert [line.split(":")[0] for line in again.json()["faint"]] == [
+        "`text-quiet` is faint on `background`",
+        "`text-quiet` is faint on `surface`",
+        "`text-quiet` is faint on `sidebar`",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_scheme_leaves_the_one_that_was_set(client, as_test_user):
+    await client.put("/v1/users/me/theme", json={"text": SCHEME_TEXT})
+
+    bad = SCHEME_TEXT.replace("#181818", "url(https://evil.example/x)").replace("error: #ff5555", "")
+    refused = await client.put("/v1/users/me/theme", json={"text": bad})
+
+    assert refused.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+    assert refused.json()["detail"]["message"].splitlines() == [
+        (
+            "`surface: url(https://evil.example/x)` could not be read. "
+            "A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+        ),
+        "Missing: `error`.",
+    ]
+    assert (await client.get("/v1/users/me/theme")).json()["colours"] == SCHEME_COLOURS
+
+
+@pytest.mark.asyncio
+async def test_a_scheme_and_the_other_preferences_leave_each_other_alone(client, as_test_user):
+    await client.patch("/v1/users/me/preferences", json={"pinned_voices": ["kokoro:af_heart"]})
+    await client.put("/v1/users/me/theme", json={"text": SCHEME_TEXT})
+    await client.patch("/v1/users/me/preferences", json={"default_documents_public": True})
+
+    assert (await client.get("/v1/users/me/preferences")).json()["pinned_voices"] == ["kokoro:af_heart"]
+    assert (await client.get("/v1/users/me/theme")).json()["colours"] == SCHEME_COLOURS
+
+
+@pytest.mark.asyncio
+async def test_a_first_sign_in_sends_voices_and_scheme_at_once_and_keeps_both(client, as_test_user, session):
+    session.add(UserPreferences(user_id=as_test_user.id, pinned_voices=["kokoro:af_heart"]))
+    await session.flush()
+    scheme = asyncio.create_task(client.put("/v1/users/me/theme", json={"text": SCHEME_TEXT}))
+    # The voices' row is not committed yet, so the scheme's request has to be waiting on it to have met it.
+    async with create_session() as watcher, asyncio.timeout(10):
+        while not (await watcher.exec(text("select count(*) from pg_locks where not granted"))).one()[0]:
+            await asyncio.sleep(0.01)
+    await session.commit()
+
+    assert (await scheme).status_code == 200
+    assert (await client.get("/v1/users/me/preferences")).json()["pinned_voices"] == ["kokoro:af_heart"]
+    assert (await client.get("/v1/users/me/theme")).json()["colours"] == SCHEME_COLOURS
 
 
 # Stats tests

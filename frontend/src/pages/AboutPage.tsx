@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Link, useLocation } from "react-router";
-import { Github, Headphones, Globe, BookOpen, Mic } from "lucide-react";
+import { Github, Headphones, Globe, BookOpen, Mic, Sparkles } from "lucide-react";
 
 const AboutPage = () => {
   const { hash } = useLocation();
@@ -98,6 +98,13 @@ const AboutPage = () => {
           </div>
         </div>
       </section>
+
+      <p className="mb-10">
+        <Link to="/whats-new" className="inline-flex items-center gap-2 text-primary hover:underline">
+          <Sparkles className="h-5 w-5" />
+          What's new in Yapit
+        </Link>
+      </p>
 
       {/* Open source */}
       <section className="mb-10">

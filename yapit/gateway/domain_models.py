@@ -418,6 +418,10 @@ class UserPreferences(SQLModel, table=True):
     auto_import_shared_documents: bool = Field(default=False)  # skip banner, auto-clone on visit
     default_documents_public: bool = Field(default=False)  # new docs created with is_public=True
     extraction_prompt: str | None = Field(default=None, sa_column=Column(TEXT, nullable=True))
+    custom_scheme: dict | None = Field(  # {"mode", "colours", "set_at"}, or SQL NULL
+        default=None,
+        sa_column=Column(JSON(none_as_null=True).with_variant(postgresql.JSONB(none_as_null=True), "postgresql")),
+    )
 
     created: datetime = Field(
         default_factory=lambda: datetime.now(tz=dt.UTC),

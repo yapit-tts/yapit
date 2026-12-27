@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import {
   Sidebar,
@@ -31,13 +31,15 @@ import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { Hint, KeyChip } from "@/components/hint";
-import { ChevronUp, Loader2, User2, LogOut, LogIn, Trash2, Pencil, CreditCard, Lightbulb, Settings, Info, Link2, Check, Sun, Moon, Search } from "lucide-react";
+import { ChevronUp, Loader2, User2, LogOut, LogIn, Trash2, Pencil, CreditCard, Lightbulb, Settings, Info, Link2, Check, Sun, Moon, Search, Sparkles } from "lucide-react";
 import { useApi } from "@/api";
 import { useAuth } from "@/hooks/useAuthUser";
 import { useSubscription } from "@/hooks/useSubscription";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useSettings, useIsDark } from "@/hooks/useSettings";
 import { useDocuments, type DocumentItem } from "@/hooks/useDocuments";
+import { WhatsNewRow } from "@/components/whatsNewRow";
+import { subscribeNewsSeen, unseenNews } from "@/lib/newsSeen";
 import { cn } from "@/lib/utils";
 
 const formatCompact = (n: number): string => {
@@ -176,6 +178,8 @@ function DocumentSidebar() {
   const { billingEnabled } = useSubscription();
   const isMobile = useIsMobile();
   const { setOpenMobile } = useSidebar();
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const hasNews = useSyncExternalStore(subscribeNewsSeen, unseenNews) !== null;
   const closeMobileSheet = () => { if (isMobile) setOpenMobile(false); };
 
   useEffect(() => {
@@ -341,6 +345,8 @@ function DocumentSidebar() {
 
       <SidebarFooter className="border-t border-sidebar-border">
         <SidebarMenu>
+          <WhatsNewRow menuButton={menuButtonRef} onOpened={closeMobileSheet} />
+
           {/* Subscription / Plan button (hidden when billing is disabled) */}
           {billingEnabled && <SidebarMenuItem>
             <Tooltip>
@@ -419,7 +425,7 @@ function DocumentSidebar() {
           <SidebarMenuItem>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <SidebarMenuButton size="lg">
+                <SidebarMenuButton ref={menuButtonRef} size="lg">
                   <User2 />
                   <span className="truncate">
                     {user?.name || user?.email || (authEnabled ? "Guest" : "Settings")}
@@ -441,6 +447,12 @@ function DocumentSidebar() {
                   <Info className="mr-2 h-4 w-4" />
                   About
                 </DropdownMenuItem>
+                {!hasNews && (
+                  <DropdownMenuItem onClick={() => { closeMobileSheet(); navigate("/whats-new"); }}>
+                    <Sparkles className="mr-2 h-4 w-4" />
+                    What's new
+                  </DropdownMenuItem>
+                )}
                 {authEnabled && (
                   <>
                     <DropdownMenuSeparator />
