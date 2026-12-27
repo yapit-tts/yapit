@@ -186,20 +186,18 @@ function CustomScheme({ arrivedHere }: { arrivedHere: boolean }) {
 
       {isOpen && (
         <div ref={boxRef} id={boxId} className="flex min-w-0 flex-col gap-3 py-3 border-b border-border last:border-0">
-          <div className="flex items-start justify-between gap-4">
-            <div className="space-y-2 text-xs text-muted-foreground">
-              <p>Give the prompt to any AI, then paste its answer below.</p>
-              <p>
-                <span className="font-medium text-foreground">A coding agent does it best</span>, one that works on your
-                computer, like Claude Code or Codex. It puts the colours on Yapit itself, looks at them and tries again,
-                and you watch this page change.
-                {isAnonymous && (
-                  <> For that, <Link to="/auth/sign-in" className="text-primary hover:underline">sign in</Link> first.</>
-                )}
-              </p>
-            </div>
+          <div className="flex items-center justify-between gap-4 text-xs text-muted-foreground">
+            <p>Give the prompt to any AI, then paste its answer below.</p>
             <CopyButton label="Copy prompt" text={SCHEME_PROMPT} onCopy={accountScheme.expectScheme} />
           </div>
+          <p className="text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">A coding agent does it best</span>, one that works on your
+            computer, like Claude Code or Codex. It puts the colours on Yapit itself, looks at them and tries again, and
+            you watch this page change.
+            {isAnonymous && (
+              <> For that, <Link to="/auth/sign-in" className="text-primary hover:underline">sign in</Link> first.</>
+            )}
+          </p>
 
           <Textarea
             aria-label="The AI's answer"

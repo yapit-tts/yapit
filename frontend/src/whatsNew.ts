@@ -1,3 +1,6 @@
+import type { ComponentType } from "react";
+import { PaintChips } from "@/components/paintChips";
+
 type Instance = "yapit.md" | "selfhost";
 
 export interface NewsEntry {
@@ -9,6 +12,8 @@ export interface NewsEntry {
   /** `to` as a router link takes it; one that starts with `?` opens on the page the reader is on. */
   link?: { label: string; to: string };
   picture?: { src: string; alt: string; width: number; height: number };
+  /** For an entry worth showing off: a line of its own at the foot of the page, beside a drawing of what it is about. */
+  banner?: { text: string; action: string; Drawing: ComponentType<{ className: string }> };
   /** Where the news is true, if not everywhere. */
   only?: Instance;
 }
@@ -20,6 +25,7 @@ export const ENTRIES: NewsEntry[] = [
     title: "A colour scheme of your own",
     text: "Copy the prompt from the settings into any AI, tell it what you like, and paste its answer back. Yapit takes on those colours, and they follow your account to every device.",
     link: { label: "Make a scheme", to: "?settings=custom-scheme" },
+    banner: { text: "Dress Yapit in your own colours", action: "Show me", Drawing: PaintChips },
     picture: {
       src: "/whats-new/custom-scheme.jpg",
       alt: "A document in Yapit in deep blue with cream text, the paragraph being read marked in coral",

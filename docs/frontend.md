@@ -14,9 +14,11 @@ React SPA with Vite, shadcn/ui components, Tailwind CSS. See [[frontend-performa
 
 ## What's new
 
-`frontend/src/whatsNew.ts` holds the entries, for the `/whats-new` page and the banner.
+`frontend/src/whatsNew.ts` holds the entries, for the `/whats-new` page, the sidebar's row and the banner.
 
-- **What was seen is one date in `localStorage`** (`frontend/src/lib/newsSeen.ts`): that of the newest entry when the reader closed or followed the banner or opened the list. A first visit starts there too. A browser that holds other keys of Yapit's but no date belongs to a reader from before the banner, who is shown it.
+- **Every entry has the row** above the plan in the sidebar, until the reader opens the list or puts the row away. It then flies into the user menu, where What's new is from then on.
+- **An entry with a `banner` also has the banner**, with a drawing and a line of its own. Ending the banner leaves the row; seeing the list ends both.
+- **What was seen is a date in `localStorage`, and so is which banner was ended** (`frontend/src/lib/newsSeen.ts`). A first visit starts at the newest entry's date. A browser that holds other keys of Yapit's but no date belongs to a reader from before there was news, who is shown it.
 - **`noteVisit` runs in `main.tsx` before React renders**, because the home page stores a key as soon as it mounts, which would make every new reader look like a returning one.
 - **The banner floats**, so it moves nothing. `MainLayout` places it, except on the reading page, where `PlaybackOverlay` does, above the player and only until playback starts.
 - **`?settings=custom-scheme`** on any page in `MainLayout` opens the settings over it at Custom scheme, so a link reaches the setting without leaving the page.
