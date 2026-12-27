@@ -3,20 +3,24 @@ import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { SidebarProvider } from "@/components/ui/sidebar";
 import { BANNER_ENDED_KEY, NEWS_SEEN_KEY, noteVisit, unseenNews } from "@/lib/newsSeen";
-import { NEWS } from "@/whatsNew";
+import type { NewsEntry } from "@/whatsNew";
 import { WhatsNewBanner } from "./whatsNewBanner";
 
-const [NEWEST] = NEWS;
+const [NEWEST, OLDER] = vi.hoisted((): NewsEntry[] => [
+  { date: "2026-02-01", title: "Newest", text: "", link: { label: "Try it", to: "/tips" }, banner: { text: "Try the newest", picture: { src: "", width: 1, height: 1 } } },
+  { date: "2026-01-01", title: "Older", text: "", banner: { text: "Try the older", picture: { src: "", width: 1, height: 1 } } },
+]);
+vi.mock("@/whatsNew", () => ({ NEWS: [NEWEST, OLDER] }));
 
 const banner = () => screen.queryByRole("complementary", { name: "What's new" });
 
-function visit() {
+function visit(page = "/") {
   cleanup();
   noteVisit();
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[page]}>
       <SidebarProvider>
-        <WhatsNewBanner bottom="0" />
+        <WhatsNewBanner />
       </SidebarProvider>
     </MemoryRouter>,
   );
@@ -38,6 +42,7 @@ it("a reader who was here before there was news sees the banner, on every visit 
   visit();
   visit();
   expect(banner()).toHaveTextContent(NEWEST.banner!.text);
+  expect(screen.getByRole("link")).toHaveAttribute("href", "/tips");
 });
 
 it.each([
@@ -63,6 +68,12 @@ it.each([
     localStorage.setItem(key, NEWEST.date);
     window.dispatchEvent(new StorageEvent("storage", { key }));
   });
+  expect(banner()).toBeNull();
+});
+
+it.each(["/listen/a-book", "/tips"])("on %s it stays away", (page) => {
+  beenHereBefore();
+  visit(page);
   expect(banner()).toBeNull();
 });
 

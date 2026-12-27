@@ -21,6 +21,10 @@ const [own, sent] = [scheme("#0b1d2a"), scheme("#2a0b1d")];
 let sends = 0;
 const take = (text: string) => (server.held = { ...readScheme(text).scheme, set_at: `send ${++sends}` });
 
+const at = (url: string) => {
+  if (url !== "/v1/users/me/theme") throw new Error(`404 ${url}`);
+};
+
 const wrapper = ({ children }: PropsWithChildren) => (
   <SettingsProvider><AccountSchemeProvider>{children}</AccountSchemeProvider></SettingsProvider>
 );
@@ -31,8 +35,8 @@ beforeEach(() => {
   localStorage.clear();
   server.isAnonymous = false;
   server.held = null;
-  server.api.get.mockReset().mockImplementation(async () => ({ data: server.held }));
-  server.api.put.mockReset().mockImplementation(async (_url, { text }) => ({ data: take(text) }));
+  server.api.get.mockReset().mockImplementation(async (url) => { at(url); return { data: server.held }; });
+  server.api.put.mockReset().mockImplementation(async (url, { text }) => { at(url); return { data: take(text) }; });
   vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
 });
 

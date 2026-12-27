@@ -19,7 +19,7 @@ def test_text_is_read_as_the_settings_box_reads_it(case):
 def test_text_over_the_limit_is_refused():
     reading = read_scheme("background:" * 100_000)
     assert reading.scheme is None
-    assert reading.refused == ["This text is longer than 10,000 characters. Answer with the scheme alone."]
+    assert reading.refused == ["This text is longer than 10,000 characters. Answer with the theme alone."]
 
 
 @pytest.mark.parametrize("piece", ["/* ", "mode ", "mode:", "text:rgb(", "text:" + "1" * 190, "-", "text:#1 "])

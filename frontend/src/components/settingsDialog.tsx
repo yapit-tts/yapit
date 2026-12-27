@@ -35,15 +35,15 @@ export function SettingsDialog({ size = "default" }: SettingsDialogProps) {
   );
 }
 
-/** The settings at Custom scheme, on any page whose address says `?settings=custom-scheme`; closing them takes that off. */
+/** The settings at Custom theme, on any page whose address says `?settings=custom-theme`; closing them takes that off. */
 export function AddressedSettings() {
   const [params] = useSearchParams();
-  const { pathname, state } = useLocation();
+  const { pathname } = useLocation();
   const navigate = useNavigate();
-  const close = () => navigate(pathname, { replace: true, state });
+  const close = () => navigate(pathname, { replace: true });
 
   return (
-    <Dialog open={params.get("settings") === "custom-scheme"} onOpenChange={(open) => !open && close()}>
+    <Dialog open={params.get("settings") === "custom-theme"} onOpenChange={(open) => !open && close()}>
       <SettingsContent atCustomScheme />
     </Dialog>
   );

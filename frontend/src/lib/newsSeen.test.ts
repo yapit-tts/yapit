@@ -4,7 +4,7 @@ import type { NewsEntry } from "@/whatsNew";
 
 const [plain, shownOff, old] = vi.hoisted((): NewsEntry[] => [
   { date: "2026-03-01", title: "Plain", text: "" },
-  { date: "2026-02-01", title: "Shown off", text: "", banner: { text: "", action: "", Drawing: () => null } },
+  { date: "2026-02-01", title: "Shown off", text: "", banner: { text: "", picture: { src: "", width: 1, height: 1 } } },
   { date: "2026-01-01", title: "Old", text: "" },
 ]);
 vi.mock("@/whatsNew", () => ({ NEWS: [plain, shownOff, old] }));

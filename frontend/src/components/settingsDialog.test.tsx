@@ -2,45 +2,39 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { MemoryRouter, useLocation } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { AddressedSettings } from "./settingsDialog";
-import { WhatsNewBanner } from "./whatsNewBanner";
-import { SidebarProvider } from "@/components/ui/sidebar";
 import { AccountSchemeProvider } from "@/hooks/useAccountScheme";
 import { SettingsProvider } from "@/hooks/useSettings";
-import { noteVisit } from "@/lib/newsSeen";
+import WhatsNewPage from "@/pages/WhatsNewPage";
 
 vi.mock("@/api", () => ({ useApi: () => ({ api: {}, isAnonymous: true }) }));
 
 afterEach(cleanup);
 
 function Address() {
-  const { pathname, search, state } = useLocation();
-  return <output>{JSON.stringify([pathname + search, state])}</output>;
+  const { pathname, search } = useLocation();
+  return <output>{pathname + search}</output>;
 }
 
-it("the banner's link opens the custom scheme over the document being read, and closing the settings returns to it", async () => {
+it("the link in the news opens the settings at the custom theme, and closing them returns to the news", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
   Element.prototype.scrollIntoView = vi.fn();
-  localStorage.setItem("yapit_anonymous_id", "a-reader");
-  noteVisit();
-  const page = { pathname: "/listen/a-book", state: { documentTitle: "A book" } };
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
   render(
-    <MemoryRouter initialEntries={[page]}>
+    <MemoryRouter initialEntries={["/whats-new"]}>
       <SettingsProvider>
         <AccountSchemeProvider>
-          <SidebarProvider>
-            <WhatsNewBanner bottom="0" />
-          </SidebarProvider>
+          <WhatsNewPage />
           <AddressedSettings />
           <Address />
         </AccountSchemeProvider>
       </SettingsProvider>
     </MemoryRouter>,
   );
-  await act(async () => { fireEvent.click(screen.getByRole("link", { name: "Show me" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("link", { name: "Make a theme" })); });
   expect(screen.getByLabelText("The AI's answer")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Copy prompt" })).toHaveFocus();
 
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Close" })); });
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(JSON.parse(document.querySelector("output")!.textContent!)).toEqual(["/listen/a-book", page.state]);
+  expect(document.querySelector("output")).toHaveTextContent(/^\/whats-new$/);
 });

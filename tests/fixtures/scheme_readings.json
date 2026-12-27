@@ -348,7 +348,7 @@
     "reading": {
       "scheme": null,
       "refused": [
-        "There is no scheme in this text. A scheme is lines like `background: #1a1a1a`."
+        "There is no theme in this text. A theme is lines like `background: #1a1a1a`."
       ],
       "faint": []
     }

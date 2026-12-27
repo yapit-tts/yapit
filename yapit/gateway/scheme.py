@@ -83,7 +83,7 @@ def read_scheme(text: str) -> SchemeReading:
     """
     if len(text) > MAX_TEXT_LENGTH:
         return SchemeReading(
-            None, [f"This text is longer than {MAX_TEXT_LENGTH:,} characters. Answer with the scheme alone."]
+            None, [f"This text is longer than {MAX_TEXT_LENGTH:,} characters. Answer with the theme alone."]
         )
 
     plain = re.sub(r"[\"'`*]", " ", _without_comments(text))
@@ -115,7 +115,7 @@ def read_scheme(text: str) -> SchemeReading:
             colours[name] = colour
 
     if mode is None and not colours and not unread:
-        return SchemeReading(None, ["There is no scheme in this text. A scheme is lines like `background: #1a1a1a`."])
+        return SchemeReading(None, ["There is no theme in this text. A theme is lines like `background: #1a1a1a`."])
 
     lacking = [name for name in COLOUR_NAMES if name not in colours]
     if mode is None or lacking:
