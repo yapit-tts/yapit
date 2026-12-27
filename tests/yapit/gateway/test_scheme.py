@@ -1,11 +1,12 @@
 import dataclasses
 import json
+import time
 import timeit
 from pathlib import Path
 
 import pytest
 
-from yapit.gateway.scheme import read_scheme
+from yapit.gateway.scheme import MAX_TEXT_LENGTH, read_scheme
 
 READINGS = json.loads((Path(__file__).parents[2] / "fixtures" / "scheme_readings.json").read_text())
 
@@ -22,6 +23,11 @@ def test_text_over_the_limit_is_refused():
 
 
 @pytest.mark.parametrize("piece", ["/* ", "mode ", "mode:", "text:rgb(", "text:" + "1" * 190, "-", " ", "text:#1 "])
-def test_no_text_holds_the_server_up(piece):
-    text = (piece * 10_000)[:10_000]
-    assert min(timeit.repeat(lambda: read_scheme(text), number=1, repeat=3)) < 0.05
+def test_time_grows_no_faster_than_the_text(piece):
+    text = (piece * MAX_TEXT_LENGTH)[:MAX_TEXT_LENGTH]
+
+    def cost(part):
+        return min(timeit.repeat(lambda: read_scheme(part), number=3, repeat=5, timer=time.process_time))
+
+    # Four times the text costs about 4 times as much, and 16 times where a search is quadratic.
+    assert cost(text) < 9 * cost(text[: MAX_TEXT_LENGTH // 4])
