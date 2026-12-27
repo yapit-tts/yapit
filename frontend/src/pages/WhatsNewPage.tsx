@@ -6,12 +6,16 @@ import { NEWS } from "@/whatsNew";
 const dateFormat = new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeZone: "UTC" });
 
 const WhatsNewPage = () => {
-  useEffect(markNewsSeen, []);
+  useEffect(() => {
+    markNewsSeen();
+    // The router keeps the last page's scroll position
+    window.scrollTo(0, 0);
+  }, []);
 
   return (
     <div className="container max-w-4xl mx-auto py-8 px-6">
       <h1 className="text-4xl font-bold mb-10">What's new</h1>
-      {NEWS.map(({ date, title, text, link }) => (
+      {NEWS.map(({ date, title, text, link, picture }) => (
         <article key={date} className="mb-10 max-w-2xl">
           <h2 className="text-2xl font-semibold">{title}</h2>
           <time dateTime={date} className="text-sm text-muted-foreground">
@@ -23,6 +27,7 @@ const WhatsNewPage = () => {
               {link.label}
             </Link>
           )}
+          {picture && <img {...picture} loading="lazy" className="mt-4 h-auto w-full rounded-lg border border-border" />}
         </article>
       ))}
     </div>

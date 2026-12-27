@@ -8,6 +8,7 @@ export interface NewsEntry {
   text: string;
   /** `to` as a router link takes it; one that starts with `?` opens on the page the reader is on. */
   link?: { label: string; to: string };
+  picture?: { src: string; alt: string; width: number; height: number };
   /** Where the news is true, if not everywhere. */
   only?: Instance;
 }
@@ -19,6 +20,12 @@ export const ENTRIES: NewsEntry[] = [
     title: "A colour scheme of your own",
     text: "Copy the prompt from the settings into any AI, tell it what you like, and paste its answer back. Yapit takes on those colours, and they follow your account to every device.",
     link: { label: "Make a scheme", to: "?settings=custom-scheme" },
+    picture: {
+      src: "/whats-new/custom-scheme.jpg",
+      alt: "A document in Yapit in deep blue with cream text, the paragraph being read marked in coral",
+      width: 1344,
+      height: 756,
+    },
   },
   {
     date: "2026-11-24",

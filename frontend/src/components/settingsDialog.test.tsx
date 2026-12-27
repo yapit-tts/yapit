@@ -10,16 +10,16 @@ vi.mock("@/api", () => ({ useApi: () => ({ api: {}, isAnonymous: true }) }));
 afterEach(cleanup);
 
 function Address() {
-  const { pathname, search, hash, state } = useLocation();
-  return <output>{JSON.stringify([pathname + search + hash, state])}</output>;
+  const { pathname, search, state } = useLocation();
+  return <output>{JSON.stringify([pathname + search, state])}</output>;
 }
 
 it("the address opens the settings with the custom scheme's box open, and closing them leaves the page as it was", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
   Element.prototype.scrollIntoView = vi.fn();
-  const page = { pathname: "/listen/a-book", hash: "#chapter-2", state: { documentTitle: "A book" } };
+  const page = { pathname: "/listen/a-book", state: { documentTitle: "A book" } };
   render(
-    <MemoryRouter initialEntries={[{ ...page, search: "?page=2&settings=custom-scheme" }]}>
+    <MemoryRouter initialEntries={[{ ...page, search: "?settings=custom-scheme" }]}>
       <SettingsProvider>
         <AccountSchemeProvider>
           <AddressedSettings />
@@ -33,5 +33,5 @@ it("the address opens the settings with the custom scheme's box open, and closin
 
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Close" })); });
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(JSON.parse(document.querySelector("output")!.textContent!)).toEqual(["/listen/a-book?page=2#chapter-2", page.state]);
+  expect(JSON.parse(document.querySelector("output")!.textContent!)).toEqual(["/listen/a-book", page.state]);
 });

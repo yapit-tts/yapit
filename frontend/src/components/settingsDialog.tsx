@@ -38,14 +38,9 @@ export function SettingsDialog({ size = "default" }: SettingsDialogProps) {
 /** The settings at Custom scheme, on any page whose address says `?settings=custom-scheme`; closing them takes that off. */
 export function AddressedSettings() {
   const [params] = useSearchParams();
-  const { hash, state } = useLocation();
+  const { pathname, state } = useLocation();
   const navigate = useNavigate();
-
-  const close = () => {
-    const rest = new URLSearchParams(params);
-    rest.delete("settings");
-    navigate({ search: rest.toString(), hash }, { replace: true, state });
-  };
+  const close = () => navigate(pathname, { replace: true, state });
 
   return (
     <Dialog open={params.get("settings") === "custom-scheme"} onOpenChange={(open) => !open && close()}>

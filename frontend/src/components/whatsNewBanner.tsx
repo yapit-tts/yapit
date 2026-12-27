@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { Link, useLocation } from "react-router";
-import { Sparkles, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useSidebar } from "@/components/ui/sidebar";
 import { markNewsSeen, subscribeNewsSeen, unseenNews } from "@/lib/newsSeen";
 
@@ -18,9 +18,10 @@ export function WhatsNewBanner({ bottom, right = 0 }: { bottom: string; right?: 
       className="fixed z-40 flex justify-center px-4 pointer-events-none transition-[left,right] duration-200 ease-linear animate-in fade-in-0 motion-reduce:animate-none"
       style={{ bottom, left: sidebar.isMobile || sidebar.state === "collapsed" ? 0 : "var(--sidebar-width)", right }}
     >
-      <div className="flex items-center gap-3 rounded-lg border border-border bg-background py-1 pl-4 pr-1 text-sm pointer-events-auto">
-        <Sparkles className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0">{entry.title}</span>
+      <div className="flex items-center gap-2 sm:gap-3 rounded-lg border border-border bg-background py-1 pl-3 sm:pl-4 pr-1 text-sm pointer-events-auto">
+        <span className="min-w-0">
+          <span className="text-muted-foreground">New:</span> {entry.title}
+        </span>
         <Link
           to={link.to}
           // The page underneath stays as it is, and it reads its state
