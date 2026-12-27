@@ -101,7 +101,7 @@ describe("the prompt", () => {
   it("tells an agent with a shell the command, to ask for the token and to keep it to itself, and holds none", () => {
     expect(SCHEME_PROMPT).toContain("yapit@latest set-theme");
     expect(SCHEME_PROMPT).toContain("YAPIT_TOKEN");
-    expect(SCHEME_PROMPT).toMatch(/Ask me for one.*never print it/);
+    expect(SCHEME_PROMPT).toMatch(/ask me for a token.*never print it/);
     expect(SCHEME_PROMPT).not.toMatch(/yapit_|Bearer|@(?!latest)/);
   });
 
