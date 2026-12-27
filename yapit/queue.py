@@ -5,12 +5,18 @@ YOLO workers pull and track them. Job types and processing logic live with the
 callers.
 """
 
+import asyncio
+import contextlib
 import json
 import time
+import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from functools import partial
 
 import redis.asyncio as redis
 from loguru import logger
+from redis.exceptions import RedisError
 
 
 @dataclass
@@ -75,29 +81,86 @@ async def pull_job(
         PulledJob with job_id, raw_job bytes, retry_count, and queued_at timestamp.
         None if no job available within timeout.
     """
-    result = await client.bzpopmin(config.queue_name, timeout=timeout)
-    if result is None:
-        return None
 
-    _, job_id_bytes, score = result
-    job_id = job_id_bytes.decode() if isinstance(job_id_bytes, bytes) else job_id_bytes
+    async def pull(stop: str) -> PulledJob | None:
+        result = await client.bzpopmin([config.queue_name, stop], timeout=timeout)
+        if result is None or result[0] == stop.encode():
+            return None
 
-    wrapper_json = await client.hget(config.jobs_key, job_id)
-    if wrapper_json is None:
-        # Job was evicted before we could process it
-        logger.debug(f"Job {job_id} evicted before processing")
-        return None
+        _, job_id_bytes, score = result
+        job_id = job_id_bytes.decode()
 
-    await client.hdel(config.jobs_key, job_id)
+        wrapper_json = await client.hget(config.jobs_key, job_id)
+        if wrapper_json is None:
+            # Job was evicted before we could process it
+            logger.debug(f"Job {job_id} evicted before processing")
+            return None
 
-    wrapper = json.loads(wrapper_json)
-    return PulledJob(
-        job_id=job_id,
-        raw_job=wrapper["job"].encode(),
-        retry_count=wrapper["retry_count"],
-        queued_at=wrapper.get("queued_at", time.time()),
-        score=score,
-    )
+        await client.hdel(config.jobs_key, job_id)
+
+        wrapper = json.loads(wrapper_json)
+        return PulledJob(
+            job_id=job_id,
+            raw_job=wrapper["job"].encode(),
+            retry_count=wrapper["retry_count"],
+            queued_at=wrapper.get("queued_at", time.time()),
+            score=score,
+        )
+
+    put_back = partial(put_back_job, client, config)
+    return await _take_or_put_back(client, pull, lambda stop: client.zadd(stop, {"": 0}), put_back)
+
+
+async def put_back_job(client: redis.Redis, config: QueueConfig, pulled: PulledJob) -> None:
+    """Leave a pulled job on its queue as it was before the pull."""
+    wrapper = {
+        "retry_count": pulled.retry_count,
+        "job": pulled.raw_job.decode(),
+        "queued_at": pulled.queued_at,
+    }
+    await client.hset(config.jobs_key, pulled.job_id, json.dumps(wrapper))
+    await client.zadd(config.queue_name, {pulled.job_id: pulled.score})
+
+
+async def pop_entry(client: redis.Redis, key: str, timeout: int) -> bytes | None:
+    """Pop the entry that has been in a list the longest, waiting up to `timeout` seconds for one."""
+
+    async def pop(stop: str) -> bytes | None:
+        result = await client.brpop([key, stop], timeout=timeout)
+        return None if result is None or result[0] == stop.encode() else result[1]
+
+    async def put_back(entry: bytes) -> None:
+        await client.rpush(key, entry)
+
+    return await _take_or_put_back(client, pop, lambda stop: client.lpush(stop, ""), put_back)
+
+
+async def _take_or_put_back[T](
+    client: redis.Redis,
+    take: Callable[[str], Awaitable[T | None]],
+    end_wait: Callable[[str], Awaitable[object]],
+    put_back: Callable[[T], Awaitable[object]],
+) -> T | None:
+    """Take something off a queue; when cancelled, leave the queue as if nothing had waited on it.
+
+    Redis serves a blocked client until it notices that the connection is gone, so a pop abandoned
+    on this side alone can still take an entry, which then nobody has.
+
+    Args:
+        take: Waits on its queue and on the stop key it is given, whichever has an entry first
+        end_wait: Puts an entry under the stop key
+    """
+    stop = f"stop:{uuid.uuid4()}"
+    taking = asyncio.ensure_future(take(stop))
+    try:
+        return await asyncio.shield(taking)
+    except asyncio.CancelledError:
+        with contextlib.suppress(RedisError):
+            await end_wait(stop)
+            if (taken := await taking) is not None:
+                await put_back(taken)
+            await client.delete(stop)
+        raise
 
 
 async def track_processing(

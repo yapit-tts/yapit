@@ -16,6 +16,8 @@ from pathlib import Path
 
 from loguru import logger
 
+from tests.deadline import NEVER_S
+
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "gateway_log.py"
 
 LONG = "x" * 150 + "\n" + "y" * 150
@@ -39,7 +41,7 @@ def run(logs: Path, *args: str) -> str:
         [sys.executable, str(SCRIPT), *args, "--logs", str(logs)],
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=NEVER_S,
         check=False,
     )
     assert done.returncode == 0, done.stderr

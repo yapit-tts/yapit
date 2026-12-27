@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field
 
 from yapit.contracts import KOKORO_OPUS_BITRATE, OPENAI_TTS_OPUS_BITRATE
 from yapit.gateway.audio_export import (
@@ -49,6 +49,7 @@ from yapit.gateway.deps import (
 )
 from yapit.gateway.domain_models import BlockVariant, Document, readable_by
 from yapit.gateway.metrics import log_event
+from yapit.gateway.spoken_texts import WITHOUT_CONTENT, spoken_texts
 from yapit.gateway.synthesis import billed_characters, usage_type_for
 from yapit.gateway.usage import (
     get_available_usage,
@@ -101,10 +102,10 @@ async def start_audio_job(
     settings: SettingsDep,
 ) -> AudioJobState:
     """Synthesize the given block ranges of a document in the background, with no tab open."""
-    doc = await _readable_document(db, document_id, user.id)
+    await _readable_document(db, document_id, user.id)
     model = await get_model(db, request.model)
     voice = await get_voice(db, request.model, request.voice)
-    texts = _audio_texts(doc)
+    texts = await spoken_texts(db, document_id)
     _check_ranges(request.ranges, len(texts))
 
     blocks = block_indices(request.ranges)
@@ -161,15 +162,15 @@ async def estimate_audio_job(
     settings: SettingsDep,
 ) -> AudioJobEstimate:
     """What a job over the document in this voice would cost, block by block, and what the user has left."""
-    doc = await _readable_document(db, document_id, user.id)
+    await _readable_document(db, document_id, user.id)
     tts_model = await get_model(db, model)
     tts_voice = await get_voice(db, model, voice)
-    texts = _audio_texts(doc)
+    texts = await spoken_texts(db, document_id)
     hashes = [
         BlockVariant.get_hash(
             text=text, model_slug=tts_model.slug, voice_slug=tts_voice.slug, parameters=tts_voice.parameters
         )
-        for text in texts
+        for text in texts.values()
     ]
     cached = await prepared_mask(redis, cache, hashes)
     usage_type = usage_type_for(tts_model.slug)
@@ -177,7 +178,9 @@ async def estimate_audio_job(
     plan = await get_effective_plan(await get_user_subscription(user.id, db), db)
     running = await load_job(redis, user.id)
     return AudioJobEstimate(
-        uncached_characters=[0 if hit else billed_characters(text, tts_model) for text, hit in zip(texts, cached)],
+        uncached_characters=[
+            0 if hit else billed_characters(text, tts_model) for text, hit in zip(texts.values(), cached)
+        ],
         plan_includes_voice=not settings.billing_enabled or get_limit_for_usage_type(plan, usage_type) != 0,
         available_characters=available,
         running_job_document_id=running.spec.document_id
@@ -213,10 +216,10 @@ async def export_audio(
     Status `ready`: the file is stored and can be fetched. `building`: the document's WebSocket
     channel hears an `audio_export` message when it is.
     """
-    doc = await _readable_document(db, document_id, user.id)
+    await _readable_document(db, document_id, user.id)
     model = await get_model(db, request.model)
     voice = await get_voice(db, request.model, request.voice)
-    texts = _audio_texts(doc)
+    texts = await spoken_texts(db, document_id)
     _check_ranges(request.ranges, len(texts))
 
     def variant_hash(idx: int) -> str:
@@ -305,17 +308,7 @@ def _check_ranges(ranges: list[BlockRange], block_count: int) -> None:
 
 
 async def _readable_document(db: DbSession, document_id: UUID, user_id: str) -> Document:
-    doc = await db.get(Document, document_id)
+    doc = await db.get(Document, document_id, options=WITHOUT_CONTENT)
     if doc is None or not readable_by(user_id, doc.user_id, doc.is_public):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     return doc
-
-
-def _audio_texts(doc: Document) -> list[str]:
-    try:
-        return doc.audio_texts
-    except ValidationError:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="This document was created with an older version and is no longer compatible. Please re-upload it.",
-        )

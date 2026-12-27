@@ -12,12 +12,17 @@ import json
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from sqlmodel import select
 
+from tests.deadline import NEVER_S
 from yapit.contracts import (
+    AUDIO_JOB,
+    AUDIO_JOB_AWAITED,
     AUDIO_JOB_WAKE,
+    AUDIO_JOBS_RUNNING,
     TTS_AUDIO_CACHE,
     TTS_BILLING_STREAM,
     TTS_INFLIGHT,
@@ -28,13 +33,14 @@ from yapit.contracts import (
     get_pubsub_channel,
     get_queue_name,
 )
-from yapit.gateway import audio_job
+from yapit.gateway import audio_job, backoff, metrics
 from yapit.gateway.api.v1.ws import WSCursorMoved, WSSynthesizeRequest, _handle_cursor_moved, _handle_synthesize
 from yapit.gateway.audio_job import SLICE_SIZE, _reconcile, feed_job, publish_job_state, run_audio_job_feeder
 from yapit.gateway.auth import User, authenticate, authenticate_optional
 from yapit.gateway.config import get_settings
 from yapit.gateway.db import create_session
 from yapit.gateway.domain_models import (
+    Document,
     Plan,
     PlanTier,
     SubscriptionStatus,
@@ -51,16 +57,6 @@ from .conftest import DEFAULT_TEST_USER
 
 QUEUE = get_queue_name("kokoro")
 QUEUE_CONFIG = QueueConfig(queue_name=QUEUE, jobs_key=TTS_JOBS)
-
-
-@pytest.fixture
-async def kokoro(session):
-    model = TTSModel(slug="kokoro", name="Kokoro")
-    voice = Voice(slug="af_heart", name="Heart", lang="en-us", model=model)
-    session.add(model)
-    session.add(voice)
-    await session.commit()
-    return voice
 
 
 @pytest.fixture
@@ -105,7 +101,7 @@ class Pipeline:
     async def pull(self) -> SynthesisJob | None:
         if not await self.redis.zcard(QUEUE):
             return None
-        pulled = await pull_job(self.redis, QUEUE_CONFIG, timeout=1)
+        pulled = await pull_job(self.redis, QUEUE_CONFIG, timeout=NEVER_S)
         assert pulled is not None, "a queued job id has no job"
         return SynthesisJob.model_validate_json(pulled.raw_job)
 
@@ -658,13 +654,168 @@ async def test_the_feeder_queues_a_new_jobs_first_slice(client, kokoro, app, set
     feeder = asyncio.create_task(run_audio_job_feeder(app.state.redis_client, app.state.audio_cache, settings))
     try:
         await start(client, document_id, 0, 29)
-        pulled = await pull_job(app.state.redis_client, QUEUE_CONFIG, timeout=10)
+        pulled = await pull_job(app.state.redis_client, QUEUE_CONFIG, timeout=NEVER_S)
     finally:
         feeder.cancel()
         await asyncio.gather(feeder, return_exceptions=True)
 
     assert pulled is not None
     assert SynthesisJob.model_validate_json(pulled.raw_job).block_idx == 0
+
+
+@contextmanager
+def feeding(app, settings):
+    """The feeder as the gateway runs it."""
+    feeder = asyncio.create_task(run_audio_job_feeder(app.state.redis_client, app.state.audio_cache, settings))
+    try:
+        yield
+    finally:
+        feeder.cancel()
+
+
+async def pull_next(app) -> SynthesisJob:
+    pulled = await pull_job(app.state.redis_client, QUEUE_CONFIG, timeout=NEVER_S)
+    assert pulled is not None, "nothing was queued"
+    return SynthesisJob.model_validate_json(pulled.raw_job)
+
+
+async def test_the_feeder_finds_a_job_nothing_woke_it_for(client, kokoro, app, settings, monkeypatch):
+    """As after a restart of the gateway: it looks through the running jobs each time no wake came for a while."""
+    monkeypatch.setattr(audio_job, "RECONCILE_INTERVAL_S", 0.01)
+    with feeding(app, settings):
+        document_id = await create_document(client, 3)
+        await start(client, document_id, 0, 2)
+        for _ in range(3):
+            await pull_next(app)
+        # The worker went with its blocks, and so did the wake their results would have been
+        await app.state.redis_client.delete(*await app.state.redis_client.keys(TTS_INFLIGHT.format(hash="*")))
+
+        assert (await pull_next(app)).block_idx in range(3)
+
+
+async def test_the_feeder_goes_on_after_an_error(client, kokoro, app, settings, monkeypatch, metrics_events):
+    redis = app.state.redis_client
+    document_id = await create_document(client, 1)
+    await redis.set(AUDIO_JOB_WAKE, "not a list")
+
+    async def the_list_is_back(_seconds: float) -> None:
+        await redis.delete(AUDIO_JOB_WAKE)
+        await start(client, document_id, 0, 0)
+
+    monkeypatch.setattr(backoff, "asyncio", SimpleNamespace(sleep=the_list_is_back))
+
+    with feeding(app, settings):
+        assert (await pull_next(app)).block_idx == 0
+    assert "error" in [e["event_type"] for e in metrics_events()]
+
+
+async def test_one_readers_broken_job_does_not_hold_up_anothers(client, kokoro, app, settings, metrics_events):
+    redis = app.state.redis_client
+    document_id = await create_document(client, 1)
+    await redis.sadd(AUDIO_JOBS_RUNNING, "someone")
+    await redis.hset(AUDIO_JOB.format(user_id="someone"), mapping={"id": "1", "spec": "{}", "status": "running"})
+    await redis.lpush(AUDIO_JOB_WAKE, "someone")
+    written = metrics._write_queue
+    assert written is not None
+
+    with feeding(app, settings):
+        broken = await asyncio.wait_for(written.get(), timeout=NEVER_S)
+        for _ in range(2):
+            await start(client, document_id, 0, 0)
+            assert (await pull_next(app)).block_idx == 0
+            await client.delete(f"/v1/documents/{document_id}/audio-job")
+            await redis.delete(*await redis.keys(TTS_INFLIGHT.format(hash="*")))
+
+    assert (broken["event_type"], broken["data"]["user_id"]) == ("error", "someone")
+
+
+async def test_a_broken_job_does_not_keep_the_reconcile_from_the_others(client, kokoro, app, pipeline):
+    redis = app.state.redis_client
+    document_id = await create_document(client, 1)
+    await start(client, document_id, 0, 0)
+    await redis.delete(AUDIO_JOB_WAKE)
+    for user in ("a", "b", "c", "d"):  # the others are looked at in Redis's order, before and after the broken ones
+        await redis.sadd(AUDIO_JOBS_RUNNING, user)
+        await redis.hset(AUDIO_JOB.format(user_id=user), mapping={"id": "1", "spec": "{}", "status": "running"})
+
+    await _reconcile(redis, app.state.audio_cache, pipeline.settings)
+
+    assert [job.block_idx for job in await pipeline.queued_jobs()] == [0]
+
+
+async def test_a_job_whose_state_expired_makes_room_for_the_next(client, kokoro, app, pipeline):
+    redis = app.state.redis_client
+    document_id = await create_document(client, 3)
+    await start(client, document_id, 0, 2)
+    await redis.delete(AUDIO_JOB.format(user_id=DEFAULT_TEST_USER.id))
+    assert (await start(client, document_id, 0, 2)).status_code == 409
+
+    await _reconcile(redis, app.state.audio_cache, pipeline.settings)
+
+    assert (await start(client, document_id, 0, 2)).status_code == 201
+
+
+async def test_a_paragraph_that_comes_twice_is_synthesized_once(client, kokoro, pipeline):
+    response = await client.post("/v1/documents/text", json={"content": "The same line.\n\nThe same line."})
+    document_id = response.json()["id"]
+    await start(client, document_id, 0, 1)
+
+    await pipeline.run()
+
+    job = (await client.get(f"/v1/documents/{document_id}/audio-job")).json()
+    assert (job["status"], job["cached_blocks"], len(pipeline.synthesized)) == ("done", 2, 1)
+
+
+async def test_reconciling_leaves_blocks_that_are_on_their_way_and_forgets_those_that_arrived(
+    client, kokoro, pipeline, app
+):
+    redis = app.state.redis_client
+    document_id = await create_document(client, 5)
+    await start(client, document_id, 0, 4)
+    await pipeline.feed()
+    with_the_worker, arrived, slow, taken_over = [
+        await pipeline.pull(),
+        await pipeline.pull(),
+        *(await pipeline.queued_jobs())[:2],
+    ]
+    await redis.set(TTS_AUDIO_CACHE.format(hash=arrived.variant_hash), b"OggS")
+    slow_marker = TTS_INFLIGHT.format(hash=slow.variant_hash)
+    await redis.expire(slow_marker, 5)
+    await redis.set(TTS_INFLIGHT.format(hash=taken_over.variant_hash), "another job")
+    queued = await pipeline.queued_jobs()
+
+    await _reconcile(redis, app.state.audio_cache, pipeline.settings)
+
+    assert await pipeline.queued_jobs() == queued, "nothing is queued twice"
+    assert await redis.ttl(slow_marker) > 5, "a block still queued keeps its marker"
+    [awaited_key] = await redis.keys(AUDIO_JOB_AWAITED.format(job_id="*"))
+    awaited = {raw.decode() for raw in await redis.hkeys(awaited_key)}
+    assert with_the_worker.variant_hash in awaited and arrived.variant_hash not in awaited
+
+
+async def test_cancelling_a_job_that_ended_leaves_it_as_it_ended(client, kokoro, pipeline):
+    document_id = await create_document(client, 1)
+    await start(client, document_id, 0, 0)
+    await pipeline.run()
+
+    assert (await client.delete(f"/v1/documents/{document_id}/audio-job")).status_code == 204
+
+    assert (await client.get(f"/v1/documents/{document_id}/audio-job")).json()["status"] == "done"
+
+
+async def test_a_job_that_cannot_be_says_why(client, kokoro, session):
+    document_id = await create_document(client, 2)
+    old = Document(user_id=DEFAULT_TEST_USER.id, original_text="", structured_content='{"blocks": 1}')
+    session.add(old)
+    await session.commit()
+
+    assert (await start(client, uuid.uuid4(), 0, 0)).status_code == 404
+    assert (await start(client, document_id, 1, 0)).status_code == 422
+    beyond = await start(client, document_id, 0, 2)
+    assert (beyond.status_code, "2 audio blocks" in beyond.json()["detail"]) == (422, True)
+    unreadable = await start(client, old.id, 0, 0)
+    assert (unreadable.status_code, "older version" in unreadable.json()["detail"]) == (422, True)
+    assert (await client.delete(f"/v1/documents/{document_id}/audio-job")).status_code == 404
 
 
 async def estimate(client, document_id) -> dict:
@@ -758,7 +909,7 @@ async def heard(app, pubsub) -> list[dict | None]:
     (channel,) = pubsub.channels
     await app.state.redis_client.publish(channel, json.dumps({"type": "heard_so_far"}))
     messages = []
-    while (message := await pubsub.get_message(ignore_subscribe_messages=True, timeout=5)) is not None:
+    while (message := await pubsub.get_message(ignore_subscribe_messages=True, timeout=NEVER_S)) is not None:
         data = json.loads(message["data"])
         if data["type"] == "heard_so_far":
             return [m["job"] for m in messages if m["type"] == "audio_job"]
@@ -769,7 +920,7 @@ async def heard(app, pubsub) -> list[dict | None]:
 async def watching(app, document_id):
     pubsub = app.state.redis_client.pubsub()
     await pubsub.subscribe(get_pubsub_channel(DEFAULT_TEST_USER.id, document_id))
-    await pubsub.get_message(timeout=1)  # the subscribe confirmation
+    await pubsub.get_message(timeout=NEVER_S)  # the subscribe confirmation
     return pubsub
 
 

@@ -2,14 +2,31 @@
 
 > Free, open-source text-to-speech for documents and web pages. Paste a URL or upload a PDF; Yapit renders the document and reads it aloud, including academic papers with math, citations, figures and tables.
 
-Any document on Yapit is available as markdown: append `/md` to its URL (`https://yapit.md/listen/{id}/md`), or `/md-annotated` for the version with TTS annotations. Prepending `yapit.md/` to a web page's URL (`https://yapit.md/example.com/article`) opens that page in Yapit.
+A shared document at `https://yapit.md/listen/{id}` is available as markdown:
+
+- `https://yapit.md/listen/{id}/md` answers any client.
+- `https://yapit.md/listen/{id}` answers a request with `Accept: text/markdown` the same way.
+- `https://yapit.md/listen/{id}/md-annotated` keeps the TTS annotations (`<yap-speak>`, `<yap-show>`, `<yap-cap>`).
+
+A document its owner has not shared answers 404 to anyone else.
+
+For a person, prepending `yapit.md/` to a web page's address (`https://yapit.md/example.com/article`) opens that page in Yapit.
+
+## Adding documents
+
+A script needs an API token from the account page (`https://yapit.md/account`), sent as `Authorization: Bearer`. A self-hosted instance without accounts needs none.
+
+- [CLI](https://raw.githubusercontent.com/yapit-tts/yapit-cli/master/README.md): `uvx yapit <url or file>` adds a document and prints its markdown, on yapit.md or on a self-hosted instance
+- [Document endpoints](https://raw.githubusercontent.com/yapit-tts/yapit/main/docs/document-processing.md): which endpoint takes text, a URL or a file, and how a document is prepared, created and polled for
+- [API schema](https://yapit.md/api/openapi.json): every endpoint and its fields, as OpenAPI; the paths are under `https://yapit.md/api`
+- [API tokens](https://raw.githubusercontent.com/yapit-tts/yapit/main/docs/auth.md): making a token, on yapit.md and on a self-hosted instance
 
 ## Docs
 
-- [README](https://github.com/yapit-tts/yapit/blob/main/README.md): features, self-hosting, custom TTS voices, AI document extraction
-- [Architecture](https://github.com/yapit-tts/yapit/blob/main/docs/architecture.md): how documents become audio
-- [CLI](https://github.com/yapit-tts/yapit-cli): `uvx yapit` to create documents from URLs or files and export them as markdown
+- [README](https://raw.githubusercontent.com/yapit-tts/yapit/main/README.md): features, self-hosting, custom TTS voices, AI document extraction
+- [Architecture](https://raw.githubusercontent.com/yapit-tts/yapit/main/docs/architecture.md): how documents become audio
+<!--prices-->
 
 ## Optional
 
-- [Source code](https://github.com/yapit-tts/yapit) (AGPL-3.0)
+- [Source code](https://github.com/yapit-tts/yapit): the repository (AGPL-3.0)

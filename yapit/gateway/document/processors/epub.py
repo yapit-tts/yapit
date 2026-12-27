@@ -1,25 +1,38 @@
 """EPUB extraction using pandoc.
 
-Pandoc handles EPUB parsing, spine ordering, MathML→LaTeX, tables,
-footnotes, image extraction, and XHTML→markdown in one subprocess call.
+Pandoc, sandboxed, handles EPUB parsing, spine ordering, MathML→LaTeX, tables,
+footnotes, and XHTML→markdown.
+Images are read from the EPUB's ZIP.
+Whatever reads a book, or text made from one, is called through `within_limits`.
 """
 
 import asyncio
+import base64
+import hashlib
 import html
+import json
 import mimetypes
+import posixpath
 import re
 import subprocess
-import tempfile
 import zipfile
-from collections.abc import AsyncIterator
+import zlib
+from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
+from copy import copy
 from dataclasses import dataclass
 from io import BytesIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote, unquote_to_bytes
 from xml.etree import ElementTree as ET
+from xml.parsers import expat
 
+import pypandoc
 from loguru import logger
 
+from yapit.gateway.document.contained import run_contained
 from yapit.gateway.document.types import ExtractedPage, PageResult, ProcessorConfig, cpu_executor
+from yapit.gateway.exceptions import ValidationError
 from yapit.gateway.markdown.transformer import informative_alt
 from yapit.gateway.storage import ImageStorage
 
@@ -33,10 +46,26 @@ config = ProcessorConfig(
     extraction_cache_prefix=None,
 )
 
-PANDOC_TIMEOUT_SECONDS = 60
+# pypandoc.get_pandoc_path() prefers a newer pandoc on PATH to the one in its own wheel.
+PANDOC = Path(pypandoc.__file__).parent / "files" / "pandoc"
+
+# Shorter than any proxy in front of the gateway waits: the uploader's request is held meanwhile.
+UPLOAD_SECONDS = 30
+CONVERT_SECONDS = 120
+# A second for each image of a book with MAX_ZIP_ENTRIES of them.
+IMAGE_STORE_SECONDS = 600
+# From markdown to the stored document.
+STRUCTURE_SECONDS = 60
+# For each process: a book's own, and the pandoc it runs.
+MEMORY_LIMIT = 2 * 1024**3
+
+# Threads that wait for a book's process. In cpu_executor, books at their time limit would hold up every other document.
+# Two at a time: a book may hold twice MEMORY_LIMIT, so more of them could fill the server.
+executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="epub")
 
 MAX_UNCOMPRESSED_SIZE = 200 * 1024 * 1024
 MAX_ZIP_ENTRIES = 500
+ZIP_READ_SIZE = 64 * 1024
 
 # An <img> declared no larger than this in both dimensions sits in a line of text (an icon, a glyph).
 MAX_TEXT_SIZED_IMAGE_PX = 32
@@ -44,7 +73,8 @@ MAX_TEXT_SIZED_IMAGE_PX = 32
 # Output format: strict markdown + extensions our parser supports (GFM tables, dollar math, strikethrough)
 PANDOC_OUTPUT_FORMAT = "markdown_strict+pipe_tables+strikeout+tex_math_dollars"
 
-_IMAGE_REF_PATTERN = re.compile(r'!\[([^\]]*)\]\(([^)"]+)(?:\s+"[^"]*")?\)')
+# An image's token: what the markdown calls it until it is stored.
+_IMAGE_TOKEN_REF = re.compile(r"\]\((book-image-\d+)\)")
 _IMG_TAG_PATTERN = re.compile(r'<img\s[^>]*?src=(?:"([^"]+)"|\'([^\']+)\'|([^\s>]+))[^>]*?>')
 
 # HTML cruft patterns pandoc passes through from EPUB XHTML
@@ -60,15 +90,27 @@ _PRESENTATION_IMG = re.compile(r'<img\s[^>]*role="presentation"[^>]*/?\s*>')
 _TOC_SECTION = re.compile(r"\n#{1,2}\s+(?:Contents|Table of Contents)\s*\n(?:(?!\n#).)*", re.DOTALL)
 _BLANK_LINES = re.compile(r"\n{3,}")
 
+_PANDOC_NO_MEMORY = re.compile(r"out of memory|Cannot allocate memory|heap exhausted", re.IGNORECASE)
+
 _PX_VALUE = re.compile(r"(\d+(?:\.\d+)?)(?:px)?")
 _MARKDOWN_PUNCTUATION = re.compile(r"[!-/:-@\[-`{-~]")
 
 
-@dataclass
-class ExtractedImage:
-    """An image extracted from the EPUB by pandoc, keyed by its absolute path in the output."""
+def within_limits[T](seconds: float, task: Callable[..., T], *args: object) -> T:
+    """Call `task` apart from the gateway, and refuse the book that needs more than `seconds` or MEMORY_LIMIT."""
+    try:
+        return run_contained(seconds, MEMORY_LIMIT, task, *args)
+    except TimeoutError as e:
+        raise ValidationError("This EPUB takes too long to convert.") from e
+    except MemoryError as e:
+        raise ValidationError("This EPUB takes too much memory to convert.") from e
 
-    abs_path: str
+
+@dataclass(frozen=True)
+class BookImage:
+    """An image the EPUB holds, as a file in its ZIP or as a data: URI in its text."""
+
+    path: str
     data: bytes
     mime: str
 
@@ -161,6 +203,15 @@ _ESCAPED_BRACKETS_AROUND_FOOTNOTES = re.compile(r"\\\[((?:\[\^\d+\](?:,\s*)?)+)\
 # Springer bibliography rendered as plain text (from <div class="Heading">): "Bibliography\n\n1\.\n\n<text>..."
 # Don't eat the trailing \n\n — back-to-back bibliographies (chapter end + backmatter aggregate) need it.
 _SPRINGER_BIBLIOGRAPHY = re.compile(r"\n\nBibliography\n(?:\n+\d+\\\.\n+[^\n]+)+")
+
+
+def _parse_xml(text: str | bytes) -> ET.Element:
+    try:
+        return ET.fromstring(text)
+    except ET.ParseError as e:
+        if e.code == expat.errors.codes[expat.errors.XML_ERROR_NO_MEMORY]:
+            raise MemoryError from e
+        raise
 
 
 def _get_text_content(el: ET.Element) -> str:
@@ -261,7 +312,7 @@ def extract_footnotes_from_zip(content: bytes) -> dict[str, str]:
                 # Strip XML namespace declarations so ET gives us clean tag names
                 xhtml = re.sub(r'\s+xmlns(?::\w+)?="[^"]*"', "", xhtml)
                 xhtml = re.sub(r"\bepub:", "", xhtml)
-                root = ET.fromstring(xhtml)
+                root = _parse_xml(xhtml)
             except (ET.ParseError, KeyError):
                 continue
 
@@ -356,20 +407,26 @@ def convert_footnotes(markdown: str, notes: dict[str, str]) -> str:
     return f"{markdown.rstrip()}\n\n{definitions}\n"
 
 
+def _opf_path(epub: zipfile.ZipFile) -> str | None:
+    """Path in the ZIP of the OPF, the package file that lists the book's contents."""
+    container = _parse_xml(epub.read("META-INF/container.xml"))
+    rootfile = container.find(".//{*}rootfile")
+    return None if rootfile is None else rootfile.get("full-path", "")
+
+
 def extract_document_info(content: bytes) -> tuple[int, str | None]:
     """Extract title from EPUB metadata via OPF.
 
-    Raises on corrupt/invalid EPUBs (bad ZIP, missing container.xml).
+    Raises on EPUBs past the size limits and on corrupt/invalid ones (bad ZIP, missing container.xml).
     Returns (1, None) only when the EPUB is valid but has no title element.
     """
+    _validate_epub_zip(content)
     with zipfile.ZipFile(BytesIO(content)) as zf:
-        container = ET.fromstring(zf.read("META-INF/container.xml"))
-        ns = {"c": "urn:oasis:names:tc:opendocument:xmlns:container"}
-        rootfile = container.find(".//c:rootfile", ns)
-        if rootfile is None:
+        opf_path = _opf_path(zf)
+        if opf_path is None:
             return 1, None
 
-        opf = ET.fromstring(zf.read(rootfile.get("full-path", "")))
+        opf = _parse_xml(zf.read(opf_path))
 
         for ns_uri in ["http://purl.org/dc/elements/1.1/", "http://purl.org/dc/terms/"]:
             title_el = opf.find(f".//{{{ns_uri}}}title")
@@ -379,79 +436,135 @@ def extract_document_info(content: bytes) -> tuple[int, str | None]:
     return 1, None
 
 
-def _run_pandoc(content: bytes) -> tuple[str, list[ExtractedImage]]:
-    """Run pandoc on EPUB content. Returns (markdown, extracted_images).
+def _pandoc(*args: str, stdin: bytes) -> bytes:
+    result = subprocess.run(
+        [PANDOC, "--sandbox", *args],
+        input=stdin,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        stderr = result.stderr.decode(errors="replace")
+        logger.error("pandoc failed (exit {code}): {stderr}", code=result.returncode, stderr=stderr)
+        if _PANDOC_NO_MEMORY.search(stderr):
+            raise MemoryError
+        raise RuntimeError(f"EPUB extraction failed: {stderr[:200]}")
+    return result.stdout
 
-    Pandoc with --extract-media preserves the EPUB's internal directory structure
-    (e.g. OEBPS/images/) and uses absolute paths in the markdown output.
+
+def _decode_data_uri(uri: str) -> BookImage | None:
+    header, _, payload = uri.removeprefix("data:").partition(",")
+    mime, *params = header.split(";")
+    if not mime.startswith("image/"):
+        return None
+    data = unquote_to_bytes(payload)
+    if "base64" in params:
+        try:
+            data = base64.b64decode(data)
+        except ValueError:
+            return None
+    return BookImage(hashlib.sha1(data).hexdigest() + (mimetypes.guess_extension(mime) or ""), data, mime)
+
+
+def _read_zip_image(epub: zipfile.ZipFile, path: str) -> BookImage | None:
+    mime = mimetypes.guess_type(path)[0] or ""
+    if not mime.startswith("image/"):
+        return None
+    try:
+        return BookImage(path, epub.read(path), mime)
+    except (KeyError, zipfile.BadZipFile, zlib.error, RuntimeError) as e:
+        logger.warning("EPUB image {path} not readable: {error}", path=path, error=e)
+        return None
+
+
+def _convert(content: bytes) -> tuple[str, dict[str, BookImage]]:
+    """Convert an EPUB to markdown that names each image by a token, and return the images by token, in the order of their paths.
+
+    A reference to anything the book does not hold becomes its alt text.
     """
-    with tempfile.TemporaryDirectory(prefix="epub-") as tmpdir:
-        tmp = Path(tmpdir)
-        epub_path = tmp / "input.epub"
-        epub_path.write_bytes(content)
+    _validate_epub_zip(content)
 
-        result = subprocess.run(
-            ["pandoc", str(epub_path), "-t", PANDOC_OUTPUT_FORMAT, "--wrap=none", "--extract-media", str(tmp)],
-            capture_output=True,
-            text=True,
-            timeout=PANDOC_TIMEOUT_SECONDS,
-            check=False,
-        )
+    # Extract footnotes from ZIP before pandoc (pandoc drops cross-file EPUB3 notes — #5531)
+    footnotes = extract_footnotes_from_zip(content)
+    if footnotes:
+        logger.info("Extracted {count} footnotes from EPUB ZIP", count=len(footnotes))
 
-        if result.returncode != 0:
-            logger.error("pandoc failed (exit {code}): {stderr}", code=result.returncode, stderr=result.stderr)
-            raise RuntimeError(f"EPUB extraction failed: {result.stderr[:200]}")
+    ast = _pandoc("-f", "epub", "-t", "json", stdin=content)
 
-        # Collect all extracted image files (pandoc preserves EPUB dir structure under tmpdir)
-        images: list[ExtractedImage] = []
-        for img_path in sorted(tmp.rglob("*")):
-            if not img_path.is_file() or img_path == epub_path:
-                continue
-            mime = mimetypes.guess_type(img_path.name)[0] or ""
-            if not mime.startswith("image/"):
-                continue
-            images.append(ExtractedImage(abs_path=str(img_path), data=img_path.read_bytes(), mime=mime))
+    images: dict[str, BookImage] = {}
+    tokens: dict[str, str | None] = {}
 
-        return _clean_pandoc_output(result.stdout), images
+    with zipfile.ZipFile(BytesIO(content)) as epub:
+        opf_path = _opf_path(epub)
+        assert opf_path is not None, "pandoc converts no book without an OPF"
+        opf_dir = posixpath.dirname(opf_path)
 
+        def token(src: str) -> str | None:
+            in_text = src.startswith("data:")
+            key = src if in_text else posixpath.normpath(unquote(posixpath.join(opf_dir, src)))
+            if key not in tokens:
+                image = _decode_data_uri(src) if in_text else _read_zip_image(epub, key)
+                tokens[key] = f"book-image-{len(images)}" if image else None
+                if image:
+                    images[f"book-image-{len(images)}"] = image
+            return tokens[key]
 
-async def _store_images_and_rewrite(
-    markdown: str,
-    images: list[ExtractedImage],
-    image_storage: ImageStorage,
-    content_hash: str,
-) -> tuple[str, list[str]]:
-    """Store extracted images and rewrite paths in markdown.
+        def resolve_image(node: dict) -> dict:
+            if node.get("t") != "Image":
+                return node
+            attr, alt, (src, _title) = node["c"]
+            target = token(src)
+            if target is None:
+                return {"t": "Span", "c": [["", [], []], alt]}
+            return {"t": "Image", "c": [attr, alt, [target, ""]]}
 
-    Handles both markdown image refs ![alt](path) and HTML <img src="path"> tags.
-    """
-    path_to_url: dict[str, str] = {}
-    stored_urls: list[str] = []
+        resolved = json.loads(ast, object_hook=resolve_image)
 
-    for idx, img in enumerate(images):
-        ext = Path(img.abs_path).suffix or ".png"
-        url = await image_storage.store(content_hash, f"{idx}{ext}", img.data, img.mime)
-        path_to_url[img.abs_path] = url
-        stored_urls.append(url)
+    markdown = _pandoc(
+        "-f", "json", "-t", PANDOC_OUTPUT_FORMAT, "--wrap=none", stdin=json.dumps(resolved).encode()
+    ).decode()
+    markdown = convert_footnotes(_clean_pandoc_output(markdown), footnotes)
 
-    def replace_md_image(match: re.Match) -> str:
-        alt, path = match.group(1), match.group(2)
-        return f"![{alt}]({path_to_url.get(path, path)})"
-
-    def replace_img_tag(match: re.Match) -> str:
-        path = match.group(1) or match.group(2) or match.group(3)
-        url = path_to_url.get(path)
-        if not url:
+    def image_tag_to_markdown(match: re.Match) -> str:
+        src = match.group(1) or match.group(2) or match.group(3)
+        if src not in images:
             return match.group(0)
-        return f"![{_img_attr(match.group(0), 'alt') or ''}]({url})"
+        return f"![{_img_attr(match.group(0), 'alt') or ''}]({src})"
 
-    markdown = _IMAGE_REF_PATTERN.sub(replace_md_image, markdown)
-    markdown = _IMG_TAG_PATTERN.sub(replace_img_tag, markdown)
-    return markdown, stored_urls
+    markdown = _IMG_TAG_PATTERN.sub(image_tag_to_markdown, markdown)
+    return markdown, dict(sorted(images.items(), key=lambda item: PurePosixPath(item[1].path)))
+
+
+async def _store_images(images: dict[str, BookImage], image_storage: ImageStorage, content_hash: str) -> dict[str, str]:
+    """Store the book's images, given in the order of their paths, and return their URLs by token."""
+    urls: dict[str, str] = {}
+    # Every document made from this book shares its content hash, so an image keeps its number from one run to the next.
+    for number, (token, image) in enumerate(images.items()):
+        ext = PurePosixPath(image.path).suffix or ".png"
+        urls[token] = await image_storage.store(content_hash, f"{number}{ext}", image.data, image.mime)
+    return urls
+
+
+def _holds_more_than_declared(epub: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
+    """Whether an entry unpacks to more than its declared size, by more than ZIP_READ_SIZE when its checksum is wrong."""
+    held = 0
+    # zipfile hides what lies past file_size, yet read() without a size unpacks all of it into memory.
+    unlimited = copy(info)
+    unlimited.file_size = MAX_UNCOMPRESSED_SIZE + ZIP_READ_SIZE
+    try:
+        with epub.open(unlimited) as entry:
+            while held <= info.file_size and (chunk := entry.read(ZIP_READ_SIZE)):
+                held += len(chunk)
+    except (zipfile.BadZipFile, zlib.error, EOFError, RuntimeError):
+        pass  # a damaged or encrypted entry: whoever needs it meets the same error
+    return held > info.file_size
 
 
 def _validate_epub_zip(content: bytes) -> None:
-    """Pre-scan ZIP central directory to reject decompression bombs."""
+    """Reject decompression bombs, by the sizes the ZIP declares and by what its entries hold.
+
+    After it, reading an entry unpacks no more than the entry declares, plus at most ZIP_READ_SIZE.
+    """
     with zipfile.ZipFile(BytesIO(content)) as zf:
         infos = zf.infolist()
         if len(infos) > MAX_ZIP_ENTRIES:
@@ -461,6 +574,12 @@ def _validate_epub_zip(content: bytes) -> None:
             size_mb = total_uncompressed / (1024 * 1024)
             limit_mb = MAX_UNCOMPRESSED_SIZE / (1024 * 1024)
             raise ValueError(f"EPUB is too large when uncompressed ({size_mb:.0f}MB). Maximum is {limit_mb:.0f}MB.")
+        for info in infos:
+            # The two methods the EPUB standard allows; zipfile unpacks the others without bound.
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise ValueError(f"EPUB file {info.filename!r} is compressed in a way EPUB does not allow.")
+            if _holds_more_than_declared(zf, info):
+                raise ValueError(f"EPUB file {info.filename!r} holds more data than it declares.")
 
 
 async def extract(
@@ -472,21 +591,20 @@ async def extract(
     """Extract text from EPUB via pandoc. Yields a single PageResult."""
     log = logger.bind(content_hash=content_hash)
 
-    await asyncio.get_running_loop().run_in_executor(cpu_executor, _validate_epub_zip, content)
-
-    # Extract footnotes from ZIP before pandoc (pandoc drops cross-file EPUB3 notes — #5531)
-    footnotes = await asyncio.get_running_loop().run_in_executor(cpu_executor, extract_footnotes_from_zip, content)
-    if footnotes:
-        log.info("Extracted {count} footnotes from EPUB ZIP", count=len(footnotes))
-
-    markdown, images = await asyncio.get_running_loop().run_in_executor(cpu_executor, _run_pandoc, content)
-
-    if footnotes:
-        markdown = convert_footnotes(markdown, footnotes)
+    loop = asyncio.get_running_loop()
+    markdown, images = await loop.run_in_executor(executor, within_limits, CONVERT_SECONDS, _convert, content)
 
     image_urls: list[str] = []
     if images and image_storage and content_hash:
-        markdown, image_urls = await _store_images_and_rewrite(markdown, images, image_storage, content_hash)
+        try:
+            async with asyncio.timeout(IMAGE_STORE_SECONDS):
+                urls = await _store_images(images, image_storage, content_hash)
+        except TimeoutError as e:
+            raise ValidationError("This EPUB has too many images to store in time.") from e
+        image_urls = list(urls.values())
+        markdown = await loop.run_in_executor(
+            cpu_executor, _IMAGE_TOKEN_REF.sub, lambda m: f"]({urls.get(m.group(1), m.group(1))})", markdown
+        )
 
     log.info("EPUB extracted: {chars} chars, {images} images", chars=len(markdown), images=len(image_urls))
 

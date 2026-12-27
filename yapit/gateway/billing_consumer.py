@@ -29,6 +29,7 @@ from yapit.gateway.synthesis import usage_type_for
 from yapit.gateway.usage import record_usage
 
 MAX_BATCH = 200
+READ_BLOCK_MS = 5000
 
 
 async def run_billing_consumer(redis: Redis, database_url: str) -> None:
@@ -121,7 +122,7 @@ async def _collect_batch(redis: Redis) -> list[tuple[bytes, BillingEvent]]:
             TTS_BILLING_CONSUMER,
             {TTS_BILLING_STREAM: ">"},
             count=MAX_BATCH,
-            block=5000,
+            block=READ_BLOCK_MS,
         )
 
     try:

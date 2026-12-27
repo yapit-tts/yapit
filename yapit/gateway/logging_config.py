@@ -62,8 +62,14 @@ def configure_logging(log_dir: Path) -> None:
         compression="gz",
     )
 
-    # Intercept standard logging → loguru
-    logging.basicConfig(handlers=[InterceptHandler()], level=0, force=True)
+    intercept_standard_logging()
+
+
+def intercept_standard_logging() -> None:
+    """Route warnings and worse of the standard library's loggers to loguru, in place of the root logger's handlers."""
+    logging.basicConfig(handlers=[InterceptHandler(logging.WARNING)], level=logging.WARNING, force=True)
+    # uvicorn's own logging config keeps its messages from the root logger
+    logging.getLogger("uvicorn").propagate = True
 
 
 class RequestContextMiddleware:
@@ -95,11 +101,7 @@ def request_context(request: Request) -> dict[str, Any]:
 
 
 async def api_error_handler(request: Request, exc: APIError) -> JSONResponse:
-    log = logger.bind(**request_context(request), status_code=exc.status_code)
-    if exc.status_code >= 500:
-        log.exception(f"API error: {exc}")
-    else:
-        log.warning(f"API error: {exc}")
+    logger.bind(**request_context(request), status_code=exc.status_code).warning(f"API error: {exc}")
     return JSONResponse(status_code=exc.status_code, content=exc.to_dict())
 
 

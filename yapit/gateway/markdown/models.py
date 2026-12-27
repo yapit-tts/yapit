@@ -13,11 +13,16 @@ from pydantic import BaseModel, Field
 
 
 class AudioChunk(BaseModel):
-    """A chunk of text for TTS synthesis."""
+    """A chunk of text for TTS synthesis.
+
+    silent_before and silent_after are shown beside the chunk and not highlighted with it.
+    """
 
     text: str
     audio_block_idx: int
     ast: list["InlineContent"] = Field(default_factory=list)
+    silent_before: list["InlineContent"] = Field(default_factory=list)
+    silent_after: list["InlineContent"] = Field(default_factory=list)
 
 
 # === INLINE CONTENT (AST) ===

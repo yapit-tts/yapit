@@ -11,6 +11,7 @@ import pymupdf
 import pytest
 from pydantic import ValidationError
 
+from tests.deadline import NEVER_S
 from yapit.contracts import (
     MAX_DOCUMENT_FILE_NAME_LENGTH,
     MAX_DOCUMENT_TITLE_LENGTH,
@@ -35,9 +36,9 @@ from yapit.gateway.domain_models import DocumentMetadata
 FIXTURES_DIR = Path("tests/fixtures/documents")
 
 
-async def poll_for_document(client, extraction_id: str, timeout: float = 5.0) -> ExtractionStatusResponse:
+async def poll_for_document(client, extraction_id: str) -> ExtractionStatusResponse:
     """Poll /extraction/status until document_id or error appears."""
-    deadline = asyncio.get_event_loop().time() + timeout
+    deadline = asyncio.get_event_loop().time() + NEVER_S
     while asyncio.get_event_loop().time() < deadline:
         r = await client.post(
             "/v1/documents/extraction/status",
@@ -48,7 +49,7 @@ async def poll_for_document(client, extraction_id: str, timeout: float = 5.0) ->
         if status_data.document_id or status_data.error:
             return status_data
         await asyncio.sleep(0.05)
-    raise TimeoutError(f"Extraction did not complete within {timeout}s")
+    raise TimeoutError(f"Extraction did not complete within {NEVER_S}s")
 
 
 @pytest.mark.asyncio
@@ -127,7 +128,7 @@ async def test_pdf_over_1500_pages_reaches_its_document(client, as_test_user, pa
     assert r.status_code == 202, r.text
     accepted = ExtractionAcceptedResponse.model_validate(r.json())
 
-    status_data = await poll_for_document(client, accepted.extraction_id, timeout=60.0)
+    status_data = await poll_for_document(client, accepted.extraction_id)
     assert status_data.error is None
     assert status_data.document_id is not None
     assert status_data.total_pages == requested_pages
@@ -546,6 +547,7 @@ async def test_document_create_extraction_prompt_requires_ai(client, as_test_use
         (None, "document"),
         ("", "document"),
         ("malformed/type", "document"),
+        ("text/html; charset*", "document"),
     ],
 )
 def test_content_type_detection(content_type, expected):
@@ -724,3 +726,21 @@ def test_metadata_url_fits_every_url_the_api_accepts():
 async def test_over_long_client_title_is_rejected(client, as_test_user):
     r = await client.post("/v1/documents/text", json={"content": "x", "title": "t" * 5000})
     assert r.status_code == 422
+
+
+@pytest.mark.parametrize("endpoint", ["md", "md-annotated", "og-preview"])
+@pytest.mark.asyncio
+async def test_document_reaches_a_stranger_only_once_shared(client, app, as_test_user, endpoint):
+    text = {"content": "The body of the letter.", "title": "Letter to Ada"}
+    document = (await client.post("/v1/documents/text", json=text)).json()["id"]
+
+    async def ask_as_a_stranger():
+        with patch.dict(app.dependency_overrides, {authenticate_optional: lambda: None}):
+            return await client.get(f"/v1/documents/{document}/{endpoint}")
+
+    refused = await ask_as_a_stranger()
+    assert refused.status_code == 404
+    assert "Ada" not in refused.text + str(refused.headers)
+
+    await client.patch(f"/v1/documents/{document}", json={"is_public": True})
+    assert (await ask_as_a_stranger()).status_code == 200

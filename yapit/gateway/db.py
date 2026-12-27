@@ -15,6 +15,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from yapit.gateway.config import Settings
 from yapit.gateway.exceptions import ResourceNotFoundError
+from yapit.gateway.logging_config import intercept_standard_logging
 from yapit.gateway.seed import seed_database
 
 ALEMBIC_INI = Path(__file__).parent / "alembic.ini"
@@ -31,8 +32,6 @@ _session_factory: async_sessionmaker[AsyncSession] | None = None
 def init_db(settings: Settings) -> None:
     """Initialize the database engine and session factory. Call once at startup."""
     global _engine, _session_factory
-    if _engine is not None:
-        return
     _engine = create_async_engine(
         settings.database_url,
         echo=settings.sqlalchemy_echo,
@@ -81,6 +80,8 @@ async def prepare_database(settings: Settings) -> None:
             await asyncio.to_thread(command.stamp, alembic_cfg, _SELFHOST_BASELINE_PARENT)
 
         await asyncio.to_thread(command.upgrade, alembic_cfg, "head")
+        # alembic.ini's logging config, which env.py applies, replaced the root logger's handlers
+        intercept_standard_logging()
     if settings.db_seed:
         await _seed_db(settings)
 
@@ -102,10 +103,9 @@ def get_engine() -> AsyncEngine:
 
 async def close_db() -> None:
     global _engine, _session_factory
-    if _engine is not None:
-        await _engine.dispose()
-        _engine = None
-        _session_factory = None
+    await get_engine().dispose()
+    _engine = None
+    _session_factory = None
 
 
 async def _seed_db(settings: Settings) -> None:

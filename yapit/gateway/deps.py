@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Annotated
 from uuid import UUID
 
+import aioboto3
 import stripe
 from fastapi import Depends, HTTPException, Request, status
 from redis.asyncio import Redis
@@ -34,11 +35,12 @@ from yapit.gateway.storage import ImageStorage, LocalImageStorage, R2ImageStorag
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
+_CACHES = {Caches.SQLITE: SqliteCache}
+
+
 def create_cache(cache_type: Caches, config: CacheConfig) -> Cache:
     """Create a new cache instance. Used during app startup."""
-    match cache_type:
-        case Caches.SQLITE:
-            return SqliteCache(config)
+    return _CACHES[cache_type](config)
 
 
 def create_image_storage(settings: Settings) -> ImageStorage:
@@ -54,6 +56,7 @@ def create_image_storage(settings: Settings) -> ImageStorage:
             assert settings.r2_bucket_name, "R2_BUCKET_NAME required for r2 storage"
             assert settings.r2_public_url, "R2_PUBLIC_URL required for r2 storage"
             return R2ImageStorage(
+                aioboto3.Session(),
                 account_id=settings.r2_account_id,
                 access_key_id=settings.r2_access_key_id,
                 secret_access_key=settings.r2_secret_access_key,

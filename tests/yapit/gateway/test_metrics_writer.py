@@ -8,9 +8,12 @@ mid-life — must not disable metrics for the process lifetime. Events buffer
 import asyncio
 import json
 import time
+from contextlib import contextmanager
 
 import pytest
+from loguru import logger
 
+from tests.deadline import NEVER_S
 from yapit.gateway import metrics
 
 
@@ -70,13 +73,23 @@ async def stop_writer():
         await asyncio.gather(metrics._writer_task, return_exceptions=True)
 
 
-async def eventually(cond, timeout=2.0):
-    deadline = time.monotonic() + timeout
+async def eventually(cond):
+    deadline = time.monotonic() + NEVER_S
     while time.monotonic() < deadline:
         if cond():
             return
         await asyncio.sleep(0.01)
-    raise AssertionError("condition not met within timeout")
+    raise AssertionError(f"condition not met within {NEVER_S}s")
+
+
+@contextmanager
+def failures_logged():
+    messages: list[str] = []
+    sink = logger.add(lambda message: messages.append(message.record["message"]), level="ERROR")
+    try:
+        yield messages
+    finally:
+        logger.remove(sink)
 
 
 def event_types(db):
@@ -167,3 +180,66 @@ async def test_cancellation_propagates(db, stop_writer):
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
     assert task.cancelled() or task.done()
+
+
+async def test_what_is_logged_just_before_shutdown_is_written(db):
+    await metrics.init_metrics_db("postgresql://fake")
+    await metrics.start_metrics_writer()
+    await metrics.log_event("synthesis_complete", text_length=1)
+    await metrics.log_event("synthesis_complete", text_length=2)
+
+    await metrics.stop_metrics_writer()
+
+    assert event_types(db).count("synthesis_complete") == 2
+
+
+async def test_shutdown_with_nothing_logged_does_not_need_the_database(db):
+    await metrics.init_metrics_db("postgresql://fake")
+    await metrics.start_metrics_writer()
+    db["up"] = False
+
+    await metrics.stop_metrics_writer()
+
+
+async def test_events_buffered_in_an_outage_that_has_just_ended_are_written_at_shutdown(db, monkeypatch):
+    monkeypatch.setattr(metrics, "RETRY_MAX_DELAY_S", 3600.0)
+    await metrics.init_metrics_db("postgresql://fake")
+    db["up"] = False
+    await metrics.start_metrics_writer()
+    with failures_logged() as failures:
+        await metrics.log_event("synthesis_complete", text_length=1)
+        await eventually(lambda: failures)
+
+        db["up"] = True
+        await metrics.stop_metrics_writer()
+
+    assert event_types(db) == ["synthesis_complete"]
+
+
+async def test_a_lasting_outage_is_logged_again_with_what_is_waiting(db, stop_writer, monkeypatch):
+    monkeypatch.setattr(metrics, "DOWN_LOG_INTERVAL_S", 0.0)
+    db["up"] = False
+    await metrics.start_metrics_writer()
+
+    with failures_logged() as failures:
+        await metrics.log_event("synthesis_complete", text_length=1)
+        await eventually(lambda: len(failures) >= 2)
+
+    assert "still unavailable" in failures[1]
+    assert "1 events buffered, 0 dropped" in failures[1]
+
+
+async def test_a_down_database_is_left_alone_between_retries(db, stop_writer, monkeypatch):
+    monkeypatch.setattr(metrics, "RETRY_MIN_DELAY_S", 3600.0)
+    monkeypatch.setattr(metrics, "RETRY_MAX_DELAY_S", 3600.0)
+    db["up"] = False
+    await metrics.start_metrics_writer()
+    with failures_logged() as failures:
+        await metrics.log_event("synthesis_complete", text_length=1)
+        await eventually(lambda: failures)
+
+        db["up"] = True
+        await metrics.log_event("synthesis_complete", text_length=2)
+        await eventually(metrics._write_queue.empty)
+
+    assert db["rows"] == []

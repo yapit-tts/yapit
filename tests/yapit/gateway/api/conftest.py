@@ -1,5 +1,6 @@
 import asyncio
 import datetime as dt
+import json
 import re
 import shutil
 from contextlib import asynccontextmanager, contextmanager
@@ -13,21 +14,34 @@ import pytest_asyncio
 import redis.asyncio as aioredis
 from fastapi import FastAPI
 from httpx import AsyncClient
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel import SQLModel, text
 from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
-from yapit.gateway import audio_export, create_app
+from tests.deadline import NEVER_S
+from yapit.gateway import audio_export, clock, create_app, metrics
 from yapit.gateway.audio_export import ExportStore
 from yapit.gateway.auth import User, authenticate, authenticate_optional
 from yapit.gateway.auth.mailer import Email
 from yapit.gateway.cache import CacheConfig
 from yapit.gateway.config import Settings, get_settings
 from yapit.gateway.db import close_db, create_session, get_engine, init_db
-from yapit.gateway.deps import create_cache, create_image_storage
-from yapit.gateway.domain_models import Plan, PlanTier, SubscriptionStatus, UsagePeriod, UserSubscription
+from yapit.gateway.deps import create_cache, create_image_storage, get_stripe_client
+from yapit.gateway.domain_models import (
+    Plan,
+    PlanTier,
+    SubscriptionStatus,
+    TTSModel,
+    UsagePeriod,
+    UserSubscription,
+    Voice,
+)
 from yapit.gateway.markdown.transformer import DocumentTransformer
+
+from .stripe_stand_in import WEBHOOK_SECRET, StripeApi
+from .test_billing_webhook import ensure_plan
 
 DEFAULT_TEST_USER = User(id="default-test-user", is_anonymous=False)
 APP_URL = "https://yapit.test"
@@ -68,17 +82,13 @@ def redis_container():
         yield redis
 
 
-@pytest.fixture(scope="session")
-def _create_schema(postgres_container):
+@pytest_asyncio.fixture(scope="session")
+async def _create_schema(postgres_container):
     """Create DB schema once for the entire test session."""
     engine = create_async_engine(postgres_container.get_connection_url())
-
-    async def _setup():
-        async with engine.begin() as conn:
-            await conn.run_sync(SQLModel.metadata.create_all)
-        await engine.dispose()
-
-    asyncio.run(_setup())
+    async with engine.begin() as conn:
+        await conn.run_sync(SQLModel.metadata.create_all)
+    await engine.dispose()
 
 
 @pytest.fixture(scope="session")
@@ -91,6 +101,8 @@ def _test_settings(postgres_container, redis_container, tmp_path_factory):
         audio_export_dir=str(scratch / "audio_exports"),
         document_cache_config=CacheConfig(path=str(scratch / "document_cache")),
         extraction_cache_config=CacheConfig(path=str(scratch / "extraction_cache")),
+        image_storage_type="local",
+        images_dir=str(scratch / "images"),
         app_url=APP_URL,
         smtp_host="",
         tts_processors_file="tests/empty_processors.json",
@@ -99,7 +111,13 @@ def _test_settings(postgres_container, redis_container, tmp_path_factory):
         billing_enabled=True,
         ratelimit_enabled=False,
         metrics_database_url=None,
+        # tests/conftest.py loads .env, which holds live keys on a developer's machine
+        stripe_secret_key=None,
+        stripe_webhook_secret=None,
+        google_api_key=None,
+        openai_tts_base_url=None,
         log_dir=str(scratch / "logs"),
+        sqlalchemy_echo=False,
         db_drop_and_recreate=False,
         db_seed=False,
     )
@@ -173,8 +191,10 @@ def open_export_store(settings: Settings) -> ExportStore:
 
 @pytest.fixture
 def app(_shared_app):
-    """Per-test alias so tests can use `app` as fixture name."""
-    return _shared_app
+    """The shared app; what a test overrides in it ends with the test."""
+    overrides = dict(_shared_app.dependency_overrides)
+    yield _shared_app
+    _shared_app.dependency_overrides = overrides
 
 
 @pytest.fixture
@@ -186,9 +206,15 @@ def test_user():
 def as_test_user(app, test_user):
     app.dependency_overrides[authenticate] = lambda: test_user
     app.dependency_overrides[authenticate_optional] = lambda: test_user
-    yield test_user
-    app.dependency_overrides[authenticate] = lambda: DEFAULT_TEST_USER
-    app.dependency_overrides[authenticate_optional] = lambda: DEFAULT_TEST_USER
+    return test_user
+
+
+@pytest.fixture
+def as_subscribed_user(app, subscribed_user):
+    user = User(id=subscribed_user["user_id"], is_anonymous=False)
+    app.dependency_overrides[authenticate] = lambda: user
+    app.dependency_overrides[authenticate_optional] = lambda: user
+    return user
 
 
 @pytest_asyncio.fixture
@@ -253,6 +279,43 @@ async def subscribed_user(session):
 
 
 @pytest.fixture
+def stripe_api(app):
+    api = StripeApi()
+    app.dependency_overrides[get_stripe_client] = lambda: api.client
+    with settings_changed(app, stripe_webhook_secret=WEBHOOK_SECRET):
+        yield api
+    app.dependency_overrides.pop(get_stripe_client)
+
+
+@pytest.fixture
+async def basic(session):
+    return await ensure_plan(
+        session,
+        tier=PlanTier.basic,
+        monthly_price_id="price_basic_m",
+        yearly_price_id="price_basic_y",
+        ocr_tokens=1000,
+        premium_voice_characters=100,
+    )
+
+
+@pytest.fixture
+def set_time(monkeypatch):
+    """Moves the clock that says which allowance month it is."""
+    return lambda moment: monkeypatch.setattr(clock, "now", lambda: moment)
+
+
+@pytest.fixture
+async def kokoro(session):
+    model = TTSModel(slug="kokoro", name="Kokoro")
+    voice = Voice(slug="af_heart", name="Heart", lang="en-us", model=model)
+    session.add(model)
+    session.add(voice)
+    await session.commit()
+    return voice
+
+
+@pytest.fixture
 def real_auth(app):
     """Authenticate requests the way production does, instead of as a fixed test user."""
     overrides = {dep: app.dependency_overrides.pop(dep) for dep in (authenticate, authenticate_optional)}
@@ -267,6 +330,22 @@ async def browser(app, real_auth):
         yield client
 
 
+@contextmanager
+def recorded_statements():
+    """Collects the SQL sent to the database."""
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    engine = get_engine().sync_engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+
 # Signing in through the API, as the frontend does
 
 
@@ -279,6 +358,19 @@ def settings_changed(app, **changes):
         yield changed
     finally:
         app.dependency_overrides[get_settings] = original
+
+
+def put_in_environment(settings: Settings, monkeypatch, directory: Path) -> None:
+    """Leave a process started in `directory` to read exactly these settings from its environment."""
+    monkeypatch.chdir(directory)  # Settings also reads the .env of the directory it runs in
+    values = settings.model_dump(mode="json")
+    for name in [name for name, value in values.items() if isinstance(value, dict)]:
+        values |= {f"{name}__{key}": value for key, value in values.pop(name).items()}
+    for name, value in values.items():
+        if value is None:
+            monkeypatch.delenv(name.upper(), raising=False)
+        else:
+            monkeypatch.setenv(name.upper(), value if isinstance(value, str) else json.dumps(value))
 
 
 def mailed_link(app) -> str:
@@ -308,3 +400,17 @@ async def signed_in_user(browser) -> dict | None:
     response = await browser.get("/v1/auth/session")
     assert response.status_code == 200
     return response.json()["user"]
+
+
+@pytest.fixture
+def persisted(metrics_events):
+    """Waits until the persister has reported these many entries written."""
+
+    async def wait(entries: int) -> None:
+        async with asyncio.timeout(NEVER_S):
+            while entries > 0:
+                event = await metrics._write_queue.get()
+                if event["event_type"] == "cache_persisted":
+                    entries -= event["data"]["batch_size"]
+
+    return wait

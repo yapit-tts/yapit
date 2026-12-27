@@ -73,8 +73,7 @@ class OpenAIExtractor(VisionExtractor):
 
     def __init__(
         self,
-        base_url: str,
-        api_key: str,
+        client: openai.AsyncOpenAI,
         model: str,
         prompt_path: Path,
         redis: Redis,
@@ -89,7 +88,7 @@ class OpenAIExtractor(VisionExtractor):
             image_storage=image_storage,
             on_out_of_credit=on_out_of_credit,
         )
-        self._client = openai.AsyncOpenAI(base_url=base_url, api_key=api_key)
+        self._client = client
         self._max_tokens = max_tokens
 
     async def _call_api_for_image(

@@ -73,7 +73,7 @@ Pull-based workers instead of HTTP-based. Workers pull jobs from Redis, gateway 
 
 **Runners** — two ways to schedule jobs, both calling `execute_job` from `yapit/synth.py`:
 - `yapit/workers/tts_loop.py` → `run_tts_worker` — Sequential processing for GPU models (Kokoro). One job at a time, visibility tracking for retries. Runs on the worker image.
-- `yapit/gateway/api_tts_dispatcher.py` → `run_api_tts_dispatcher` — Parallel processing for API models (OpenAI-compatible TTS). Spawns task per job, unlimited concurrency. No visibility tracking (if gateway crashes, in-flight jobs lost). Runs in the gateway process — the work is an outbound HTTP call, so it needs no worker of its own.
+- `yapit/gateway/api_tts_dispatcher.py` → `run_api_tts_dispatcher` — Parallel processing for API models (OpenAI-compatible TTS). Spawns task per job, unlimited concurrency. No visibility tracking: a gateway that stops puts the jobs in flight back on the queue, one that crashes loses them. Runs in the gateway process — the work is an outbound HTTP call, so it needs no worker of its own.
 
 **Adapters:**
 - `yapit/workers/kokoro/adapter.py` — Kokoro adapter (local model), worker image
@@ -102,7 +102,7 @@ Pops from `tts:results`, spawns a task per result. No Postgres, no SQLite.
 
 **Cache persister** — `yapit/gateway/cache_persister.py`
 
-Drain-on-wake from `tts:persist` (same pattern as billing consumer). MGET audio from Redis, batch-write to SQLite in one transaction (one COMMIT = one fsync for the whole batch). Turns 40 fsyncs into 1.
+Drain-on-wake from `tts:persist` (same pattern as billing consumer). MGET audio from Redis, batch-write to SQLite in one transaction (one COMMIT = one fsync for the whole batch). Turns 40 fsyncs into 1. A gateway that stops finishes the batch it is writing; a batch whose write fails goes back on `tts:persist`.
 
 **Billing consumer (cold path)** — `yapit/gateway/billing_consumer.py`
 
@@ -178,7 +178,7 @@ The `Synthesizer` interface unifies both paths — the playback engine doesn't c
 
 Built-in model: kokoro. Model/voice definitions in `yapit/gateway/seed.py`.
 
-**OpenAI-compatible TTS** (`openai-tts` slug): configured via `OPENAI_TTS_BASE_URL` + `OPENAI_TTS_MODEL`. Voices are auto-discovered at startup via `GET /v1/audio/voices` (community extension — vLLM-Omni, Kokoro-FastAPI support it; OpenAI, AllTalk don't). Fallback: `OPENAI_TTS_VOICES` env var (comma-separated). Models without a configured backend are deactivated (`is_active=False`) so they don't appear in the API or voice picker. See `seed.py:sync_openai_tts_voices` and `seed.py:_deactivate_unconfigured_models`.
+**OpenAI-compatible TTS** (`openai-tts` slug): configured via `OPENAI_TTS_BASE_URL` + `OPENAI_TTS_MODEL`. Voices are auto-discovered at startup via `GET /v1/audio/voices` (community extension — vLLM-Omni, Kokoro-FastAPI support it; OpenAI, AllTalk don't). Fallback: `OPENAI_TTS_VOICES` env var (comma-separated). Models without a configured backend are deactivated (`is_active=False`) so they don't appear in the API or voice picker. See `seed.py:_sync_openai_tts_voices` and `seed.py:_deactivate_unconfigured_models`.
 
 ## Key Files
 
@@ -217,4 +217,5 @@ Built-in model: kokoro. Model/voice definitions in `yapit/gateway/seed.py`.
 - **Per-document pubsub channels:** Pubsub scoped to `tts:done:{user_id}:{document_id}` — prevents cross-tab contamination.
 - **Eviction orphaning:** Inflight key stores `job_id`. On eviction and on a result, the inflight key is deleted only if its value matches that job. This prevents orphaned semaphores from blocking future requests, and one job's result from releasing another's marker.
 - **WS reconnect resilience:** `ServerSynthesizer` retries pending blocks on reconnect. `useTTSWebSocket` queues messages while disconnected, drains on connect.
+- **Stopping a consumer:** During a deploy, workers and the next gateway run beside the one that stops, so work keeps arriving at consumers that are being cancelled. Consumers take their work through `pull_job` and `pop_entry` in `yapit/queue.py`, which leave it for the next one when cancelled; a bare `BRPOP` or `BZPOPMIN` can lose it.
 - **Out-of-order block notifications:** Blocks are enqueued and processed in index order, but `result_consumer.py` spawns a concurrent task per result. Two tasks racing through their Redis calls can cause notifications to reach the frontend out of order. Cosmetic only (progress bar), playback is unaffected. Serializing the consumer would fix it but kill throughput for the parallel API dispatcher.

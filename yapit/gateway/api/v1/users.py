@@ -102,7 +102,7 @@ async def get_my_usage_breakdown(
     auth_user: AuthenticatedUser,
     db: DbSession,
 ) -> UsageBreakdownResponse:
-    """Get per-voice and per-document usage breakdown for the current billing period."""
+    """Get per-voice and per-document usage breakdown for the current allowance month."""
     data = await get_usage_breakdown(auth_user.id, db)
     return UsageBreakdownResponse(**data)
 
@@ -371,6 +371,7 @@ async def delete_account(
     auth_user: AuthenticatedUser,
     db: DbSession,
     settings: SettingsDep,
+    stripe_client: StripeClient,
 ) -> None:
     """Delete user account and anonymize billing data.
 
@@ -393,10 +394,9 @@ async def delete_account(
         sub
         and sub.stripe_subscription_id
         and sub.status in (SubscriptionStatus.active, SubscriptionStatus.trialing, SubscriptionStatus.past_due)
-    ) and settings.stripe_secret_key:
+    ) and stripe_client:
         try:
-            client = stripe.StripeClient(settings.stripe_secret_key, max_network_retries=2)
-            await client.v1.subscriptions.cancel_async(sub.stripe_subscription_id)
+            await stripe_client.v1.subscriptions.cancel_async(sub.stripe_subscription_id)
             logger.info(f"Canceled Stripe subscription {sub.stripe_subscription_id} for user deletion")
         except stripe.InvalidRequestError as e:
             logger.warning(f"Failed to cancel Stripe subscription: {e}")

@@ -110,10 +110,7 @@ async def stop_metrics_writer() -> None:
     if _write_queue and _pool:
         events = []
         while not _write_queue.empty():
-            try:
-                events.append(_write_queue.get_nowait())
-            except asyncio.QueueEmpty:
-                break
+            events.append(_write_queue.get_nowait())
         if events:
             await _write_batch(events)
 
@@ -151,10 +148,7 @@ async def _writer_loop() -> None:
                 event = await asyncio.wait_for(queue.get(), timeout=BATCH_INTERVAL_S)
                 events = [event]
                 while not queue.empty():
-                    try:
-                        events.append(queue.get_nowait())
-                    except asyncio.QueueEmpty:
-                        break
+                    events.append(queue.get_nowait())
                 for e in events:
                     if len(pending) == MAX_PENDING_EVENTS:
                         dropped += 1
@@ -217,8 +211,7 @@ async def _writer_loop() -> None:
 
 async def _write_batch(events: list[dict[str, Any]]) -> None:
     """Write a batch of events to TimescaleDB."""
-    if not _pool:
-        return
+    assert _pool is not None
 
     columns = [
         "timestamp",

@@ -106,6 +106,7 @@ services:
   # -------- api-gateway
   gateway:
     init: true
+    stop_grace_period: 3m
     build:
       context: .
       dockerfile: yapit/gateway/Dockerfile

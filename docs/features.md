@@ -38,7 +38,9 @@ User-facing capabilities.
 
 - **Document sharing** — share by link; viewers get clones preserving OCR work, use their own TTS quota
 - **Markdown export** — `/md` and `/md-annotated` endpoints. Curl-friendly, nginx rewrite maps `/listen/{id}/md`
-- **Markdown for agents** — a request with `Accept: text/markdown` gets `/listen/{id}` as its `/md` export and `/` as `frontend/public/index.md`; every other page stays HTML (`frontend/nginx.conf`). robots.txt declares content signals: no AI training, since shared documents are mostly other people's writing
+- **Markdown for agents** — `/listen/{id}` answers with its `/md` export to a request with `Accept: text/markdown`, and to `ChatGPT-User`, `Claude-User` and `Perplexity-User`, which fetch a page because a person asked for it. `/` answers `Accept: text/markdown` with `frontend/public/llms.txt`. Search and training crawlers get what a browser gets (`frontend/nginx.conf`)
+- **Public pages without JavaScript** — the public pages are served as static HTML, each with its own title, description and canonical, and listed in the sitemap. See [[frontend]]
+- **Shared documents stay out of search** — `/listen/{id}` and both markdown exports carry `X-Robots-Tag: noindex`, and robots.txt declares content signals: no AI training, since shared documents are mostly other people's writing
 - **Compact embeds** — shared listen pages render as small text-only cards in Discord/Slack
 - **Showcase documents** — pre-warmed cached content for new users
 

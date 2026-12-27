@@ -42,8 +42,6 @@ class KokoroAdapter(SynthAdapter[VoiceConfig]):
         self._last_word_timestamps: list[dict] | None = None
 
     async def initialize(self) -> None:
-        if self._model is not None:
-            return
         self._model = KModel(repo_id=REPO_ID).to(DEVICE).eval()
         for v in json.loads((Path(__file__).parent / "voices.json").read_text()):
             self._voices_by_lang.setdefault(_lang_code(v["index"]), []).append(v["index"])

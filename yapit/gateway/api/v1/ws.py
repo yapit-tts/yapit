@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from loguru import logger
 from pydantic import BaseModel, Field, ValidationError
 from redis.asyncio import Redis
-from sqlmodel import select
 from starlette.applications import Starlette
 
 from yapit.contracts import (
@@ -32,8 +31,9 @@ from yapit.gateway.config import Settings, get_settings
 from yapit.gateway.db import create_session
 from yapit.gateway.deps import get_model, get_voice
 from yapit.gateway.domain_models import Document, readable_by
-from yapit.gateway.exceptions import ResourceNotFoundError
+from yapit.gateway.exceptions import APIError
 from yapit.gateway.metrics import log_error, log_event
+from yapit.gateway.spoken_texts import WITHOUT_CONTENT, spoken_texts
 from yapit.gateway.synthesis import CachedResult, ErrorResult, record_evicted, request_synthesis
 
 router = APIRouter(tags=["websocket"])
@@ -104,7 +104,7 @@ async def tts_websocket(
         if doc_str not in subscribed_docs:
             await pubsub.subscribe(get_pubsub_channel(user.id, doc_str))
             subscribed_docs.add(doc_str)
-            # Start listener after first subscription so listen() blocks properly
+            # Start listener after first subscription so get_message() blocks properly
             if pubsub_task is None:
                 pubsub_task = asyncio.create_task(_pubsub_listener(ws, pubsub))
 
@@ -130,6 +130,8 @@ async def tts_websocket(
                 else:
                     await ws.send_json({"type": "error", "error": f"Unknown message type: {msg_type}"})
 
+            except WebSocketDisconnect:
+                raise
             except ValidationError as e:
                 ws_log.error(f"WS validation error: {e}")
                 await ws.send_json({"type": "error", "error": str(e)})
@@ -178,7 +180,7 @@ async def _handle_synthesize(
 
     async with create_session() as db:
         # Validate document ownership
-        doc = (await db.exec(select(Document).where(Document.id == msg.document_id))).first()
+        doc = await db.get(Document, msg.document_id, options=WITHOUT_CONTENT)
         if not doc or not readable_by(user.id, doc.user_id, doc.is_public):
             await ws.send_json({"type": "error", "error": "Document not found or access denied"})
             return
@@ -186,23 +188,13 @@ async def _handle_synthesize(
         try:
             model = await get_model(db, msg.model)
             voice = await get_voice(db, msg.model, msg.voice)
-        except ResourceNotFoundError as e:
+            texts = await spoken_texts(db, msg.document_id, msg.block_indices)
+        except APIError as e:
             await ws.send_json({"type": "error", "error": str(e)})
             return
 
-        try:
-            audio_texts = doc.audio_texts
-        except ValidationError:
-            await ws.send_json(
-                {
-                    "type": "error",
-                    "error": "This document was created with an older version and is no longer compatible. Please re-upload it.",
-                }
-            )
-            return
-
         for idx in msg.block_indices:
-            if idx < 0 or idx >= len(audio_texts):
+            if idx not in texts:
                 logger.bind(user_id=user.id, document_id=str(msg.document_id)).warning(f"Block {idx} not found")
                 await ws.send_json(
                     WSBlockStatus(
@@ -221,7 +213,7 @@ async def _handle_synthesize(
                     redis=redis,
                     cache=cache,
                     user_id=user.id,
-                    text=audio_texts[idx],
+                    text=texts[idx],
                     model=model,
                     voice=voice,
                     billing_enabled=settings.billing_enabled,
@@ -256,6 +248,8 @@ async def _handle_synthesize(
                         duration_ms=getattr(result, "duration_ms", None),
                     ).model_dump(mode="json")
                 )
+            except WebSocketDisconnect:
+                raise
             except Exception as e:
                 logger.bind(user_id=user.id, document_id=str(msg.document_id)).exception(
                     f"Failed to process block {idx}: {e}"
@@ -373,10 +367,10 @@ async def _pubsub_listener(ws: WebSocket, pubsub):
     backoff = Backoff(max_s=PUBSUB_MAX_BACKOFF_S)
     while True:
         try:
-            async for message in pubsub.listen():
-                backoff.reset()
-                if message["type"] == "message":
-                    await ws.send_text(message["data"].decode())
+            message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=None)
+            backoff.reset()
+            if message is not None:
+                await ws.send_text(message["data"].decode())
         except WebSocketDisconnect:
             return
         except Exception:

@@ -46,7 +46,7 @@ const FAQ_ITEMS: { q: string; a: React.ReactNode }[] = [
 ];
 
 const FaqItem = ({ q, a }: { q: string; a: React.ReactNode }) => {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(import.meta.env.SSR);
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <CollapsibleTrigger asChild>
@@ -336,11 +336,11 @@ const TipsPage = () => {
       <section id="billing" className="mb-12 scroll-mt-24">
         <h2 className="text-2xl font-semibold mb-4">Billing & quota</h2>
         <p className="text-muted-foreground mb-3">
-          Each billing period gives you a fresh quota of voice characters and AI tokens.
-          Your usage draws from this quota throughout the period.
+          Each month gives you a fresh quota of voice characters and AI tokens, on a yearly plan too.
+          Your usage draws from this quota throughout the month.
         </p>
         <p className="text-muted-foreground">
-          On paid plans, whatever you don't use rolls over to the next period, up to
+          On paid plans, whatever you don't use rolls over to the next month, up to
           1M voice characters and 10M AI tokens. Rollover is consumed after your fresh quota runs out,
           so nothing goes to waste.
         </p>

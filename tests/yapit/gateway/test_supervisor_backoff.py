@@ -25,6 +25,9 @@ class _AlwaysHasWork:
     async def rpop(self, key):
         return None
 
+    async def rpush(self, key, *hashes):
+        pass
+
     async def mget(self, keys):
         return [b"audio" for _ in keys]
 

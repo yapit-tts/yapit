@@ -40,6 +40,7 @@ dependencies = [
   "av~=18.1.1",
   "webauthn~=3.0.1",
   "cryptography~=50.0.2",
+  "pypandoc-binary~=1.17",
 ]
 
 [project.optional-dependencies]
@@ -51,6 +52,8 @@ test = [
   "websockets~=15.0",
   "python-dotenv>=1.0.0",
   "tyro>=1.0.5",
+  "pytest-cov~=7.0",
+  "pytest-xdist~=3.8",
 ]
 
 dev = [
@@ -92,6 +95,19 @@ markers = [
     "gemini: marks tests that require Google Gemini API integration",
     "live: marks tests that need the internet",
 ]
+
+[tool.coverage.run]
+source = ["yapit"]
+branch = true
+# SQLAlchemy's async engine runs the functions handed to run_sync in greenlets.
+concurrency = ["thread", "greenlet"]
+# Books are read in processes forked from a server process (yapit/gateway/document/contained.py).
+patch = ["subprocess", "fork", "_exit"]
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+skip_covered = true
 
 [dependency-groups]
 dev = [

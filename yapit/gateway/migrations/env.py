@@ -10,9 +10,9 @@ from yapit.gateway import domain_models  # noqa: F401
 
 config = context.config
 
-if config.config_file_name is not None:
-    # uvicorn reports a failed startup on a logger that exists by now
-    fileConfig(config.config_file_name, disable_existing_loggers=False)
+assert config.config_file_name is not None
+# uvicorn reports a failed startup on a logger that exists by now
+fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = SQLModel.metadata
 
@@ -24,10 +24,7 @@ def include_object(object, name, type_, reflected, compare_to):
     """Only include objects that are part of our models."""
     if type_ == "table":
         return name in MANAGED_TABLES
-    # For indexes/constraints, check if parent table is managed
-    if hasattr(object, "table") and object.table is not None:
-        return object.table.name in MANAGED_TABLES
-    return True
+    return object.table.name in MANAGED_TABLES
 
 
 def get_url() -> str:
@@ -37,23 +34,7 @@ def get_url() -> str:
     return url.replace("postgresql+asyncpg://", "postgresql+psycopg://")
 
 
-def run_migrations_offline() -> None:
-    """Run migrations in 'offline' mode."""
-    url = get_url()
-    context.configure(
-        url=url,
-        target_metadata=target_metadata,
-        literal_binds=True,
-        dialect_opts={"paramstyle": "named"},
-        include_object=include_object,
-    )
-
-    with context.begin_transaction():
-        context.run_migrations()
-
-
-def run_migrations_online() -> None:
-    """Run migrations in 'online' mode."""
+def run_migrations() -> None:
     configuration = config.get_section(config.config_ini_section, {})
     configuration["sqlalchemy.url"] = get_url()
 
@@ -74,7 +55,4 @@ def run_migrations_online() -> None:
             context.run_migrations()
 
 
-if context.is_offline_mode():
-    run_migrations_offline()
-else:
-    run_migrations_online()
+run_migrations()

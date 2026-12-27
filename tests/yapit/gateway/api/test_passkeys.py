@@ -329,3 +329,23 @@ async def test_deleting_the_account_removes_its_passkeys(browser, app, key, sess
     await session.commit()
 
     assert await session.get(Passkey, b64url(key.credential_id)) is None
+
+
+async def test_a_passkey_answering_with_a_garbled_user_handle_is_refused(browser, other_browser, app, key):
+    await sign_in(browser, app, "reader@example.com")
+    await add_passkey(browser, key)
+    started = (await other_browser.post("/v1/auth/passkeys/sign-in/options", headers=SAME_ORIGIN)).json()
+    credential = key.get(started["options"])
+    credential["response"]["userHandle"] = "A"  # no base64 has one character
+
+    refused = await other_browser.post(
+        "/v1/auth/passkeys/sign-in", json={"flow": started["flow"], "credential": credential}, headers=SAME_ORIGIN
+    )
+
+    assert refused.status_code == 400
+    assert await signed_in_user(other_browser) is None
+
+
+async def test_without_accounts_there_are_no_passkeys(browser, app):
+    with settings_changed(app, auth_enabled=False):
+        assert (await browser.post("/v1/auth/passkeys/sign-in/options", headers=SAME_ORIGIN)).status_code == 404

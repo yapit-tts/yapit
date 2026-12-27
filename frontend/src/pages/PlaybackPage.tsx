@@ -18,6 +18,7 @@ import { useSettings } from '@/hooks/useSettings';
 import { SHORTCUTS, isPageShortcut } from '@/lib/keyboardShortcuts';
 import { keyClass } from '@/components/hint';
 import { useUserPreferences } from '@/hooks/useUserPreferences';
+import { DEFAULT_TITLE } from '@/publicPages';
 
 const OUTLINER_STATE_KEY_PREFIX = "yapit_outliner_state_";
 
@@ -292,11 +293,8 @@ const PlaybackPage = () => {
   }, [documentTitle]);
 
   useEffect(() => {
-    if (!documentTitle) return;
-    const defaultTitle = window.document.title;
-    window.document.title = documentTitle;
-    return () => { window.document.title = defaultTitle; };
-  }, [documentTitle]);
+    window.document.title = documentTitle || DEFAULT_TITLE;
+  }, [documentTitle, documentId]);
 
   // --- Outliner ---
 
