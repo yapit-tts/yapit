@@ -129,6 +129,11 @@ def test_folded_faq_answers_are_in_the_html(hosted):
     assert "The free local voices are desktop-only since they need WebGPU." in _text(hosted.get("/tips").text)
 
 
+def test_about_links_to_whats_new_which_keeps_older_entries(hosted):
+    assert 'href="/whats-new"' in hosted.get("/about").text
+    assert "Save a document, or only some of its sections, as one audio file" in _text(hosted.get("/whats-new").text)
+
+
 def test_plans_are_named_without_a_price(hosted):
     text = _text(hosted.get("/subscription").text)
     assert all(name in text for name in ("Free", "Voice", "Basic"))
