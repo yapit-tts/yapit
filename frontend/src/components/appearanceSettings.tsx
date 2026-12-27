@@ -35,7 +35,7 @@ const THEMES = [
   { value: "system", icon: Monitor, label: "System" },
 ] as const satisfies { value: Theme; icon: typeof Sun; label: string }[];
 
-export function AppearanceSettings({ label }: { label: string }) {
+export function AppearanceSettings({ label, atCustomScheme = false }: { label: string; atCustomScheme?: boolean }) {
   const { settings, setSettings } = useSettings();
   const isDark = useIsDark();
   const { customScheme } = settings;
@@ -96,7 +96,7 @@ export function AppearanceSettings({ label }: { label: string }) {
         </SettingRow>
       )}
 
-      <CustomScheme />
+      <CustomScheme arrivedHere={atCustomScheme} />
     </>
   );
 }
@@ -118,16 +118,24 @@ function SwatchButton({ swatch, worn, onClick }: { swatch: Swatch; worn: boolean
   );
 }
 
-function CustomScheme() {
+/** `arrivedHere` is for a reader sent to this setting: it starts open, in sight and focused. */
+function CustomScheme({ arrivedHere }: { arrivedHere: boolean }) {
   const { settings, previewScheme } = useSettings();
   const keepScheme = useKeepScheme();
-  const [isOpen, setIsOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(arrivedHere);
   const [reading, setReading] = useState<SchemeReading | null>(null);
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   const boxId = useId();
   const reportId = useId();
 
   useEffect(() => () => previewScheme(null), [previewScheme]);
+
+  useEffect(() => {
+    if (!arrivedHere) return;
+    toggleRef.current?.scrollIntoView({ block: "start" });
+    boxRef.current?.querySelector("button")?.focus({ preventScroll: true });
+  }, [arrivedHere]);
 
   const read = (text: string) => {
     const next = text.trim() ? readScheme(text) : null;
@@ -157,7 +165,7 @@ function CustomScheme() {
           ref={toggleRef}
           variant="outline"
           size="sm"
-          className="h-7 px-2 text-xs"
+          className="h-7 px-2 text-xs scroll-mt-8"
           aria-expanded={isOpen}
           aria-controls={boxId}
           onClick={() => (isOpen ? close() : setIsOpen(true))}
@@ -167,7 +175,7 @@ function CustomScheme() {
       </SettingRow>
 
       {isOpen && (
-        <div id={boxId} className="flex min-w-0 flex-col gap-3 py-3 border-b border-border last:border-0">
+        <div ref={boxRef} id={boxId} className="flex min-w-0 flex-col gap-3 py-3 border-b border-border last:border-0">
           <div className="flex items-center justify-between gap-4">
             <p className="text-xs text-muted-foreground">
               Give the prompt to any AI, then paste its answer below.

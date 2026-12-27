@@ -1,6 +1,7 @@
 import { useSyncExternalStore, useRef, useState, useEffect, useLayoutEffect, useImperativeHandle, useCallback, useMemo } from "react";
 import { createWordHighlightManager } from '@/lib/wordHighlight';
 import { SoundControl } from '@/components/soundControl';
+import { WhatsNewBanner } from '@/components/whatsNewBanner';
 import { DocumentOutliner } from '@/components/documentOutliner';
 import { OutlinerSidebar, OUTLINER_WIDTH } from '@/components/outlinerSidebar';
 import { useOutliner } from '@/hooks/useOutliner';
@@ -79,6 +80,8 @@ export function PlaybackOverlay({
   const isBuffering = snapshot.status === "buffering";
   const currentBlock = snapshot.currentBlock;
 
+  const [hasPlayed, setHasPlayed] = useState(false);
+  if (snapshot.status !== "stopped" && !hasPlayed) setHasPlayed(true);
 
   const estimated_ms = useMemo(
     () => documentBlocks.reduce((sum, b) => sum + (b.est_duration_ms || 0), 0),
@@ -357,15 +360,18 @@ export function PlaybackOverlay({
 
   // --- Render ---
 
+  const rightEdge = sidebar.isMobile || outliner.state !== "expanded" ? 0 : OUTLINER_WIDTH;
+
   return (
     <>
+      {!hasPlayed && <WhatsNewBanner bottom="calc(var(--playbar-height, 120px) + 1rem)" right={rightEdge} />}
       {isPlaying && isScrollDetached && !backToReadingDismissed && (
         <div
           className="fixed z-50 flex justify-center pointer-events-none transition-[left,right] duration-200 ease-linear"
           style={{
             bottom: "calc(var(--playbar-height, 120px) + 80px)",
             left: sidebar.isMobile || sidebar.state === "collapsed" ? 0 : "var(--sidebar-width)",
-            right: sidebar.isMobile || outliner.state !== "expanded" ? 0 : OUTLINER_WIDTH,
+            right: rightEdge,
           }}
         >
           <div className="flex items-center gap-2 bg-background/95 backdrop-blur-sm border border-border rounded-full px-4 py-2 shadow-lg pointer-events-auto">
