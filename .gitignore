@@ -20,7 +20,7 @@
 *.png
 !frontend/public/icon-*.png
 !frontend/public/og-image.png
-!frontend/public/whats-new/*.mp4
+!frontend/src/assets/whats-new/*.mp4
 *.zip
 *.tar
 *.gz

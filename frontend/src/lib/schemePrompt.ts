@@ -45,6 +45,8 @@ Contrast, as WCAG measures it:
 - on-primary: at least ${TEXT_CONTRAST["on-primary"].least}:1 on primary
 - surface, sidebar and highlight stay close to background, each still just distinguishable from it
 
+The paragraph being read is marked with primary laid thinly over background, so choose the two to mix into a clean colour: hues near each other do, while orange over navy turns brown.
+
 This is one of Yapit's own themes, in the format to answer in:
 
 \`\`\`
