@@ -13,22 +13,21 @@ vi.mock("@/api", () => ({ useApi: () => ({ api: {}, isAnonymous: true }) }));
 afterEach(cleanup);
 
 function Address() {
-  const { pathname, search, state } = useLocation();
-  return <output>{JSON.stringify([pathname + search, state])}</output>;
+  const { pathname, search } = useLocation();
+  return <output>{pathname + search}</output>;
 }
 
-it("the banner's link opens the custom scheme over the document being read, and closing the settings returns to it", async () => {
+it("the banner opens the settings at the custom scheme, and closing them leaves the start page", async () => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }));
   Element.prototype.scrollIntoView = vi.fn();
   localStorage.setItem("yapit_anonymous_id", "a-reader");
   noteVisit();
-  const page = { pathname: "/listen/a-book", state: { documentTitle: "A book" } };
   render(
-    <MemoryRouter initialEntries={[page]}>
+    <MemoryRouter>
       <SettingsProvider>
         <AccountSchemeProvider>
           <SidebarProvider>
-            <WhatsNewBanner bottom="0" />
+            <WhatsNewBanner />
           </SidebarProvider>
           <AddressedSettings />
           <Address />
@@ -36,11 +35,11 @@ it("the banner's link opens the custom scheme over the document being read, and 
       </SettingsProvider>
     </MemoryRouter>,
   );
-  await act(async () => { fireEvent.click(screen.getByRole("link", { name: "Show me" })); });
+  await act(async () => { fireEvent.click(screen.getByRole("link")); });
   expect(screen.getByLabelText("The AI's answer")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Copy prompt" })).toHaveFocus();
 
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Close" })); });
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(JSON.parse(document.querySelector("output")!.textContent!)).toEqual(["/listen/a-book", page.state]);
+  expect(document.querySelector("output")).toHaveTextContent(/^\/$/);
 });

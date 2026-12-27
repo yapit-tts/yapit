@@ -1,40 +1,35 @@
 import { useSyncExternalStore } from "react";
-import { Link, useLocation } from "react-router";
+import { Link } from "react-router";
 import { X } from "lucide-react";
 import { useSidebar } from "@/components/ui/sidebar";
 import { endBanner, subscribeNewsSeen, unendedBanner } from "@/lib/newsSeen";
 
-/** The banner of the newest entry that has one, until the reader ends it, floating over the foot of the page so that nothing under it moves. */
-export function WhatsNewBanner({ bottom, right = 0 }: { bottom: string; right?: string | number }) {
+/** A card for the newest entry that has a banner, until the reader ends it, floating over the foot of the page so that nothing under it moves. */
+export function WhatsNewBanner() {
   const entry = useSyncExternalStore(subscribeNewsSeen, unendedBanner);
-  const { state } = useLocation();
   const sidebar = useSidebar();
   if (!entry?.banner) return null;
 
-  const { text, action, Drawing } = entry.banner;
-  const to = entry.link?.to ?? "/whats-new";
+  const { text, picture } = entry.banner;
   return (
     <aside
       aria-label="What's new"
-      className="fixed z-40 flex justify-center px-4 pointer-events-none transition-[left,right] duration-200 ease-linear animate-in fade-in-0 motion-reduce:animate-none"
-      style={{ bottom, left: sidebar.isMobile || sidebar.state === "collapsed" ? 0 : "var(--sidebar-width)", right }}
+      className="fixed right-0 bottom-18 z-40 flex justify-center px-4 pointer-events-none transition-[left] duration-200 ease-linear animate-in fade-in-0 motion-reduce:animate-none lg:bottom-6 lg:justify-end lg:px-6"
+      style={{ left: sidebar.isMobile || sidebar.state === "collapsed" ? 0 : "var(--sidebar-width)" }}
     >
-      <div className="relative flex items-center gap-2 sm:gap-3 rounded-xl border border-border bg-background py-1 pl-[84px] sm:pl-[104px] pr-1 text-sm pointer-events-auto">
-        <Drawing className="absolute bottom-0.5 left-1.5 w-[74px] sm:left-2 sm:w-[88px]" />
-        <span className="min-w-0">{text}</span>
+      <div className="relative w-full max-w-md overflow-hidden rounded-xl border border-border bg-card pointer-events-auto transition-colors hover:border-primary lg:max-w-80">
         <Link
-          to={to}
-          // The page underneath stays as it is, and it reads its state
-          state={to.startsWith("?") ? state : undefined}
+          to={entry.link?.to ?? "/whats-new"}
           onClick={endBanner}
           onAuxClick={(e) => { if (e.button === 1) endBanner(); }}
-          className="shrink-0 rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+          className="flex items-center rounded-xl font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring lg:flex-col lg:items-stretch"
         >
-          {action}
+          <img {...picture} alt="" className="h-auto w-[52%] shrink-0 lg:w-full" />
+          <span className="py-2.5 pl-4 pr-10">{text}</span>
         </Link>
         <button
           onClick={endBanner}
-          className="flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          className="absolute top-0.5 right-0.5 flex size-10 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:top-auto lg:bottom-0.5"
           aria-label="Dismiss"
         >
           <X className="h-4 w-4" />

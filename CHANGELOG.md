@@ -3,7 +3,7 @@
 ## Unreleased
 
 * Added a custom colour scheme: the appearance settings hold a prompt for any AI and a box for its answer. The scheme follows your account to every device. An AI with a shell can send it itself with `yapit set-scheme` and your API token, and `yapit get-scheme` prints the one that is set. A page that is open changes a few seconds after a scheme is sent.
-* The app now says when there is something new, in a row of the sidebar that moves into the menu once you have seen it, and now and then in a banner at the foot of the page. What's new, in the menu beside About, keeps the list. A selfhost shows the news of the version it runs and asks no server for it.
+* The app now says when there is something new, in a row of the sidebar that moves into the menu once you have seen it, and now and then in a card on the start page. What's new, in the menu beside About, keeps the list. A selfhost shows the news of the version it runs and asks no server for it.
 * A page no longer flashes light for a moment while it loads in a dark theme.
 * Playing a long book no longer holds up everyone else on the server. Before, each request for audio from a book as long as *War and Peace* stopped all other requests for several seconds.
 * Opening the library no longer makes the server load the whole text of every document it lists, several megabytes for a long book.

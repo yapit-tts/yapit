@@ -1,7 +1,10 @@
-import type { ComponentType } from "react";
-import { PaintChips } from "@/components/paintChips";
-
 type Instance = "yapit.md" | "selfhost";
+
+interface Picture {
+  src: string;
+  width: number;
+  height: number;
+}
 
 export interface NewsEntry {
   /** ISO date, later than that of every entry under it: what a reader has seen is kept as a date. */
@@ -11,9 +14,9 @@ export interface NewsEntry {
   text: string;
   /** `to` as a router link takes it; one that starts with `?` opens on the page the reader is on. */
   link?: { label: string; to: string };
-  picture?: { src: string; alt: string; width: number; height: number };
-  /** For an entry worth showing off: a line of its own at the foot of the page, beside a drawing of what it is about. */
-  banner?: { text: string; action: string; Drawing: ComponentType<{ className: string }> };
+  picture?: Picture & { alt: string };
+  /** For an entry worth showing off: a card on the start page, with one line and a picture of what it is about. */
+  banner?: { text: string; picture: Picture };
   /** Where the news is true, if not everywhere. */
   only?: Instance;
 }
@@ -25,7 +28,7 @@ export const ENTRIES: NewsEntry[] = [
     title: "A colour scheme of your own",
     text: "Copy the prompt from the settings into any AI, tell it what you like, and paste its answer back. Yapit takes on those colours, and they follow your account to every device.",
     link: { label: "Make a scheme", to: "?settings=custom-scheme" },
-    banner: { text: "Dress Yapit in your own colours", action: "Show me", Drawing: PaintChips },
+    banner: { text: "Make your own theme", picture: { src: "/whats-new/three-themes.webp", width: 640, height: 400 } },
     picture: {
       src: "/whats-new/custom-scheme.jpg",
       alt: "A document in Yapit in deep blue with cream text, the paragraph being read marked in coral",

@@ -9,8 +9,6 @@ const MainLayout = ({ children }: { children: ReactNode }) => {
 	const user = useAuthUser();
 	const navigate = useNavigate();
 	const { pathname } = useLocation();
-	// The reading page places the banner above its player; the list needs none
-	const showsBanner = !pathname.startsWith("/listen/") && pathname !== "/whats-new";
 
 	useEffect(() => {
 		if (user) {
@@ -25,7 +23,7 @@ const MainLayout = ({ children }: { children: ReactNode }) => {
 	return (
 		<SidebarLayout>
 			<main>{children}</main>
-			{showsBanner && <WhatsNewBanner bottom="4.5rem" />}
+			{pathname === "/" && <WhatsNewBanner />}
 			<AddressedSettings />
 		</SidebarLayout>
 	)

@@ -16,7 +16,7 @@ function visit() {
   render(
     <MemoryRouter>
       <SidebarProvider>
-        <WhatsNewBanner bottom="0" />
+        <WhatsNewBanner />
       </SidebarProvider>
     </MemoryRouter>,
   );
