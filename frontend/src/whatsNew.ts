@@ -29,7 +29,7 @@ export interface NewsEntry {
 /** What readers can do that they could not before, newest first. AGENTS.md says what earns an entry. */
 export const ENTRIES: NewsEntry[] = [
   {
-    date: "2026-12-27",
+    date: "2026-12-28",
     title: "Custom themes",
     text: "Copy the prompt from the settings into any AI, tell it what you like, and paste its answer back. Yapit takes on those colours, and they follow your account to every device. A coding agent like Claude Code puts them on for you, as you see here.",
     link: { label: "Make a theme", to: "?settings=custom-theme" },
