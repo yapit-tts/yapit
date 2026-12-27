@@ -20,7 +20,7 @@ React SPA with Vite, shadcn/ui components, Tailwind CSS. See [[frontend-performa
 - **An entry with a `banner` also has the banner**, a card on the start page with a picture and one line. Ending the banner leaves the row; seeing the list ends both.
 - **What was seen is a date in `localStorage`, and so is which banner was ended** (`frontend/src/lib/newsSeen.ts`). A first visit starts at the newest entry's date. A browser that holds other keys of Yapit's but no date belongs to a reader from before there was news, who is shown it.
 - **`noteVisit` runs in `main.tsx` before React renders**, because the home page stores a key as soon as it mounts, which would make every new reader look like a returning one.
-- **The banner floats**, so it moves nothing. `MainLayout` puts it on the start page alone, never over a document.
+- **The banner floats**, so it moves nothing, and shows on the start page alone, never over a document.
 - **`?settings=custom-theme`** on any page in `MainLayout` opens the settings over it at Custom theme, so a link reaches the setting without leaving the page.
 
 ## Playback Engine

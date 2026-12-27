@@ -1,14 +1,15 @@
 import { useSyncExternalStore } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { X } from "lucide-react";
 import { useSidebar } from "@/components/ui/sidebar";
 import { endBanner, subscribeNewsSeen, unendedBanner } from "@/lib/newsSeen";
 
-/** A card for the newest entry that has a banner, until the reader ends it, floating over the foot of the page so that nothing under it moves. */
+/** A card on the start page for the newest entry that has a banner, until the reader ends it, floating over the foot of the page so that nothing under it moves. */
 export function WhatsNewBanner() {
   const entry = useSyncExternalStore(subscribeNewsSeen, unendedBanner);
+  const { pathname } = useLocation();
   const sidebar = useSidebar();
-  if (!entry?.banner) return null;
+  if (pathname !== "/" || !entry?.banner) return null;
 
   const { text, picture } = entry.banner;
   return (

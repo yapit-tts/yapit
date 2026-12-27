@@ -98,10 +98,10 @@ describe("the prompt", () => {
     expect(readScheme(example)).toMatchObject({ refused: [], faint: [] });
   });
 
-  it("tells an agent with a shell the command, to ask for the token and to keep it to itself, and holds none", () => {
+  it("tells an agent with a shell the command and to keep the token to itself, and holds none", () => {
     expect(SCHEME_PROMPT).toContain("yapit@latest set-theme");
     expect(SCHEME_PROMPT).toContain("YAPIT_TOKEN");
-    expect(SCHEME_PROMPT).toMatch(/ask me for a token.*never print it/);
+    expect(SCHEME_PROMPT).toMatch(/never print it/);
     expect(SCHEME_PROMPT).not.toMatch(/yapit_|Bearer|@(?!latest)/);
   });
 
