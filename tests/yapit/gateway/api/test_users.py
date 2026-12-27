@@ -6,8 +6,18 @@ from datetime import date, datetime, timedelta
 
 import pytest
 from fastapi import status
+from sqlalchemy import text
 
-from yapit.gateway.domain_models import Document, TTSModel, UsageLog, UsageType, UserVoiceStats, Voice
+from yapit.gateway.db import create_session
+from yapit.gateway.domain_models import (
+    Document,
+    TTSModel,
+    UsageLog,
+    UsageType,
+    UserPreferences,
+    UserVoiceStats,
+    Voice,
+)
 
 # Preferences tests
 
@@ -116,12 +126,17 @@ async def test_a_scheme_and_the_other_preferences_leave_each_other_alone(client,
 
 
 @pytest.mark.asyncio
-async def test_a_first_sign_in_sends_voices_and_scheme_at_once_and_keeps_both(client, as_test_user):
-    voices = [client.patch("/v1/users/me/preferences", json={"pinned_voices": ["kokoro:af_heart"]}) for _ in range(4)]
-    schemes = [client.put("/v1/users/me/scheme", json={"text": SCHEME_TEXT}) for _ in range(4)]
-    answers = await asyncio.gather(*voices, *schemes)
+async def test_a_first_sign_in_sends_voices_and_scheme_at_once_and_keeps_both(client, as_test_user, session):
+    session.add(UserPreferences(user_id=as_test_user.id, pinned_voices=["kokoro:af_heart"]))
+    await session.flush()
+    scheme = asyncio.create_task(client.put("/v1/users/me/scheme", json={"text": SCHEME_TEXT}))
+    # The voices' row is not committed yet, so the scheme's request has to be waiting on it to have met it.
+    async with create_session() as watcher, asyncio.timeout(10):
+        while not (await watcher.exec(text("select count(*) from pg_locks where not granted"))).one()[0]:
+            await asyncio.sleep(0.01)
+    await session.commit()
 
-    assert {answer.status_code for answer in answers} == {200}
+    assert (await scheme).status_code == 200
     assert (await client.get("/v1/users/me/preferences")).json()["pinned_voices"] == ["kokoro:af_heart"]
     assert (await client.get("/v1/users/me/scheme")).json()["colours"] == SCHEME_COLOURS
 
