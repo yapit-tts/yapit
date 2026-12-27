@@ -28,6 +28,7 @@ from yapit.gateway.domain_models import (
     UserVoiceStats,
 )
 from yapit.gateway.rate_limit import limiter
+from yapit.gateway.scheme import COLOUR_NAMES, Mode, read_scheme
 from yapit.gateway.usage import get_engagement_stats, get_usage_breakdown, get_usage_summary, get_user_subscription
 
 router = APIRouter(prefix="/v1/users", tags=["Users"])
@@ -208,6 +209,50 @@ async def update_preferences(
         default_documents_public=prefs.default_documents_public,
         extraction_prompt=prefs.extraction_prompt,
     )
+
+
+class AccountScheme(BaseModel):
+    mode: Mode
+    colours: dict[str, str]
+    set_at: str  # changes with every send, so a browser can tell a scheme sent again from one it has seen
+
+
+class SchemeSent(AccountScheme):
+    faint: list[str]
+
+
+class SchemeText(BaseModel):
+    text: str
+
+
+@router.get("/me/scheme")
+async def get_scheme(auth_user: AuthenticatedUser, db: DbSession) -> AccountScheme | None:
+    prefs = await db.get(UserPreferences, auth_user.id)
+    if not prefs or not prefs.custom_scheme:
+        return None
+    scheme = AccountScheme.model_validate(prefs.custom_scheme)
+    scheme.colours = {name: scheme.colours[name] for name in COLOUR_NAMES}  # jsonb does not keep the order of keys
+    return scheme
+
+
+@router.put("/me/scheme")
+async def set_scheme(body: SchemeText, auth_user: AuthenticatedUser, db: DbSession) -> SchemeSent:
+    """Read a custom colour scheme out of the text and store its colours; the text itself is not kept."""
+    reading = read_scheme(body.text)
+    if reading.scheme is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "SCHEME_REFUSED", "message": "\n".join(reading.refused)},
+        )
+
+    now = datetime.now(tz=dt.UTC)
+    scheme = AccountScheme(mode=reading.scheme.mode, colours=reading.scheme.colours, set_at=now.isoformat())
+    prefs = await db.get(UserPreferences, auth_user.id) or UserPreferences(user_id=auth_user.id)
+    prefs.custom_scheme = scheme.model_dump()
+    prefs.updated = now
+    db.add(prefs)
+    await db.commit()
+    return SchemeSent(**scheme.model_dump(), faint=reading.faint)
 
 
 # User stats

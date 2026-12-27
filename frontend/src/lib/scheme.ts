@@ -121,6 +121,11 @@ export function checkScheme(value: unknown): Scheme | null {
   return { mode, colours: Object.fromEntries(checked) };
 }
 
+export function sameScheme(a: Scheme | null, b: Scheme | null): boolean {
+  if (!a || !b) return a === b;
+  return a.mode === b.mode && COLOUR_NAMES.every((name) => a.colours[name] === b.colours[name]);
+}
+
 /** The scheme in the format readScheme takes. */
 export function writeScheme({ mode, colours }: Scheme): string {
   return [`mode: ${mode}`, ...COLOUR_NAMES.map((name) => `${name}: ${colours[name]}`)].join("\n");

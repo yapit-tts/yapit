@@ -14,6 +14,12 @@ export function wornScheme(settings: AppSettings, systemDark: boolean): Worn {
   return dark ? settings.darkTheme : "light";
 }
 
+/** The settings that put a custom scheme on, in a theme that shows its mode. */
+export function puttingOn(scheme: Scheme, { theme }: AppSettings, systemDark: boolean) {
+  const showsItsMode = resolveTheme(theme, systemDark) === (scheme.mode === "dark");
+  return { customScheme: scheme, wearCustom: true, theme: showsItsMode ? theme : scheme.mode };
+}
+
 export function wearScheme(root: HTMLElement, worn: Worn): void {
   const custom = typeof worn === "string" ? null : worn;
   root.classList.toggle("dark", custom ? custom.mode === "dark" : worn !== "light");

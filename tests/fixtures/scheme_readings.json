@@ -1,0 +1,677 @@
+[
+  {
+    "name": "bare lines",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #fafafa\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#ffffff",
+          "surface": "#fafafa",
+          "sidebar": "rgb(245 245 245)",
+          "border": "hsl(210 10% 80%)",
+          "text": "#111111",
+          "text-quiet": "oklch(0.45 0.01 250)",
+          "primary": "#0055aa",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": []
+    }
+  },
+  {
+    "name": "a :root block with comments",
+    "text": ":root {\n  --mode: light; /* text: #f00 */\n  --background: #ffffff; /* text: #f00 */\n  --surface: #fafafa; /* text: #f00 */\n  --sidebar: rgb(245, 245, 245); /* text: #f00 */\n  --border: hsl(210, 10%, 80%); /* text: #f00 */\n  --text: #111; /* text: #f00 */\n  --text-quiet: oklch(45% 0.01 250); /* text: #f00 */\n  --primary: #0055AA; /* text: #f00 */\n  --on-primary: #fff; /* text: #f00 */\n  --highlight: rgb(94% 94% 94%); /* text: #f00 */\n  --success: #060; /* text: #f00 */\n  --warning: hsl(40deg 90% 30%); /* text: #f00 */\n  --error: #b00020; /* text: #f00 */\n  --working: oklch(0.8 0.12 90); /* text: #f00 */\n}",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#ffffff",
+          "surface": "#fafafa",
+          "sidebar": "rgb(245 245 245)",
+          "border": "hsl(210 10% 80%)",
+          "text": "#111111",
+          "text-quiet": "oklch(0.45 0.01 250)",
+          "primary": "#0055aa",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": []
+    }
+  },
+  {
+    "name": "a chat answer around a code fence",
+    "text": "The background: warm paper.\n\n```yaml\nmode: light\nbackground: #ffffff\nsurface: #fafafa\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)\n```\n\nA calm light mode: dark text on white.",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#ffffff",
+          "surface": "#fafafa",
+          "sidebar": "rgb(245 245 245)",
+          "border": "hsl(210 10% 80%)",
+          "text": "#111111",
+          "text-quiet": "oklch(0.45 0.01 250)",
+          "primary": "#0055aa",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": []
+    }
+  },
+  {
+    "name": "JSON",
+    "text": "{\n  \"mode\": \"light\",\n  \"background\": \"#ffffff\",\n  \"surface\": \"#fafafa\",\n  \"sidebar\": \"rgb(245, 245, 245)\",\n  \"border\": \"hsl(210, 10%, 80%)\",\n  \"text\": \"#111\",\n  \"text-quiet\": \"oklch(45% 0.01 250)\",\n  \"primary\": \"#0055AA\",\n  \"on-primary\": \"#fff\",\n  \"highlight\": \"rgb(94% 94% 94%)\",\n  \"success\": \"#060\",\n  \"warning\": \"hsl(40deg 90% 30%)\",\n  \"error\": \"#b00020\",\n  \"working\": \"oklch(0.8 0.12 90)\"\n}",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#ffffff",
+          "surface": "#fafafa",
+          "sidebar": "rgb(245 245 245)",
+          "border": "hsl(210 10% 80%)",
+          "text": "#111111",
+          "text-quiet": "oklch(0.45 0.01 250)",
+          "primary": "#0055aa",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": []
+    }
+  },
+  {
+    "name": "one line, spaces only",
+    "text": "mode: light background: #ffffff surface: #fafafa sidebar: rgb(245, 245, 245) border: hsl(210, 10%, 80%) text: #111 text-quiet: oklch(45% 0.01 250) primary: #0055AA on-primary: #fff highlight: rgb(94% 94% 94%) success: #060 warning: hsl(40deg 90% 30%) error: #b00020 working: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#ffffff",
+          "surface": "#fafafa",
+          "sidebar": "rgb(245 245 245)",
+          "border": "hsl(210 10% 80%)",
+          "text": "#111111",
+          "text-quiet": "oklch(0.45 0.01 250)",
+          "primary": "#0055aa",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": []
+    }
+  },
+  {
+    "name": "no-break spaces after the colons",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #fafafa\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#ffffff",
+          "surface": "#fafafa",
+          "sidebar": "rgb(245 245 245)",
+          "border": "hsl(210 10% 80%)",
+          "text": "#111111",
+          "text-quiet": "oklch(0.45 0.01 250)",
+          "primary": "#0055aa",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": []
+    }
+  },
+  {
+    "name": "capitals",
+    "text": "MODE: LIGHT\nBACKGROUND: #FFFFFF\nSURFACE: #FAFAFA\nSIDEBAR: RGB(245, 245, 245)\nBORDER: HSL(210, 10%, 80%)\nTEXT: #111\nTEXT-QUIET: OKLCH(45% 0.01 250)\nPRIMARY: #0055AA\nON-PRIMARY: #FFF\nHIGHLIGHT: RGB(94% 94% 94%)\nSUCCESS: #060\nWARNING: HSL(40DEG 90% 30%)\nERROR: #B00020\nWORKING: OKLCH(0.8 0.12 90)",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#ffffff",
+          "surface": "#fafafa",
+          "sidebar": "rgb(245 245 245)",
+          "border": "hsl(210 10% 80%)",
+          "text": "#111111",
+          "text-quiet": "oklch(0.45 0.01 250)",
+          "primary": "#0055aa",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": []
+    }
+  },
+  {
+    "name": "a hue outside the circle",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #fafafa\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: oklch(0.45 0.1 -230.5)\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#ffffff",
+          "surface": "#fafafa",
+          "sidebar": "rgb(245 245 245)",
+          "border": "hsl(210 10% 80%)",
+          "text": "#111111",
+          "text-quiet": "oklch(0.45 0.01 250)",
+          "primary": "oklch(0.45 0.1 129.5)",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": []
+    }
+  },
+  {
+    "name": "faint text",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #fafafa\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #767676\ntext-quiet: oklch(45% 0.01 250)\nprimary: #aabbcc\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#ffffff",
+          "surface": "#fafafa",
+          "sidebar": "rgb(245 245 245)",
+          "border": "hsl(210 10% 80%)",
+          "text": "#767676",
+          "text-quiet": "oklch(0.45 0.01 250)",
+          "primary": "#aabbcc",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": [
+        "`text` is faint on `background`: 4.5:1, where at least 7:1 reads well.",
+        "`text` is faint on `surface`: 4.3:1, where at least 7:1 reads well.",
+        "`text` is faint on `sidebar`: 4.1:1, where at least 7:1 reads well.",
+        "`on-primary` is faint on `primary`: 1.9:1, where at least 4.5:1 reads well."
+      ]
+    }
+  },
+  {
+    "name": "a breakout after a colour",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #fafafa;} body{display:none} </style><img src=x onerror=alert(1)>\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#ffffff",
+          "surface": "#fafafa",
+          "sidebar": "rgb(245 245 245)",
+          "border": "hsl(210 10% 80%)",
+          "text": "#111111",
+          "text-quiet": "oklch(0.45 0.01 250)",
+          "primary": "#0055aa",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": []
+    }
+  },
+  {
+    "name": "names off the table",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #fafafa\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)\nradius: 4px\nbackground-color: #f00\n--sidebar-width: 0\n__proto__: #f00",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#ffffff",
+          "surface": "#fafafa",
+          "sidebar": "rgb(245 245 245)",
+          "border": "hsl(210 10% 80%)",
+          "text": "#111111",
+          "text-quiet": "oklch(0.45 0.01 250)",
+          "primary": "#0055aa",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": []
+    }
+  },
+  {
+    "name": "the last readable value counts",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #fafafa\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)\nsurface: #eee\nsurface: red",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#ffffff",
+          "surface": "#eeeeee",
+          "sidebar": "rgb(245 245 245)",
+          "border": "hsl(210 10% 80%)",
+          "text": "#111111",
+          "text-quiet": "oklch(0.45 0.01 250)",
+          "primary": "#0055aa",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": []
+    }
+  },
+  {
+    "name": "an unclosed comment",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #fafafa\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)\n/* surface: #eeeeee",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#ffffff",
+          "surface": "#eeeeee",
+          "sidebar": "rgb(245 245 245)",
+          "border": "hsl(210 10% 80%)",
+          "text": "#111111",
+          "text-quiet": "oklch(0.45 0.01 250)",
+          "primary": "#0055aa",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": []
+    }
+  },
+  {
+    "name": "nothing in it",
+    "text": "hello",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "There is no scheme in this text. A scheme is lines like `background: #1a1a1a`."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "the mode and a colour missing",
+    "text": "background: #ffffff\nsurface: #fafafa\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "Missing: `mode`, `working`."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "a mode that is not one",
+    "text": "mode: sepia\nbackground: #ffffff\nsurface: #fafafa\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`mode: sepia` has to be `mode: dark` or `mode: light`."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "several at once",
+    "text": "mode: dark-ish\nbackground: #ffffff\nsurface: var(--x)\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`mode: dark-ish` has to be `mode: dark` or `mode: light`.",
+        "`surface: var(--x)` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it.",
+        "Missing: `error`."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "see-through",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #fafafa\nsidebar: rgb(245, 245, 245)\nborder: rgba(0, 0, 0, 0.5)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`border: rgba(0, 0, 0, 0.5)` is see-through. It has to be a solid colour, without alpha."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "see-through hex",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #fafafa\nsidebar: rgb(245, 245, 245)\nborder: #fff8\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`border: #fff8` is see-through. It has to be a solid colour, without alpha."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "a long value",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #fafafa\nsidebar: rgb(245, 245, 245)\nborder: linear-gradient(to right, #ffffff 0%, #000000 100%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`border: linear-gradient(to right, #ffffff 0%, #0…` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "letters that fold to ASCII in Unicode",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #fafafa\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nſucceſſ: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "Missing: `success`."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "digits that are not ASCII",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #fafafa\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: rgb(١ 1 1)\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`text: rgb(١ 1 1)` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "surface: url(https://evil.example/x)",
+    "text": "mode: light\nbackground: #ffffff\nsurface: url(https://evil.example/x)\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`surface: url(https://evil.example/x)` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "surface: </style><script>alert(1)</script>",
+    "text": "mode: light\nbackground: #ffffff\nsurface: </style><script>alert(1)</script>\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`surface: </style><script>alert(1)</script>` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "surface: expression(alert(1))",
+    "text": "mode: light\nbackground: #ffffff\nsurface: expression(alert(1))\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`surface: expression(alert(1))` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "surface: rgb(var(--x) 0 0)",
+    "text": "mode: light\nbackground: #ffffff\nsurface: rgb(var(--x) 0 0)\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`surface: rgb(var(--x) 0 0)` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "surface: calc(1 + 1)",
+    "text": "mode: light\nbackground: #ffffff\nsurface: calc(1 + 1)\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`surface: calc(1 + 1)` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "surface: color-mix(in oklab, #fff, #000)",
+    "text": "mode: light\nbackground: #ffffff\nsurface: color-mix(in oklab, #fff, #000)\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`surface: color-mix(in oklab, #fff, #000)` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "surface: red",
+    "text": "mode: light\nbackground: #ffffff\nsurface: red\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`surface: red` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "surface: #fffff",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #fffff\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`surface: #fffff` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "surface: rgb(1 2)",
+    "text": "mode: light\nbackground: #ffffff\nsurface: rgb(1 2)\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`surface: rgb(1 2)` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "surface: rgb(300 0 0)",
+    "text": "mode: light\nbackground: #ffffff\nsurface: rgb(300 0 0)\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`surface: rgb(300 0 0)` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "surface: rgb(1e999 0 0)",
+    "text": "mode: light\nbackground: #ffffff\nsurface: rgb(1e999 0 0)\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`surface: rgb(1e999 0 0)` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "surface: oklch(63 0.1 140)",
+    "text": "mode: light\nbackground: #ffffff\nsurface: oklch(63 0.1 140)\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`surface: oklch(63 0.1 140)` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "surface: oklch(none 0 0)",
+    "text": "mode: light\nbackground: #ffffff\nsurface: oklch(none 0 0)\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`surface: oklch(none 0 0)` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "surface: hsl(40% 90% 30%)",
+    "text": "mode: light\nbackground: #ffffff\nsurface: hsl(40% 90% 30%)\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`surface: hsl(40% 90% 30%)` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "surface: ",
+    "text": "mode: light\nbackground: #ffffff\nsurface: \nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`surface: sidebar: rgb(245, 245, 245)` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
+    "name": "red on white, 3.998:1",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #ffffff\nsidebar: #ffffff\nborder: hsl(210 10% 80%)\ntext: hsl(0 100% 50%)\ntext-quiet: oklch(0.62796 0.25768 29.234)\nprimary: #0055aa\non-primary: #ffffff\nhighlight: rgb(239.7 239.7 239.7)\nsuccess: #006600\nwarning: hsl(40 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#ffffff",
+          "surface": "#ffffff",
+          "sidebar": "#ffffff",
+          "border": "hsl(210 10% 80%)",
+          "text": "hsl(0 100% 50%)",
+          "text-quiet": "oklch(0.62796 0.25768 29.23399999999998)",
+          "primary": "#0055aa",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": [
+        "`text` is faint on `background`: 3.9:1, where at least 7:1 reads well.",
+        "`text` is faint on `surface`: 3.9:1, where at least 7:1 reads well.",
+        "`text` is faint on `sidebar`: 3.9:1, where at least 7:1 reads well.",
+        "`text-quiet` is faint on `background`: 3.9:1, where at least 4.5:1 reads well.",
+        "`text-quiet` is faint on `surface`: 3.9:1, where at least 4.5:1 reads well.",
+        "`text-quiet` is faint on `sidebar`: 3.9:1, where at least 4.5:1 reads well."
+      ]
+    }
+  },
+  {
+    "name": "blue on black, 2.44:1",
+    "text": "mode: light\nbackground: #000000\nsurface: #000000\nsidebar: #000000\nborder: hsl(210 10% 80%)\ntext: hsl(240 100% 50%)\ntext-quiet: oklch(0.45201 0.31321 264.052)\nprimary: #0055aa\non-primary: #ffffff\nhighlight: rgb(239.7 239.7 239.7)\nsuccess: #006600\nwarning: hsl(40 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": {
+        "mode": "light",
+        "colours": {
+          "background": "#000000",
+          "surface": "#000000",
+          "sidebar": "#000000",
+          "border": "hsl(210 10% 80%)",
+          "text": "hsl(240 100% 50%)",
+          "text-quiet": "oklch(0.45201 0.31321 264.052)",
+          "primary": "#0055aa",
+          "on-primary": "#ffffff",
+          "highlight": "rgb(239.7 239.7 239.7)",
+          "success": "#006600",
+          "warning": "hsl(40 90% 30%)",
+          "error": "#b00020",
+          "working": "oklch(0.8 0.12 90)"
+        }
+      },
+      "refused": [],
+      "faint": [
+        "`text` is faint on `background`: 2.4:1, where at least 7:1 reads well.",
+        "`text` is faint on `surface`: 2.4:1, where at least 7:1 reads well.",
+        "`text` is faint on `sidebar`: 2.4:1, where at least 7:1 reads well.",
+        "`text-quiet` is faint on `background`: 2.4:1, where at least 4.5:1 reads well.",
+        "`text-quiet` is faint on `surface`: 2.4:1, where at least 4.5:1 reads well.",
+        "`text-quiet` is faint on `sidebar`: 2.4:1, where at least 4.5:1 reads well."
+      ]
+    }
+  }
+]

@@ -54,4 +54,12 @@ ${writeScheme(EXAMPLE_SCHEME)}
 Answer with one code block like it: the mode and every name in the table, one per line. Each colour is hex, rgb(), hsl() or oklch() with plain numbers and no transparency, with nothing after it on the line. Leave out var(), calc(), gradients and colour names.
 
 I will paste your answer into Yapit. If it reports a problem, I will send you what it says; answer with the whole scheme again.
+
+If you can run shell commands, send the scheme yourself instead of answering with it. Write it to a file, then run:
+
+\`\`\`
+uvx yapit@latest set-scheme scheme.txt
+\`\`\`
+
+It signs in with an API token that it reads from the environment variable YAPIT_TOKEN. I make the token in Yapit's account settings and set the variable myself: never ask me to paste it here. For a self-hosted Yapit, YAPIT_BASE_URL holds its address. If the command refuses the scheme, correct what it names and run it again. If it cannot send for any other reason, tell me what it said and answer with the code block.
 `;

@@ -3,11 +3,11 @@ import { Check, Copy, Monitor, Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { SettingRow } from "@/components/settingRow";
-import { useIsDark, useSettings, useSystemDark, type DarkTheme, type Theme } from "@/hooks/useSettings";
+import { useKeepScheme } from "@/hooks/useAccountScheme";
+import { useIsDark, useSettings, type DarkTheme, type Theme } from "@/hooks/useSettings";
 import { readScheme, type Scheme, type SchemeReading } from "@/lib/scheme";
 import { SCHEME_PROMPT } from "@/lib/schemePrompt";
 import { cn } from "@/lib/utils";
-import { resolveTheme } from "@/lib/wearScheme";
 
 interface Swatch {
   label: string;
@@ -121,8 +121,8 @@ function SwatchButton({ swatch, worn, onClick }: { swatch: Swatch; worn: boolean
 const NOTHING_READ: SchemeReading = { scheme: null, refused: [], faint: [] };
 
 function CustomScheme() {
-  const { settings, setSettings, previewScheme } = useSettings();
-  const systemDark = useSystemDark();
+  const { settings, previewScheme } = useSettings();
+  const keepScheme = useKeepScheme();
   const [isOpen, setIsOpen] = useState(false);
   const [reading, setReading] = useState(NOTHING_READ);
   const toggleRef = useRef<HTMLButtonElement>(null);
@@ -145,12 +145,7 @@ function CustomScheme() {
   };
 
   const keep = (scheme: Scheme) => {
-    const showsItsMode = resolveTheme(settings.theme, systemDark) === (scheme.mode === "dark");
-    setSettings({
-      customScheme: scheme,
-      wearCustom: true,
-      theme: showsItsMode ? settings.theme : scheme.mode,
-    });
+    keepScheme(scheme);
     close();
   };
 
