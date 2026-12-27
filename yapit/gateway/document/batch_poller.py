@@ -36,7 +36,8 @@ from yapit.gateway.usage import record_usage
 POLL_INTERVAL_SECONDS = 15
 
 
-# Names the one document each batch is made into
+# Namespace for uuid5: a batch's document id is computed from the batch's name, so two gateways
+# finishing the same batch make the same document, and only the first is stored and billed.
 BATCH_DOCUMENTS = uuid.UUID("6f0f3a52-8c1e-4d5b-9a44-0b7c2f1d9e63")
 
 
