@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.4.0 — 2026-12-28
 
 * Added a custom theme: the appearance settings hold a prompt for any AI and a box for its answer. The theme follows your account to every device. An AI with a shell can send it itself with `yapit set-theme` and your API token, and `yapit get-theme` prints the one that is set. A page that is open changes a few seconds after a theme is sent.
 * The app now says when there is something new, in a row of the sidebar that moves into the menu once you have seen it, and now and then in a card on the start page. What's new, in the menu beside About, keeps the list. A selfhost shows the news of the version it runs and asks no server for it.
