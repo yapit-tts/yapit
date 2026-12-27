@@ -40,6 +40,7 @@ PUBLIC_PAGES = {
     "/": "Transform text, websites, and documents into natural-sounding speech",
     "/tips": "Paste a URL, upload a PDF, or type text directly.",
     "/about": "I spend a lot of time staring at my computer screen",
+    "/whats-new": "Yapit takes on those colours, and they follow your account to every device.",
     "/subscription": "Unlimited Kokoro TTS (server)",
     "/terms": "By using Yapit (yapit.md), you agree to these terms.",
     "/privacy": "Original files are NOT stored",

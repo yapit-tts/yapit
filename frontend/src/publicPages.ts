@@ -26,6 +26,10 @@ export const PUBLIC_PAGES = {
     description:
       "Why Yapit exists and what it does: open-source text-to-speech for papers, books and web pages, with math, citations and tables handled.",
   },
+  "/whats-new": {
+    title: "What's new - Yapit",
+    description: "What you can do with Yapit that you could not do before, newest first.",
+  },
   "/subscription": {
     title: "Plans - Yapit",
     description: "Yapit's plans: free local voices, unlimited Kokoro voices on our servers, and AI-transformed pages.",
