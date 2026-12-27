@@ -1,5 +1,6 @@
 """Test user API endpoints."""
 
+import asyncio
 import datetime as dt
 from datetime import date, datetime, timedelta
 
@@ -110,6 +111,17 @@ async def test_a_scheme_and_the_other_preferences_leave_each_other_alone(client,
     await client.put("/v1/users/me/scheme", json={"text": SCHEME_TEXT})
     await client.patch("/v1/users/me/preferences", json={"default_documents_public": True})
 
+    assert (await client.get("/v1/users/me/preferences")).json()["pinned_voices"] == ["kokoro:af_heart"]
+    assert (await client.get("/v1/users/me/scheme")).json()["colours"] == SCHEME_COLOURS
+
+
+@pytest.mark.asyncio
+async def test_a_first_sign_in_sends_voices_and_scheme_at_once_and_keeps_both(client, as_test_user):
+    voices = [client.patch("/v1/users/me/preferences", json={"pinned_voices": ["kokoro:af_heart"]}) for _ in range(4)]
+    schemes = [client.put("/v1/users/me/scheme", json={"text": SCHEME_TEXT}) for _ in range(4)]
+    answers = await asyncio.gather(*voices, *schemes)
+
+    assert {answer.status_code for answer in answers} == {200}
     assert (await client.get("/v1/users/me/preferences")).json()["pinned_voices"] == ["kokoro:af_heart"]
     assert (await client.get("/v1/users/me/scheme")).json()["colours"] == SCHEME_COLOURS
 

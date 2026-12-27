@@ -9,6 +9,7 @@ from fastapi import APIRouter, Header, HTTPException, Request, Response, status
 from loguru import logger
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import func, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, delete, select
 
 from yapit.contracts import MAX_EXTRACTION_PROMPT_LENGTH
@@ -186,11 +187,7 @@ async def update_preferences(
     db: DbSession,
 ) -> PreferencesResponse:
     """Update user preferences for cross-device sync."""
-    prefs = await db.get(UserPreferences, auth_user.id)
-    if not prefs:
-        prefs = UserPreferences(user_id=auth_user.id)
-        db.add(prefs)
-
+    prefs = await _preferences_to_change(auth_user.id, db)
     if body.pinned_voices is not None:
         prefs.pinned_voices = body.pinned_voices
     if body.auto_import_shared_documents is not None:
@@ -209,6 +206,13 @@ async def update_preferences(
         default_documents_public=prefs.default_documents_public,
         extraction_prompt=prefs.extraction_prompt,
     )
+
+
+async def _preferences_to_change(user_id: str, db: DbSession) -> UserPreferences:
+    """The account's row, made here for its first change; a browser that signs in sends several changes at once."""
+    new = UserPreferences(user_id=user_id).model_dump()
+    await db.exec(pg_insert(UserPreferences).values(new).on_conflict_do_nothing(index_elements=["user_id"]))
+    return await db.get_one(UserPreferences, user_id)
 
 
 class AccountScheme(BaseModel):
@@ -247,10 +251,9 @@ async def set_scheme(body: SchemeText, auth_user: AuthenticatedUser, db: DbSessi
 
     now = datetime.now(tz=dt.UTC)
     scheme = AccountScheme(mode=reading.scheme.mode, colours=reading.scheme.colours, set_at=now.isoformat())
-    prefs = await db.get(UserPreferences, auth_user.id) or UserPreferences(user_id=auth_user.id)
+    prefs = await _preferences_to_change(auth_user.id, db)
     prefs.custom_scheme = scheme.model_dump()
     prefs.updated = now
-    db.add(prefs)
     await db.commit()
     return SchemeSent(**scheme.model_dump(), faint=reading.faint)
 

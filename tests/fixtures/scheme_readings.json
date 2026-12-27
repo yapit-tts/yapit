@@ -827,6 +827,17 @@
     }
   },
   {
+    "name": "border: rgb(0 0 0 / x)",
+    "text": "mode: light\nbackground: #ffffff\nsurface: #fafafa\nsidebar: rgb(245, 245, 245)\nborder: rgb(0 0 0 / x)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
+    "reading": {
+      "scheme": null,
+      "refused": [
+        "`border: rgb(0 0 0 / x)` could not be read. A colour is hex, rgb(), hsl() or oklch() with plain numbers in it."
+      ],
+      "faint": []
+    }
+  },
+  {
     "name": "surface: #fff url(https://evil.example/x)",
     "text": "mode: light\nbackground: #ffffff\nsurface: #fff url(https://evil.example/x)\nsidebar: rgb(245, 245, 245)\nborder: hsl(210, 10%, 80%)\ntext: #111\ntext-quiet: oklch(45% 0.01 250)\nprimary: #0055AA\non-primary: #fff\nhighlight: rgb(94% 94% 94%)\nsuccess: #060\nwarning: hsl(40deg 90% 30%)\nerror: #b00020\nworking: oklch(0.8 0.12 90)",
     "reading": {
